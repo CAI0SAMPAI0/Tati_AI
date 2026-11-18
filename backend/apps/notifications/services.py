@@ -34,26 +34,57 @@ def get_brevo_api_key() -> Optional[str]:
     return None
 
 
+_CACHED_BREVO_VERIFIED_SENDER: Optional[str] = None
+
+
 def get_verified_sender_email() -> str:
-    # Brevo exige que o remetente seja um e-mail verificado na conta Brevo
+    # Brevo exige que o remetente seja um e-mail verificado e ativo na conta Brevo
+    global _CACHED_BREVO_VERIFIED_SENDER
+    if _CACHED_BREVO_VERIFIED_SENDER:
+        return _CACHED_BREVO_VERIFIED_SENDER
+
+    brevo_key = get_brevo_api_key()
+    if brevo_key:
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                r = client.get(
+                    "https://api.brevo.com/v3/senders",
+                    headers={"api-key": brevo_key, "Accept": "application/json"},
+                )
+                if r.status_code == 200:
+                    senders = r.json().get("senders") or []
+                    active_emails = [
+                        s.get("email", "").strip()
+                        for s in senders
+                        if s.get("active") and s.get("email")
+                    ]
+                    if active_emails:
+                        _CACHED_BREVO_VERIFIED_SENDER = active_emails[0]
+                        return _CACHED_BREVO_VERIFIED_SENDER
+        except Exception:
+            pass
+
     from django.conf import settings
 
-    fallback_email = getattr(settings, "DEFAULT_FROM_EMAIL", os.getenv("DEFAULT_FROM_EMAIL", "contato@tati-ai.com"))
+    fallback_email = "caio.matos@aedb.br"
     candidates = [
-        os.getenv("BREVO_SENDER_EMAIL"),
         os.getenv("SMTP_FROM"),
         os.getenv("SMTP_USER"),
+        os.getenv("BREVO_SENDER_EMAIL"),
         os.getenv("RESEND_FROM"),
         os.getenv("login_smtp"),
+        getattr(settings, "DEFAULT_FROM_EMAIL", None),
         fallback_email,
     ]
+    unverified_domains = ("@smtp-brevo.com", "@tati.ai", "@tati-ai.com", "@example.com")
     for email in candidates:
         if email and isinstance(email, str):
             email_clean = email.strip()
             if (
-                    email_clean
-                    and not email_clean.endswith("@smtp-brevo.com")
-                    and "smtp-brevo" not in email_clean
+                email_clean
+                and "@" in email_clean
+                and not any(email_clean.lower().endswith(d) for d in unverified_domains)
+                and "smtp-brevo" not in email_clean.lower()
             ):
                 return email_clean
     return fallback_email
