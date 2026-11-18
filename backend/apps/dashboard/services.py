@@ -74,12 +74,14 @@ def _notify_dashboard_section(
     except Exception:
         pass
     try:
-        from apps.notifications.realtime import notify_teacher
+        from apps.notifications.realtime import notify_all_users, notify_teacher
 
         payload = {"section": section, "action": action}
         if extra:
             payload.update(extra)
         notify_teacher("dashboard_updated", payload)
+        if section in ("flashcards", "games", "news", "simulations", "premium", "cefr"):
+            notify_all_users("content_updated", payload)
     except Exception as exc:
         logger.debug(f"[DashboardService] Falha ao notificar secao {section}: {exc}")
 
@@ -324,6 +326,11 @@ class DashboardService:
             if clean_wa:
                 wa_status = "active" if allow_wa else "disabled"
 
+            wp = u.weekly_plan if isinstance(u.weekly_plan, dict) else {}
+            lt = wp.get("learning_trail") if isinstance(wp.get("learning_trail"), dict) else {}
+            trail_unlocked = bool(lt.get("is_unlocked_for_student", False))
+            trail_phases_count = len(lt.get("phases") or [])
+
             results.append(
                 {
                     "username": u.username,
@@ -331,6 +338,8 @@ class DashboardService:
                     "email": u.email or "",
                     "role": u.role or "student",
                     "level": u.level or "A1",
+                    "trail_unlocked": trail_unlocked,
+                    "trail_phases_count": trail_phases_count,
                     "focus": focus_val,
                     "avatar_url": getattr(u, "avatar_url", "") or "",
                     "total_xp": u.total_xp,
@@ -2029,7 +2038,16 @@ class DashboardService:
         if clean_wa:
             wa_status = "active" if allow_wa else "disabled"
 
-        _notify_dashboard_section("students", "updated", {"username": u.username})
+        _notify_dashboard_section("students", "updated", {"username": u.username, "level": u.level})
+        try:
+            from apps.notifications.realtime import notify_user
+            notify_user(
+                u.username,
+                "user_profile_updated",
+                {"username": u.username, "level": u.level},
+            )
+        except Exception:
+            pass
         return {
             "success": True,
             "username": u.username,

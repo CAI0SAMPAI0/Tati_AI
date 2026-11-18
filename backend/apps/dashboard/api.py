@@ -286,10 +286,27 @@ class TrailUnlockBossInput(BaseModel):
     phase_id: str
 
 
+class TrailGenerateExamInput(BaseModel):
+    phase_id: Optional[str] = None
+    num_questions: Optional[int] = 10
+
+
+class TrailCloneInput(BaseModel):
+    target_usernames: List[str]
+    selected_phase_ids: Optional[List[str]] = None
+    selected_step_ids: Optional[List[str]] = None
+    mode: Optional[str] = "replace"
+    source_trail: Optional[Dict[str, Any]] = None
+
+
 class TrailStepToggleInput(BaseModel):
     phase_id: Optional[str] = ""
     step_id: str
     is_completed: Optional[bool] = None
+
+
+class TrailAccessInput(BaseModel):
+    is_unlocked: bool
 
 
 @dashboard_router.get("/activities/catalog", auth=auth_required)
@@ -406,7 +423,7 @@ def get_student_trail_admin(request: HttpRequest, username: str):
 @dashboard_router.post("/students/{username}/trail", auth=auth_required)
 def save_student_trail_admin(request: HttpRequest, username: str, payload: TrailSaveInput):
     """
-    Salva ou atualiza a trilha personalizada do aluno (adicionar fases, atividades, boss fight).
+    Saves or updates the student's custom Learning Trail while preserving student activity statuses.
     """
     require_staff_user(request)
     from apps.users.learning_trails import LearningTrailService
@@ -414,7 +431,25 @@ def save_student_trail_admin(request: HttpRequest, username: str, payload: Trail
         teacher_user=request.auth,
         student_username=username,
         trail_data=payload.trail,
+        preserve_student_progress=True,
     )
+
+
+@dashboard_router.post("/students/{username}/trail/access", auth=auth_required)
+def set_student_trail_access_admin(request: HttpRequest, username: str, payload: TrailAccessInput):
+    """
+    Unlocks or locks the Learning Trail page for an individual student, pushing live updates via WebSocket.
+    """
+    require_staff_user(request)
+    from apps.users.learning_trails import LearningTrailService
+    try:
+        return LearningTrailService.set_trail_access(
+            teacher_user=request.auth,
+            student_username=username,
+            is_unlocked=bool(payload.is_unlocked),
+        )
+    except ValueError as e:
+        raise HttpError(404, str(e))
 
 
 @dashboard_router.post("/students/{username}/trail/template", auth=auth_required)
@@ -434,30 +469,70 @@ def apply_trail_template_admin(request: HttpRequest, username: str, payload: Tra
 @dashboard_router.post("/students/{username}/trail/unlock-boss", auth=auth_required)
 def unlock_trail_boss_admin(request: HttpRequest, username: str, payload: TrailUnlockBossInput):
     """
-    Libera manualmente o Boss Fight (Exame Trimestral) de uma fase da trilha.
+    Unlocks the Phase Exam for a specific phase in the student's Learning Trail.
     """
     require_staff_user(request)
     from apps.users.learning_trails import LearningTrailService
-    return LearningTrailService.unlock_boss(
-        teacher_user=request.auth,
-        student_username=username,
-        phase_id=payload.phase_id,
-    )
+    try:
+        return LearningTrailService.unlock_boss(
+            teacher_user=request.auth,
+            student_username=username,
+            phase_id=payload.phase_id,
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@dashboard_router.post("/students/{username}/trail/generate-exam", auth=auth_required)
+def generate_trail_phase_exam_admin(request: HttpRequest, username: str, payload: TrailGenerateExamInput):
+    """
+    Generates the personalized exam for a student based on their Learning Trail activities
+    and completed level activities, making it available for teacher review in the Exams tab
+    before unlocking.
+    """
+    require_staff_user(request)
+    from apps.users.learning_trails import LearningTrailService
+    try:
+        return LearningTrailService.generate_phase_exam(
+            teacher_user=request.auth,
+            student_username=username,
+            phase_id=payload.phase_id,
+            num_questions=int(payload.num_questions or 10),
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@dashboard_router.post("/students/{username}/trail/clone", auth=auth_required)
+def clone_student_trail_admin(request: HttpRequest, username: str, payload: TrailCloneInput):
+    """
+    Clones selected phases and steps from one student's trail to one or more target students.
+    """
+    require_staff_user(request)
+    from apps.users.learning_trails import LearningTrailService
+    try:
+        return LearningTrailService.clone_trail_to_students(
+            teacher_user=request.auth,
+            source_username=username,
+            target_usernames=payload.target_usernames,
+            selected_phase_ids=payload.selected_phase_ids,
+            selected_step_ids=payload.selected_step_ids,
+            mode=payload.mode or "replace",
+            source_trail_data=payload.source_trail,
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
 
 
 @dashboard_router.post("/students/{username}/trail/step-toggle", auth=auth_required)
 def toggle_trail_step_admin(request: HttpRequest, username: str, payload: TrailStepToggleInput):
     """
-    Alterna o status de uma etapa da trilha do aluno.
+    Disabled for admins: activity completion is tracked strictly from student actions via WebSocket.
     """
     require_staff_user(request)
-    from apps.users.learning_trails import LearningTrailService
-    return LearningTrailService.toggle_step(
-        user=request.auth,
-        student_username=username,
-        phase_id=payload.phase_id or "",
-        step_id=payload.step_id,
-        is_completed=payload.is_completed,
+    raise HttpError(
+        403,
+        "Admins cannot manually mark student trail activities as completed. Status updates automatically via WebSocket.",
     )
 
 
@@ -1072,6 +1147,7 @@ class ExamSyncInput(BaseModel):
 
 class ExamGenerateInput(BaseModel):
     num_questions: Optional[int] = 10
+    phase_id: Optional[str] = None
 
 
 class ExamResetInput(BaseModel):
@@ -1166,13 +1242,18 @@ def generate_dashboard_student_exam(
     payload: Optional[ExamGenerateInput] = None,
 ):
     """
-    Sincroniza atividades concluídas do aluno via Playwright e gera/regenera o exame personalizado do nível atual.
+    Synchronizes student trail and completed level activities and generates/regenerates the personalized exam.
     """
     require_staff_user(request)
     from apps.activities.admin_exam_review import AdminExamReviewService
     try:
         count = int(payload.num_questions or 10) if payload else 10
-        return AdminExamReviewService.generate_student_exam(username, num_questions=count)
+        phase_id = payload.phase_id if payload else None
+        return AdminExamReviewService.generate_student_exam(
+            username,
+            num_questions=count,
+            phase_id=phase_id,
+        )
     except ValueError as e:
         raise HttpError(404, str(e))
 

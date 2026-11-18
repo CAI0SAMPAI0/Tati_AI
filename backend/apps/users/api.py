@@ -261,42 +261,34 @@ def get_weekly_plan_progress(request: HttpRequest):
 @users_router.get("/trail", auth=auth_required)
 def get_student_trail(request: HttpRequest):
     """
-    Retorna a trilha gamificada do aluno com fases, etapas e status do Exame.
-    Suporta cache e controle de liberação por feature flag (LEARNING_TRAILS_ALLOWED_USERS).
+    Returns the student's custom Learning Trail with phases, live step statuses, and Phase Exam state.
+    Access is unlocked individually per student by Teacher Tatiana from the Admin Dashboard.
     """
-    from django.conf import settings
     from django.core.cache import cache
     from .learning_trails import LearningTrailService
 
-    allowed_raw = getattr(settings, "LEARNING_TRAILS_ALLOWED_USERS", "professor,programador").strip()
     user = request.auth
-    username = getattr(user, "username", "").lower()
-    role = getattr(user, "role", "").lower()
+    # Refresh user weekly_plan to make sure unlock state is always up-to-date
+    fresh_user = User.objects.filter(username=user.username).first() or user
+    is_unlocked = LearningTrailService.is_trail_unlocked_for_student(fresh_user)
 
-    is_allowed = False
-    if allowed_raw.lower() == "all":
-        is_allowed = True
-    else:
-        allowed_list = [u.strip().lower() for u in allowed_raw.split(",") if u.strip()]
-        if username in allowed_list or role in ("admin", "teacher"):
-            is_allowed = True
-
-    if not is_allowed:
+    if not is_unlocked:
         return {
             "is_in_testing": True,
-            "title": "Learning Trail (Under Testing)",
-            "level": getattr(user, "level", "B1") or "B1",
-            "teacher_notes": "A Trilha de Aprendizagem está em fase de testes e calibração pedagógica. Em breve estará liberada para o seu perfil!",
+            "is_unlocked_for_student": False,
+            "title": "Learning Trail",
+            "level": getattr(fresh_user, "level", "A1") or "A1",
+            "teacher_notes": "Your custom Learning Trail is being prepared by Teacher Tatiana and will be unlocked soon!",
             "phases": [],
         }
 
-    cache_key = f"user_trail_{user.username}"
+    cache_key = f"user_trail_{fresh_user.username}"
     cached = cache.get(cache_key)
-    if cached is not None:
+    if cached is not None and cached.get("is_unlocked_for_student", True):
         return cached
 
-    trail = LearningTrailService.get_student_trail(request.auth)
-    cache.set(cache_key, trail, 3600)
+    trail = LearningTrailService.get_student_trail(fresh_user)
+    cache.set(cache_key, trail, 300)
     return trail
 
 
@@ -304,22 +296,31 @@ class StepToggleInput(BaseModel):
     phase_id: Optional[str] = ""
     step_id: str
     is_completed: Optional[bool] = None
+    status: Optional[str] = None
 
 
 @users_router.post("/trail/step/toggle", auth=auth_required)
+@users_router.post("/trail/step/status", auth=auth_required)
 def toggle_trail_step(request: HttpRequest, payload: StepToggleInput):
     """
-    Alterna o status de conclusão de uma etapa da trilha.
+    Updates a trail step's live status ('pending', 'doing', or 'completed') by the student
+    and broadcasts real-time updates via WebSocket to the teacher dashboard.
     """
     from .learning_trails import LearningTrailService
-    res = LearningTrailService.toggle_step(
-        user=request.auth,
-        student_username=request.auth.username,
-        phase_id=payload.phase_id or "",
-        step_id=payload.step_id,
-        is_completed=payload.is_completed,
-    )
     from django.core.cache import cache
+
+    try:
+        res = LearningTrailService.toggle_step(
+            user=request.auth,
+            student_username=request.auth.username,
+            phase_id=payload.phase_id or "",
+            step_id=payload.step_id,
+            is_completed=payload.is_completed,
+            status=payload.status,
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
     cache.delete(f"user_trail_{request.auth.username}")
     cache.delete(f"user_goals_{request.auth.username}")
     return res

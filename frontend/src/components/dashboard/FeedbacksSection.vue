@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import {
   MessageSquare,
   Star,
@@ -117,8 +117,19 @@ function getAreaBadgeClass(area?: string) {
   }
 }
 
+function handleFeedbackWs() {
+  loadFeedbacks();
+}
+
 onMounted(() => {
   loadFeedbacks();
+  window.addEventListener('feedback-updated', handleFeedbackWs);
+  window.addEventListener('dashboard-updated', handleFeedbackWs);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('feedback-updated', handleFeedbackWs);
+  window.removeEventListener('dashboard-updated', handleFeedbackWs);
 });
 </script>
 

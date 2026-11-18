@@ -4,7 +4,7 @@ from django.utils import timezone
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from apps.authentication.security import decode_token
 from apps.notifications.presence import PresenceService
-from apps.notifications.websocket import get_user_group
+from apps.notifications.websocket import ALL_USERS_GROUP, TEACHERS_GROUP, get_user_group
 from shared.async_db import aget_user_by_username
 
 logger = logging.getLogger(__name__)
@@ -66,34 +66,36 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         await self.accept(subprotocol=subprotocol)
 
         self.user_group = get_user_group(self.user.id)
-
-        await self.channel_layer.group_add(
-            self.user_group,
-            self.channel_name
-        )
+        self.username_group = get_user_group(self.username)
+        self._joined_groups = [self.user_group, ALL_USERS_GROUP]
+        if self.username_group != self.user_group:
+            self._joined_groups.append(self.username_group)
 
         is_teacher = bool(
             getattr(self.user, "is_teacher", False)
             or getattr(self.user, "is_staff", False)
             or getattr(self.user, "is_programmer", False)
+            or str(getattr(self.user, "role", "") or "").lower()
+            in ("admin", "teacher", "professor", "professora", "programador", "programmer")
         )
 
         if is_teacher:
-            await self.channel_layer.group_add(
-                "teachers",
-                self.channel_name
-            )
+            self._joined_groups.append(TEACHERS_GROUP)
+
+        for grp in self._joined_groups:
+            await self.channel_layer.group_add(grp, self.channel_name)
 
         logger.info(
-            "[NotificationsWS] Conexão aceita para %s (is_teacher=%s)",
+            "[NotificationsWS] Connection accepted for %s (is_teacher=%s, groups=%s)",
             self.username,
             is_teacher,
+            self._joined_groups,
         )
 
-        # Registra presença online e notifica o dashboard da Tatiana em tempo real
+        # Register online presence and notify teacher dashboard in real time
         await PresenceService.amark_online(self.channel_name, self.username)
 
-        # Se for professora/admin, envia a lista inicial completa de quem está online agora
+        # Send initial full online list to teachers/admins
         if is_teacher:
             online_users = await PresenceService.aget_online_usernames()
             await self.send_json(
@@ -109,23 +111,11 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if hasattr(self, "username") and getattr(self, "user", None):
             await PresenceService.amark_offline(self.channel_name, self.username)
 
-        if hasattr(self, "user_group"):
-            await self.channel_layer.group_discard(
-                self.user_group,
-                self.channel_name,
-            )
-
-        if getattr(self, "user", None):
-            is_teacher = bool(
-                getattr(self.user, "is_teacher", False)
-                or getattr(self.user, "is_staff", False)
-                or getattr(self.user, "is_programmer", False)
-            )
-            if is_teacher:
-                await self.channel_layer.group_discard(
-                    "teachers",
-                    self.channel_name,
-                )
+        for grp in getattr(self, "_joined_groups", []):
+            try:
+                await self.channel_layer.group_discard(grp, self.channel_name)
+            except Exception:
+                pass
 
     async def receive_json(self, content, **kwargs):
         """Recebe heartbeats leves e pings do cliente sem bater no banco relacional."""

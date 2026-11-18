@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   GraduationCap,
@@ -116,8 +116,21 @@ function formatDate(iso?: string | null) {
   }
 }
 
+function handleExamLiveUpdate() {
+  loadData();
+}
+
 onMounted(() => {
   loadData();
+  window.addEventListener('exam-updated', handleExamLiveUpdate);
+  window.addEventListener('learning-trail-updated', handleExamLiveUpdate);
+  window.addEventListener('user-profile-updated', handleExamLiveUpdate);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('exam-updated', handleExamLiveUpdate);
+  window.removeEventListener('learning-trail-updated', handleExamLiveUpdate);
+  window.removeEventListener('user-profile-updated', handleExamLiveUpdate);
 });
 </script>
 

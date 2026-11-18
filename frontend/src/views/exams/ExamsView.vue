@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   GraduationCap,
@@ -271,8 +271,19 @@ async function handleResetExam() {
   }
 }
 
+function handleExamWsStatusUpdate() {
+  loadStatus();
+}
+
 onMounted(() => {
   loadStatus();
+  window.addEventListener('exam-updated', handleExamWsStatusUpdate);
+  window.addEventListener('learning-trail-updated', handleExamWsStatusUpdate);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('exam-updated', handleExamWsStatusUpdate);
+  window.removeEventListener('learning-trail-updated', handleExamWsStatusUpdate);
 });
 </script>
 

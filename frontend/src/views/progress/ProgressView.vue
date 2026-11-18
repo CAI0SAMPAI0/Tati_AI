@@ -270,9 +270,20 @@ function scrollToTop() {
   }
 }
 
+let progressWsTimer: any = null;
+function handleProgressWsUpdate() {
+  clearTimeout(progressWsTimer);
+  progressWsTimer = setTimeout(() => {
+    loadData();
+  }, 400);
+}
+
 onMounted(() => {
   loadData();
   window.addEventListener('scroll', handleScroll, { passive: true });
+  window.addEventListener('tati_streak_updated', handleProgressWsUpdate);
+  window.addEventListener('exam-updated', handleProgressWsUpdate);
+  window.addEventListener('learning-trail-step-updated', handleProgressWsUpdate);
   const mainEl = document.querySelector('main');
   if (mainEl) {
     mainEl.addEventListener('scroll', () => {
@@ -282,7 +293,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(progressWsTimer);
   window.removeEventListener('scroll', handleScroll);
+  window.removeEventListener('tati_streak_updated', handleProgressWsUpdate);
+  window.removeEventListener('exam-updated', handleProgressWsUpdate);
+  window.removeEventListener('learning-trail-step-updated', handleProgressWsUpdate);
 });
 </script>
 

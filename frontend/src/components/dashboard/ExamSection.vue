@@ -8,7 +8,6 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
-  Eye,
   Play,
   Pause,
   BookOpen,
@@ -17,18 +16,13 @@ import {
   Check,
   Edit3,
   ExternalLink,
-  ChevronDown,
-  ChevronUp,
   Award,
-  AlertCircle,
-  Lightbulb,
   Layers,
   FileText,
   UserCheck,
   Wand2,
   X,
   Clock,
-  Sliders,
   Save,
   GraduationCap,
   MessageSquare,
@@ -40,6 +34,10 @@ import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import ExamIcon from '@/components/icons/ExamIcon.vue';
 
+const props = defineProps<{
+  initialStudent?: string | null;
+}>();
+
 const toast = useToast();
 
 const LEVELS = ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
@@ -50,7 +48,7 @@ const selectedLevel = ref<LevelFilter>('ALL');
 const searchQuery = ref('');
 const isLoadingOverview = ref(true);
 const isLoadingStudent = ref(false);
-const isSyncingPlaywright = ref(false);
+const isSyncingActivities = ref(false);
 const isGeneratingExam = ref(false);
 const isBulkApproving = ref(false);
 const isResettingExam = ref(false);
@@ -74,7 +72,7 @@ const overviewSummary = ref({
 });
 
 const studentsList = ref<any[]>([]);
-const selectedUsername = ref<string | null>(null);
+const selectedUsername = ref<string | null>(props.initialStudent || null);
 const studentDetail = ref<any | null>(null);
 const activeTab = ref<WorkspaceTab>('questions');
 const selectedCompletedExamIdx = ref(0);
@@ -106,10 +104,10 @@ const teacherQuestionComments = ref<Record<string, string>>({});
 const isSavingQuestionComment = ref<Record<string, boolean>>({});
 
 const QUICK_AI_SUGGESTIONS = [
-  'Simplificar o vocabulário e a estrutura frasal para este nível',
-  'Mudar o contexto para cotidiano, família, trabalho ou viagens',
-  'Tornar as alternativas incorretas mais claras e sem ambiguidade',
-  'Alinhar a questão mais diretamente com as atividades feitas pelo aluno',
+  'Simplify the vocabulary and sentence structure for this level',
+  'Change the context to daily life, family, work, or travel',
+  'Make the distractors clearer and remove any ambiguity',
+  'Align the question more closely with the student\'s Learning Trail activities',
 ];
 
 const filteredStudents = computed(() => {
@@ -149,6 +147,15 @@ const selectedAnsweredExam = computed(() => {
 const completedActivities = computed<any[]>(() => studentDetail.value?.completed_activities || []);
 
 watch(
+  () => props.initialStudent,
+  (newStu) => {
+    if (newStu && newStu !== selectedUsername.value) {
+      selectStudent(newStu, 'questions');
+    }
+  }
+);
+
+watch(
   selectedAnsweredExam,
   (exam) => {
     if (exam) {
@@ -178,17 +185,12 @@ watch(
   { immediate: true }
 );
 
-function countWords(text?: string | null): number {
-  if (!text || !text.trim()) return 0;
-  return text.trim().split(/\s+/).length;
-}
-
 function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   try {
-    return new Date(iso).toLocaleDateString('pt-BR', {
+    return new Date(iso).toLocaleDateString('en-US', {
+      month: 'short',
       day: '2-digit',
-      month: '2-digit',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
@@ -198,19 +200,18 @@ function formatDate(iso?: string | null): string {
   }
 }
 
+const HeadphonesIcon = Volume2;
+
 function getModalityBadge(type?: string) {
   const t = (type || '').toLowerCase();
-  if (t === 'reading') return { label: 'Reading', color: 'bg-blue-500/10 text-blue-500 border-blue-500/25', icon: BookOpen };
-  if (t === 'grammar') return { label: 'Grammar', color: 'bg-purple-500/10 text-purple-500 border-purple-500/25', icon: FileText };
-  if (t === 'vocabulary') return { label: 'Vocabulary', color: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/25', icon: Sparkles };
-  if (t === 'listening') return { label: 'Listening', color: 'bg-cyan-500/10 text-cyan-500 border-cyan-500/25', icon: HeadphonesIcon };
-  if (t === 'writing') return { label: 'Writing', color: 'bg-amber-500/10 text-amber-500 border-amber-500/25', icon: Edit3 };
-  if (t === 'speaking') return { label: 'Speaking', color: 'bg-rose-500/10 text-rose-500 border-rose-500/25', icon: Mic };
-  return { label: type || 'Question', color: 'bg-primary/10 text-primary border-primary/25', icon: FileText };
+  if (t === 'reading') return { label: 'Reading', icon: BookOpen };
+  if (t === 'grammar') return { label: 'Grammar', icon: FileText };
+  if (t === 'vocabulary') return { label: 'Vocabulary', icon: Sparkles };
+  if (t === 'listening') return { label: 'Listening', icon: HeadphonesIcon };
+  if (t === 'writing') return { label: 'Writing', icon: Edit3 };
+  if (t === 'speaking') return { label: 'Speaking', icon: Mic };
+  return { label: type || 'Question', icon: FileText };
 }
-
-// Headphones icon fallback
-const HeadphonesIcon = Volume2;
 
 async function loadOverview(preserveSelection = true) {
   isLoadingOverview.value = true;
@@ -227,6 +228,12 @@ async function loadOverview(preserveSelection = true) {
     studentsList.value = res.students || [];
 
     if (studentsList.value.length > 0) {
+      const targetInitial = props.initialStudent;
+      if (targetInitial && studentsList.value.some((s: any) => s.username === targetInitial)) {
+        await selectStudent(targetInitial, 'questions');
+        return;
+      }
+
       const stillExists =
         preserveSelection &&
         selectedUsername.value &&
@@ -238,7 +245,7 @@ async function loadOverview(preserveSelection = true) {
       studentDetail.value = null;
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao carregar exames.');
+    toast.error(err?.message || 'Failed to load exams overview.');
   } finally {
     isLoadingOverview.value = false;
   }
@@ -253,15 +260,15 @@ async function selectStudent(username: string, preferredTab?: WorkspaceTab) {
     studentDetail.value = detail;
     if (preferredTab) {
       activeTab.value = preferredTab;
-    } else if (detail.completed_exams && detail.completed_exams.length > 0) {
-      activeTab.value = 'answers';
     } else if (detail.active_exam) {
       activeTab.value = 'questions';
+    } else if (detail.completed_exams && detail.completed_exams.length > 0) {
+      activeTab.value = 'answers';
     } else {
       activeTab.value = 'questions';
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao carregar detalhes do estudante.');
+    toast.error(err?.message || 'Failed to load student exam details.');
   } finally {
     isLoadingStudent.value = false;
   }
@@ -297,9 +304,9 @@ function syncStudentRowInList(detail: any) {
   }
 }
 
-async function handleSyncPlaywright(forceRefresh = false) {
-  if (!selectedUsername.value || isSyncingPlaywright.value) return;
-  isSyncingPlaywright.value = true;
+async function handleSyncActivities(forceRefresh = false) {
+  if (!selectedUsername.value || isSyncingActivities.value) return;
+  isSyncingActivities.value = true;
   try {
     const res = await apiPost<any>(ENDPOINTS.DASHBOARD_EXAMS_SYNC_ACTIVITIES(selectedUsername.value), {
       force_refresh: forceRefresh,
@@ -310,13 +317,13 @@ async function handleSyncPlaywright(forceRefresh = false) {
     const total = res.sync_result?.total_scraped ?? 0;
     toast.success(
       newly > 0
-        ? `Playwright extraiu ${newly} nova(s) atividade(s)! (${total} salvas no banco)`
-        : `Todas as ${total} atividades de Grammar a Reading estão verificadas no banco.`
+        ? `Synced ${newly} new activity(ies) (${total} verified in total).`
+        : `All ${total} trail and level activities are verified.`
     );
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao sincronizar com Playwright.');
+    toast.error(err?.message || 'Failed to sync student activities.');
   } finally {
-    isSyncingPlaywright.value = false;
+    isSyncingActivities.value = false;
   }
 }
 
@@ -330,9 +337,9 @@ async function handleGenerateExam() {
     studentDetail.value = res;
     syncStudentRowInList(res);
     activeTab.value = 'questions';
-    toast.success(`Novo exame nível ${res.student?.level} gerado com base nas atividades do aluno!`);
+    toast.success(`New Level ${res.student?.level} exam generated from the student's trail and completed activities!`);
   } catch (err: any) {
-    toast.error(err?.message || 'Não foi possível gerar o exame.');
+    toast.error(err?.message || 'Failed to generate exam.');
   } finally {
     isGeneratingExam.value = false;
   }
@@ -340,7 +347,7 @@ async function handleGenerateExam() {
 
 async function handleResetExam(mode: 'reopen' | 'clear_all' | 'delete_one', examId?: string) {
   if (!selectedUsername.value || isResettingExam.value) return;
-  if (mode === 'delete_one' && !confirm('Excluir esta tentativa específica do exame?')) return;
+  if (mode === 'delete_one' && !confirm('Delete this specific exam attempt?')) return;
 
   isResettingExam.value = true;
   try {
@@ -355,15 +362,15 @@ async function handleResetExam(mode: 'reopen' | 'clear_all' | 'delete_one', exam
 
     if (mode === 'reopen') {
       activeTab.value = 'questions';
-      toast.success('Exame reaberto! O aluno já pode refazê-lo com as questões atuais.');
+      toast.success('Exam reopened! The student can now retake it with the current questions.');
     } else if (mode === 'delete_one') {
-      toast.success('Tentativa de exame excluída.');
+      toast.success('Exam attempt deleted.');
     } else {
       activeTab.value = 'questions';
-      toast.success('Ciclo de exames do aluno resetado com sucesso.');
+      toast.success('Student exam cycle reset successfully.');
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao resetar exame.');
+    toast.error(err?.message || 'Failed to reset exam.');
   } finally {
     isResettingExam.value = false;
   }
@@ -386,13 +393,13 @@ async function handleSetQuestionStatus(q: any, status: 'approved' | 'rejected' |
     }
     toast.success(
       status === 'approved'
-        ? `Questão ${q.id.toUpperCase()} aprovada!`
+        ? `Question ${q.id.toUpperCase()} approved!`
         : status === 'rejected'
-        ? `Questão ${q.id.toUpperCase()} marcada para ajuste.`
-        : `Questão ${q.id.toUpperCase()} pendente.`
+        ? `Question ${q.id.toUpperCase()} flagged for revision.`
+        : `Question ${q.id.toUpperCase()} marked as pending.`
     );
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao atualizar status da questão.');
+    toast.error(err?.message || 'Failed to update question status.');
   } finally {
     statusLoadingByQuestion.value[q.id] = false;
   }
@@ -409,15 +416,14 @@ async function handleApproveAll() {
       studentDetail.value.active_exam = res.exam;
       syncStudentRowInList(studentDetail.value);
     }
-    toast.success('Todas as 10 questões foram aprovadas!');
+    toast.success('All exam questions approved!');
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao aprovar questões em lote.');
+    toast.error(err?.message || 'Failed to approve questions in bulk.');
   } finally {
     isBulkApproving.value = false;
   }
 }
 
-// Open AI modal
 function openAiModal(q: any) {
   aiModalQuestion.value = q;
   aiModalSuggestion.value = '';
@@ -427,7 +433,7 @@ async function handleExecuteAiImprovement() {
   if (!activeExam.value || !aiModalQuestion.value) return;
   const suggestion = aiModalSuggestion.value.trim();
   if (!suggestion) {
-    toast.error('Informe o que a IA deve ajustar nesta questão.');
+    toast.error('Please enter instructions for how the AI should adjust this question.');
     return;
   }
 
@@ -441,16 +447,15 @@ async function handleExecuteAiImprovement() {
       studentDetail.value.active_exam = res.exam;
       syncStudentRowInList(studentDetail.value);
     }
-    toast.success(`Questão ${aiModalQuestion.value.id.toUpperCase()} atualizada pela IA!`);
+    toast.success(`Question ${aiModalQuestion.value.id.toUpperCase()} updated by AI!`);
     aiModalQuestion.value = null;
   } catch (err: any) {
-    toast.error(err?.message || 'Não foi possível atualizar a questão com IA.');
+    toast.error(err?.message || 'Failed to update question with AI.');
   } finally {
     isAiImproving.value = false;
   }
 }
 
-// Open manual edit modal
 function openManualModal(q: any) {
   manualModalQuestion.value = q;
   manualDraft.value = {
@@ -475,10 +480,10 @@ async function handleExecuteManualSave() {
       studentDetail.value.active_exam = res.exam;
       syncStudentRowInList(studentDetail.value);
     }
-    toast.success(`Questão ${manualModalQuestion.value.id.toUpperCase()} salva com sucesso!`);
+    toast.success(`Question ${manualModalQuestion.value.id.toUpperCase()} saved!`);
     manualModalQuestion.value = null;
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao salvar alterações da questão.');
+    toast.error(err?.message || 'Failed to save question changes.');
   } finally {
     isSavingManual.value = false;
   }
@@ -496,7 +501,6 @@ function applyUpdatedExam(examId: string, updatedExam: any) {
   syncStudentRowInList(studentDetail.value);
 }
 
-// Teacher Grading (Geral + Notas + Todas as Questões)
 async function handleSaveTeacherGrade() {
   if (!selectedAnsweredExam.value) return;
   const examId = selectedAnsweredExam.value.id || selectedAnsweredExam.value.exam_id;
@@ -514,15 +518,14 @@ async function handleSaveTeacherGrade() {
     if (res.exam) {
       applyUpdatedExam(examId, res.exam);
     }
-    toast.success('Avaliação da professora salva com sucesso!');
+    toast.success('Teacher evaluation saved successfully!');
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao salvar avaliação da professora.');
+    toast.error(err?.message || 'Failed to save teacher evaluation.');
   } finally {
     isSavingTeacherGrade.value = false;
   }
 }
 
-// Salvar comentário específico de uma única questão
 async function handleSaveSingleQuestionComment(qId: string) {
   if (!selectedAnsweredExam.value) return;
   const examId = selectedAnsweredExam.value.id || selectedAnsweredExam.value.exam_id;
@@ -540,18 +543,17 @@ async function handleSaveSingleQuestionComment(qId: string) {
       applyUpdatedExam(examId, res.exam);
     }
     if (payloadComment.trim()) {
-      toast.success(`Comentário da questão ${qId} salvo!`);
+      toast.success(`Comment for ${qId.toUpperCase()} saved!`);
     } else {
-      toast.success(`Comentário da questão ${qId} removido!`);
+      toast.success(`Comment for ${qId.toUpperCase()} removed.`);
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Erro ao salvar comentário da questão.');
+    toast.error(err?.message || 'Failed to save question comment.');
   } finally {
     isSavingQuestionComment.value[qId] = false;
   }
 }
 
-// Apagar comentário específico de uma única questão
 async function handleDeleteQuestionComment(qId: string) {
   teacherQuestionComments.value[qId] = '';
   await handleSaveSingleQuestionComment(qId);
@@ -578,7 +580,7 @@ async function handlePlayAudio(keyId: string, audioText?: string | null, rawAudi
   try {
     const tts = await getTtsAudio(audioText, 'en-US');
     if (!tts?.audio_b64) {
-      toast.error('Prévia de áudio indisponível.');
+      toast.error('Audio preview unavailable.');
       return;
     }
     if (audioPlayer.value) audioPlayer.value.pause();
@@ -588,15 +590,34 @@ async function handlePlayAudio(keyId: string, audioText?: string | null, rawAudi
     await audioPlayer.value.play();
   } catch {
     playingAudioQId.value = null;
-    toast.error('Erro ao reproduzir áudio.');
+    toast.error('Failed to play audio.');
   }
+}
+
+let examWsDebounce: any = null;
+function handleExamWsEvent(event?: any) {
+  const data = event?.detail || event;
+  clearTimeout(examWsDebounce);
+  examWsDebounce = setTimeout(() => {
+    const currentUname = selectedUsername.value;
+    if (currentUname && data?.student_username === currentUname) {
+      selectStudent(currentUname, activeTab.value);
+    } else {
+      loadOverview(true);
+    }
+  }, 300);
 }
 
 onMounted(() => {
   loadOverview(false);
+  window.addEventListener('exam-updated', handleExamWsEvent);
+  window.addEventListener('learning-trail-updated', handleExamWsEvent);
 });
 
 onUnmounted(() => {
+  clearTimeout(examWsDebounce);
+  window.removeEventListener('exam-updated', handleExamWsEvent);
+  window.removeEventListener('learning-trail-updated', handleExamWsEvent);
   if (audioPlayer.value) {
     audioPlayer.value.pause();
     audioPlayer.value = null;
@@ -605,8 +626,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- 1. CLEAN TOP HEADER & METRIC CARDS -->
+  <div class="space-y-6 animate-fade-in">
+    <!-- 1. TOP HEADER & METRIC CARDS -->
     <div class="space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -614,10 +635,10 @@ onUnmounted(() => {
             <span class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
               <ExamIcon class="w-4 h-4" />
             </span>
-            <span>Exames Trimestrais</span>
+            <span>Exams &amp; Evaluations</span>
           </h2>
           <p class="text-xs text-text-muted mt-0.5">
-            Revisão de questões com IA, sincronização Playwright e avaliação da professora.
+            Review generated student exams based on their Learning Trail and level activities, adjust questions with AI, and grade submissions.
           </p>
         </div>
 
@@ -628,7 +649,7 @@ onUnmounted(() => {
             <input
               v-model="searchQuery"
               type="text"
-              placeholder="Buscar aluno ou @username..."
+              placeholder="Search student or @username..."
               class="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all shadow-2xs"
             />
           </div>
@@ -637,7 +658,7 @@ onUnmounted(() => {
             type="button"
             @click="loadOverview(true)"
             class="p-2.5 rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 transition-colors cursor-pointer shadow-2xs"
-            title="Atualizar listagem"
+            title="Refresh list"
           >
             <RefreshCw class="w-4 h-4" :class="isLoadingOverview ? 'animate-spin text-primary' : ''" />
           </button>
@@ -651,17 +672,17 @@ onUnmounted(() => {
             <UserCheck class="w-4 h-4" />
           </div>
           <div>
-            <span class="text-[0.68rem] font-bold text-text-muted uppercase tracking-wider block">Alunos</span>
+            <span class="text-[0.68rem] font-bold text-text-muted uppercase tracking-wider block">Students</span>
             <span class="text-lg font-black text-text">{{ overviewSummary.filtered_students }}</span>
           </div>
         </div>
 
         <div class="p-3.5 bg-surface border border-border rounded-2xl shadow-2xs flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+          <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
             <Clock class="w-4 h-4" />
           </div>
           <div>
-            <span class="text-[0.68rem] font-bold text-amber-500 uppercase tracking-wider block">Pendente Revisão</span>
+            <span class="text-[0.68rem] font-bold text-primary uppercase tracking-wider block">Pending Review</span>
             <span class="text-lg font-black text-text">{{ overviewSummary.pending_review_exams }}</span>
           </div>
         </div>
@@ -671,7 +692,7 @@ onUnmounted(() => {
             <CheckCircle2 class="w-4 h-4" />
           </div>
           <div>
-            <span class="text-[0.68rem] font-bold text-success uppercase tracking-wider block">Exames Aprovados</span>
+            <span class="text-[0.68rem] font-bold text-success uppercase tracking-wider block">Approved Exams</span>
             <span class="text-lg font-black text-text">{{ overviewSummary.approved_exams }}</span>
           </div>
         </div>
@@ -681,7 +702,7 @@ onUnmounted(() => {
             <GraduationCap class="w-4 h-4" />
           </div>
           <div>
-            <span class="text-[0.68rem] font-bold text-primary uppercase tracking-wider block">Entregues / Feitos</span>
+            <span class="text-[0.68rem] font-bold text-text-muted uppercase tracking-wider block">Completed Exams</span>
             <span class="text-lg font-black text-text">{{ overviewSummary.completed_exams }}</span>
           </div>
         </div>
@@ -701,7 +722,7 @@ onUnmounted(() => {
               : 'bg-surface border-border text-text-muted hover:text-primary hover:border-primary/40'
           "
         >
-          <span>{{ lvl === 'ALL' ? 'Todos os Níveis' : lvl }}</span>
+          <span>{{ lvl === 'ALL' ? 'All Levels' : lvl }}</span>
           <span
             class="text-[0.62rem] px-1.5 py-0.2 rounded-full font-bold"
             :class="selectedLevel === lvl ? 'bg-white/20 text-white' : 'bg-bg-secondary text-text-muted'"
@@ -712,13 +733,13 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 2. TWO-COLUMN WORKSPACE: Clean & Structured -->
+    <!-- 2. TWO-COLUMN WORKSPACE -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
       <!-- LEFT: Students Sidebar -->
       <div class="lg:col-span-4 bg-surface border border-border rounded-2xl overflow-hidden shadow-xs flex flex-col lg:h-[76vh]">
         <div class="px-4 py-3 border-b border-border bg-bg-secondary/30 flex items-center justify-between shrink-0">
           <span class="text-xs font-bold uppercase tracking-wider text-text-muted">
-            Estudantes ({{ filteredStudents.length }})
+            Students ({{ filteredStudents.length }})
           </span>
           <span v-if="selectedLevel !== 'ALL'" class="text-[0.65rem] font-black px-2 py-0.5 rounded-full bg-primary/10 text-primary">
             {{ selectedLevel }}
@@ -727,11 +748,11 @@ onUnmounted(() => {
 
         <div v-if="isLoadingOverview" class="p-8 text-center space-y-2 flex-1 flex flex-col items-center justify-center">
           <div class="w-7 h-7 mx-auto rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
-          <p class="text-xs text-text-muted">Carregando alunos...</p>
+          <p class="text-xs text-text-muted">Loading students...</p>
         </div>
 
         <div v-else-if="filteredStudents.length === 0" class="p-8 text-center text-xs text-text-muted flex-1 flex items-center justify-center">
-          Nenhum estudante encontrado neste filtro.
+          No students found for this filter.
         </div>
 
         <div v-else class="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 custom-scrollbar">
@@ -773,16 +794,24 @@ onUnmounted(() => {
                   class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center gap-1"
                 >
                   <Award class="w-2.5 h-2.5" />
-                  <span>{{ stu.completed_exams_count }} concluído(s) • {{ stu.latest_completed_exam?.score }}%</span>
+                  <span>{{ stu.completed_exams_count }} completed • {{ stu.latest_completed_exam?.score }}%</span>
                 </span>
                 <span
                   v-else-if="stu.active_exam"
                   class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md border"
-                  :class="stu.active_exam.approval_summary?.overall_status === 'approved' ? 'bg-success/10 text-success border-success/20' : 'bg-amber-500/10 text-amber-500 border-amber-500/20'"
+                  :class="
+                    stu.active_exam.approval_summary?.overall_status === 'approved'
+                      ? 'bg-success/10 text-success border-success/20'
+                      : 'bg-bg-secondary text-text border-border'
+                  "
                 >
-                  {{ stu.active_exam.approval_summary?.overall_status === 'approved' ? '✓ Aprovado' : `${stu.active_exam.approval_summary?.approved}/10 Aprovadas` }}
+                  {{
+                    stu.active_exam.approval_summary?.overall_status === 'approved'
+                      ? 'Approved'
+                      : `${stu.active_exam.approval_summary?.approved}/10 Approved`
+                  }}
                 </span>
-                <span v-else class="text-[0.6rem] text-text-subtle">Sem exame ativo</span>
+                <span v-else class="text-[0.6rem] text-text-subtle">No active exam</span>
               </div>
             </div>
           </div>
@@ -796,18 +825,18 @@ onUnmounted(() => {
           class="bg-surface border border-border rounded-2xl p-12 text-center space-y-3 flex-1 flex flex-col items-center justify-center shadow-xs"
         >
           <div class="w-8 h-8 rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
-          <p class="text-xs text-text-muted font-medium">Carregando exames e atividades do estudante...</p>
+          <p class="text-xs text-text-muted font-medium">Loading student exams and trail activities...</p>
         </div>
 
         <div
           v-else-if="!studentDetail"
           class="bg-surface border border-border rounded-2xl p-12 text-center text-xs text-text-muted flex-1 flex items-center justify-center shadow-xs"
         >
-          Selecione um aluno na coluna à esquerda para revisar questões, aplicar ajustes com IA ou lançar notas.
+          Select a student on the left to review exam questions, adjust with AI, or grade submissions.
         </div>
 
         <template v-else>
-          <!-- Modern Student Pinned Header -->
+          <!-- Student Pinned Header -->
           <div class="bg-surface border border-border rounded-2xl p-4 md:p-5 shadow-xs space-y-3.5 shrink-0">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div class="space-y-1">
@@ -816,19 +845,16 @@ onUnmounted(() => {
                     {{ studentDetail.student.name }}
                   </h3>
                   <span class="text-xs font-black px-2.5 py-0.5 rounded-full bg-primary text-white">
-                    Nível {{ studentDetail.student.level }}
+                    Level {{ studentDetail.student.level }}
                   </span>
                   <span class="text-xs text-text-muted">@{{ studentDetail.student.username }}</span>
                 </div>
                 <p class="text-xs text-text-muted flex items-center gap-2 flex-wrap">
-                  <span>Atividades feitas no nível {{ studentDetail.student.level }}:</span>
+                  <span>Trail &amp; Level {{ studentDetail.student.level }} basis:</span>
                   <span class="font-bold text-text">{{ studentDetail.completed_activities_summary.by_category.grammar }} Grammar</span> •
-                  <span class="font-bold text-text">{{ studentDetail.completed_activities_summary.by_category.vocabulary }} Vocab</span> •
+                  <span class="font-bold text-text">{{ studentDetail.completed_activities_summary.by_category.vocabulary }} Vocabulary</span> •
                   <span class="font-bold text-text">{{ studentDetail.completed_activities_summary.by_category.listening }} Listening</span> •
                   <span class="font-bold text-text">{{ studentDetail.completed_activities_summary.by_category.reading }} Reading</span>
-                  <span class="text-[0.65rem] px-2 py-0.5 rounded-md bg-bg-secondary text-text-muted border border-border">
-                    {{ studentDetail.completed_activities_summary.scraped_count }}/{{ studentDetail.completed_activities_summary.total }} salvas no banco
-                  </span>
                 </p>
               </div>
 
@@ -839,21 +865,10 @@ onUnmounted(() => {
                   @click="handleGenerateExam"
                   :disabled="isGeneratingExam"
                   class="px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-all flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                  title="Gera ou regenera o exame com IA baseado nas atividades que o aluno fez"
+                  title="Generate or regenerate exam based on the student's Learning Trail and completed level activities"
                 >
                   <Sparkles class="w-3.5 h-3.5" :class="isGeneratingExam ? 'animate-spin' : ''" />
-                  <span>{{ isGeneratingExam ? 'Gerando...' : 'Gerar Exame IA' }}</span>
-                </button>
-
-                <button
-                  type="button"
-                  @click="handleSyncPlaywright(false)"
-                  :disabled="isSyncingPlaywright"
-                  class="px-3 py-2 rounded-xl bg-surface border border-border text-xs font-bold text-text-muted hover:text-primary hover:border-primary/40 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
-                  title="Executa o Playwright para extrair as atividades concluídas pelo aluno"
-                >
-                  <RefreshCw class="w-3.5 h-3.5" :class="isSyncingPlaywright ? 'animate-spin text-primary' : ''" />
-                  <span>Playwright Sync</span>
+                  <span>{{ isGeneratingExam ? 'Generating...' : 'Generate Exam' }}</span>
                 </button>
 
                 <button
@@ -864,22 +879,22 @@ onUnmounted(() => {
                   class="px-3 py-2 rounded-xl bg-success/15 border border-success/30 text-xs font-bold text-success hover:bg-success/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <CheckCircle2 class="w-3.5 h-3.5" />
-                  <span>Aprovar Todas</span>
+                  <span>Approve All</span>
                 </button>
 
-                <!-- Options / Reset -->
+                <!-- Reset Options -->
                 <button
                   type="button"
                   @click="isResetModalOpen = true"
-                  class="p-2 rounded-xl bg-surface border border-border text-text-muted hover:text-danger hover:border-danger/30 transition-colors cursor-pointer shadow-2xs"
-                  title="Opções de Reset do Exame"
+                  class="p-2 rounded-xl bg-surface border border-border text-text-muted hover:text-destructive hover:border-destructive/30 transition-colors cursor-pointer shadow-2xs"
+                  title="Exam Reset Options"
                 >
                   <RotateCcw class="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            <!-- Segmented Modern Tabs -->
+            <!-- Segmented Workspace Tabs -->
             <div class="flex items-center gap-1 bg-bg-secondary/40 p-1 rounded-xl border border-border/80">
               <button
                 type="button"
@@ -888,7 +903,7 @@ onUnmounted(() => {
                 :class="activeTab === 'questions' ? 'bg-surface text-primary shadow-xs' : 'text-text-muted hover:text-text'"
               >
                 <FileText class="w-3.5 h-3.5" />
-                <span>Questões do Exame</span>
+                <span>Exam Questions</span>
                 <span v-if="activeExam?.questions?.length" class="text-[0.65rem] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary">
                   {{ activeExam.questions.length }}
                 </span>
@@ -901,7 +916,7 @@ onUnmounted(() => {
                 :class="activeTab === 'answers' ? 'bg-surface text-primary shadow-xs' : 'text-text-muted hover:text-text'"
               >
                 <Award class="w-3.5 h-3.5" />
-                <span>Respostas &amp; Avaliação</span>
+                <span>Answers &amp; Grading</span>
                 <span v-if="answerableExams.length" class="text-[0.65rem] px-1.5 py-0.2 rounded-full bg-success/15 text-success">
                   {{ answerableExams.length }}
                 </span>
@@ -914,7 +929,7 @@ onUnmounted(() => {
                 :class="activeTab === 'activities' ? 'bg-surface text-primary shadow-xs' : 'text-text-muted hover:text-text'"
               >
                 <Layers class="w-3.5 h-3.5" />
-                <span>Base Playwright</span>
+                <span>Trail &amp; Level Activities</span>
                 <span class="text-[0.65rem] px-1.5 py-0.2 rounded-full bg-bg border border-border text-text-subtle">
                   {{ completedActivities.length }}
                 </span>
@@ -922,21 +937,22 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- TAB 1: QUESTÕES DO EXAME (Clean Cards with Modals) -->
+          <!-- TAB 1: EXAM QUESTIONS -->
           <div v-if="activeTab === 'questions'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
             <div v-if="!activeExam" class="p-12 bg-surface border border-border rounded-2xl text-center space-y-3">
               <Sparkles class="w-8 h-8 mx-auto text-primary/60" />
-              <p class="text-sm font-bold text-text">Nenhum exame ativo para este aluno.</p>
+              <p class="text-sm font-bold text-text">No active exam generated for this student yet.</p>
               <p class="text-xs text-text-muted max-w-md mx-auto">
-                Clique no botão "Gerar Exame IA" acima para sintetizar 10 questões personalizadas a partir das atividades concluídas.
+                Click "Generate Exam" above (or inside the student's Learning Trail) to synthesize 10 questions based on their Learning Trail and completed level activities.
               </p>
               <button
                 type="button"
                 @click="handleGenerateExam"
-                class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs cursor-pointer inline-flex items-center gap-2"
+                :disabled="isGeneratingExam"
+                class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
               >
-                <Sparkles class="w-4 h-4" />
-                <span>Gerar Exame Agora</span>
+                <Sparkles class="w-4 h-4" :class="isGeneratingExam ? 'animate-spin' : ''" />
+                <span>{{ isGeneratingExam ? 'Generating...' : 'Generate Exam Now' }}</span>
               </button>
             </div>
 
@@ -953,10 +969,9 @@ onUnmounted(() => {
                       {{ idx + 1 }}
                     </span>
                     <span
-                      class="text-[0.65rem] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border flex items-center gap-1"
-                      :class="getModalityBadge(q.type).color"
+                      class="text-[0.65rem] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border bg-bg-secondary border-border text-text flex items-center gap-1"
                     >
-                      <component :is="getModalityBadge(q.type).icon" class="w-3 h-3" />
+                      <component :is="getModalityBadge(q.type).icon" class="w-3 h-3 text-primary" />
                       <span>{{ getModalityBadge(q.type).label }}</span>
                     </span>
                     <span class="text-[0.65rem] text-text-muted font-medium">
@@ -964,26 +979,26 @@ onUnmounted(() => {
                     </span>
                   </div>
 
-                  <!-- Actions -->
+                  <!-- Question Actions -->
                   <div class="flex items-center gap-1.5">
                     <button
                       type="button"
                       @click="openAiModal(q)"
                       class="px-2.5 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-[0.7rem] font-bold transition-colors inline-flex items-center gap-1 cursor-pointer"
-                      title="Solicitar alterações pontuais à IA para esta questão"
+                      title="Ask AI to rewrite or adjust this question"
                     >
                       <Wand2 class="w-3 h-3" />
-                      <span>Ajustar com IA</span>
+                      <span>Adjust with AI</span>
                     </button>
 
                     <button
                       type="button"
                       @click="openManualModal(q)"
                       class="px-2.5 py-1 rounded-lg bg-bg-secondary hover:bg-border text-text text-[0.7rem] font-bold transition-colors inline-flex items-center gap-1 cursor-pointer"
-                      title="Editar enunciado, opções ou gabarito manualmente"
+                      title="Edit stem, options, or answer key manually"
                     >
                       <Edit3 class="w-3 h-3" />
-                      <span>Editar</span>
+                      <span>Edit</span>
                     </button>
 
                     <!-- Approve Toggle -->
@@ -999,7 +1014,7 @@ onUnmounted(() => {
                       "
                     >
                       <Check class="w-3 h-3" />
-                      <span>{{ q.approval_status === 'approved' ? 'Aprovada' : 'Aprovar' }}</span>
+                      <span>{{ q.approval_status === 'approved' ? 'Approved' : 'Approve' }}</span>
                     </button>
                   </div>
                 </div>
@@ -1009,29 +1024,30 @@ onUnmounted(() => {
                   {{ q.question }}
                 </p>
 
-                <!-- Reading passage snippet (if reading) -->
+                <!-- Reading Passage -->
                 <div v-if="q.reading_text" class="p-3 bg-bg-secondary/40 rounded-xl border border-border text-xs text-text-muted leading-relaxed">
-                  <span class="font-bold text-primary text-[0.65rem] uppercase block mb-1">Texto de Leitura</span>
+                  <span class="font-bold text-primary text-[0.65rem] uppercase block mb-1">Reading Passage</span>
                   <div class="line-clamp-3 text-text">{{ q.reading_text }}</div>
                 </div>
 
-                <!-- Listening Audio preview -->
-                <div v-if="q.audio_text" class="flex items-center justify-between gap-3 p-2.5 bg-cyan-500/5 border border-cyan-500/20 rounded-xl">
-                  <span class="text-xs text-text-muted truncate">
-                    🎧 Áudio / Script de Listening configurado
+                <!-- Listening Audio Preview -->
+                <div v-if="q.audio_text" class="flex items-center justify-between gap-3 p-2.5 bg-bg-secondary/50 border border-border rounded-xl">
+                  <span class="text-xs text-text-muted truncate flex items-center gap-1.5">
+                    <Volume2 class="w-3.5 h-3.5 text-primary shrink-0" />
+                    <span>Listening audio script configured</span>
                   </span>
                   <button
                     type="button"
                     @click="handlePlayAudio(q.id, q.audio_text)"
-                    class="px-2.5 py-1 rounded-lg bg-cyan-500 text-white text-[0.7rem] font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    class="px-2.5 py-1 rounded-lg bg-primary text-white text-[0.7rem] font-bold hover:bg-primary-hover transition-colors inline-flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Pause v-if="playingAudioQId === q.id" class="w-3 h-3" />
                     <Play v-else class="w-3 h-3" />
-                    <span>{{ playingAudioQId === q.id ? 'Pausar' : 'Ouvir Áudio' }}</span>
+                    <span>{{ playingAudioQId === q.id ? 'Pause' : 'Listen' }}</span>
                   </button>
                 </div>
 
-                <!-- Options / Answer preview -->
+                <!-- Options / Answer Key -->
                 <div v-if="q.options && q.options.length" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <div
                     v-for="opt in q.options"
@@ -1045,26 +1061,26 @@ onUnmounted(() => {
                   >
                     <span>{{ opt }}</span>
                     <span v-if="String(opt).trim().toLowerCase() === String(q.correct_answer || '').trim().toLowerCase()" class="text-[0.65rem]">
-                      ✓ Gabarito
+                      Answer Key
                     </span>
                   </div>
                 </div>
 
                 <div v-else-if="q.correct_answer" class="text-xs text-text-muted pt-1">
-                  Gabarito esperado: <strong class="text-success">{{ q.correct_answer }}</strong>
+                  Expected answer: <strong class="text-success">{{ q.correct_answer }}</strong>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- TAB 2: RESPOSTAS DO ALUNO & AVALIAÇÃO DA TATIANA -->
+          <!-- TAB 2: STUDENT ANSWERS & TEACHER GRADING -->
           <div v-else-if="activeTab === 'answers'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
             <div v-if="!answerableExams.length" class="p-12 bg-surface border border-border rounded-2xl text-center text-xs text-text-muted">
-              Nenhuma resposta ou exame concluído para este aluno ainda.
+              No completed exams or submitted answers for this student yet.
             </div>
 
             <div v-else class="space-y-4">
-              <!-- Selector if multiple attempts -->
+              <!-- Attempt Selector -->
               <div v-if="answerableExams.length > 1" class="flex items-center gap-2 overflow-x-auto pb-1">
                 <button
                   v-for="(ae, aIdx) in answerableExams"
@@ -1074,21 +1090,21 @@ onUnmounted(() => {
                   class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border"
                   :class="selectedCompletedExamIdx === aIdx ? 'bg-primary text-white border-primary shadow-xs' : 'bg-surface border-border text-text-muted hover:text-text'"
                 >
-                  Exam done on {{ formatDate(ae.completed_at || ae.started_at) }}
+                  Exam on {{ formatDate(ae.completed_at || ae.started_at) }}
                 </button>
               </div>
 
-              <!-- PAINEL DE AVALIAÇÃO DA PROFESSORA (TATIANA) -->
-              <div class="bg-surface border-2 border-primary/30 rounded-2xl p-5 shadow-sm space-y-4">
+              <!-- TEACHER EVALUATION PANEL -->
+              <div class="bg-surface border border-border rounded-2xl p-5 shadow-xs space-y-4">
                 <div class="flex items-center justify-between gap-2 border-b border-border/80 pb-3">
                   <div class="flex items-center gap-2.5">
                     <div class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
                       <GraduationCap class="w-4 h-4" />
                     </div>
                     <div>
-                      <h4 class="text-sm font-black text-text">Avaliação da Professora Tatiana</h4>
+                      <h4 class="text-sm font-black text-text">Teacher Evaluation &amp; Final Grade</h4>
                       <p class="text-[0.68rem] text-text-muted">
-                        Altere ou atribua a nota final e escreva seu parecer pedagógico para o aluno.
+                        Review the AI score, optionally set a custom teacher grade, and write pedagogical feedback for the student.
                       </p>
                     </div>
                   </div>
@@ -1098,22 +1114,22 @@ onUnmounted(() => {
                     class="text-[0.65rem] font-bold px-2.5 py-0.5 rounded-full bg-success/15 text-success border border-success/30 flex items-center gap-1"
                   >
                     <Check class="w-3 h-3" />
-                    <span>Validado por {{ selectedAnsweredExam.teacher_graded_by || 'Tatiana' }}</span>
+                    <span>Reviewed by {{ selectedAnsweredExam.teacher_graded_by || 'Teacher' }}</span>
                   </span>
                 </div>
 
-                <!-- Comparison Row -->
+                <!-- Score Comparison Row -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <!-- AI Score Block -->
                   <div class="p-3.5 bg-bg-secondary/40 border border-border rounded-xl space-y-1">
-                    <span class="text-[0.65rem] font-bold text-text-muted uppercase tracking-wider block">Nota Calculada pela IA</span>
+                    <span class="text-[0.65rem] font-bold text-text-muted uppercase tracking-wider block">AI Calculated Score</span>
                     <div class="flex items-baseline gap-2">
                       <span class="text-2xl font-black text-text">{{ selectedAnsweredExam?.ai_score ?? selectedAnsweredExam?.score ?? 0 }}%</span>
-                      <span class="text-[0.65rem] text-text-muted">Baseada em múltipla escolha e análise oral</span>
+                      <span class="text-[0.65rem] text-text-muted">Multiple choice, writing &amp; speaking analysis</span>
                     </div>
                   </div>
 
-                  <!-- Teacher Score Input Block -->
+                  <!-- Teacher Score Override Block -->
                   <div class="p-3.5 bg-primary/5 border border-primary/20 rounded-xl space-y-2">
                     <div class="flex items-center justify-between">
                       <label class="flex items-center gap-2 cursor-pointer select-none">
@@ -1123,11 +1139,11 @@ onUnmounted(() => {
                           class="rounded text-primary focus:ring-primary"
                         />
                         <span class="text-[0.68rem] font-bold text-primary uppercase tracking-wider">
-                          Atribuir Nota Oficial da Tatiana (Opcional)
+                          Set Custom Teacher Score (Optional)
                         </span>
                       </label>
                       <span v-if="teacherGradeForm.hasCustomScore" class="text-xs font-black text-primary">{{ teacherGradeForm.score }}%</span>
-                      <span v-else class="text-[0.65rem] text-text-muted italic">Mantendo nota da IA</span>
+                      <span v-else class="text-[0.65rem] text-text-muted italic">Using AI score</span>
                     </div>
 
                     <div v-if="teacherGradeForm.hasCustomScore" class="flex items-center gap-3 pt-1">
@@ -1150,26 +1166,26 @@ onUnmounted(() => {
                         type="button"
                         @click="teacherGradeForm.score = selectedAnsweredExam?.ai_score ?? 70"
                         class="text-[0.65rem] text-text-muted hover:text-primary transition-colors cursor-pointer px-2 py-1 border border-border rounded-lg"
-                        title="Restaurar valor original calculado pela IA"
+                        title="Restore original AI score"
                       >
-                        Restaurar IA
+                        Reset to AI
                       </button>
                     </div>
                   </div>
                 </div>
 
-                <!-- Teacher Feedback Textarea -->
+                <!-- Teacher General Feedback -->
                 <div class="space-y-1.5">
                   <div class="flex items-center justify-between">
                     <label class="text-xs font-bold text-text flex items-center justify-between w-full">
-                      <span>Parecer &amp; Comentários da Professora para o Aluno (Geral)</span>
-                      <span class="text-[0.65rem] text-text-muted font-normal">Visível no histórico de exames do aluno</span>
+                      <span>General Teacher Feedback for Student</span>
+                      <span class="text-[0.65rem] text-text-muted font-normal">Visible in the student's exam history</span>
                     </label>
                   </div>
                   <textarea
                     rows="3"
                     v-model="teacherGradeForm.feedback"
-                    placeholder="Ex: Excelente evolução na fala e vocabulário! Continuar praticando as preposições de tempo... (Opcional, deixe em branco para nenhum parecer geral)"
+                    placeholder="e.g. Great progress in speaking and vocabulary! Keep practicing time prepositions... (Optional)"
                     class="w-full px-3.5 py-2.5 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all resize-y"
                   ></textarea>
                   <div v-if="teacherGradeForm.feedback" class="flex justify-end">
@@ -1179,7 +1195,7 @@ onUnmounted(() => {
                       class="text-[0.65rem] text-destructive hover:underline cursor-pointer inline-flex items-center gap-1"
                     >
                       <Trash2 class="w-3 h-3" />
-                      <span>Limpar parecer geral</span>
+                      <span>Clear feedback</span>
                     </button>
                   </div>
                 </div>
@@ -1191,7 +1207,7 @@ onUnmounted(() => {
                       v-model="teacherGradeForm.passed"
                       class="rounded text-primary focus:ring-primary"
                     />
-                    <span>Considerar aluno aprovado no nível {{ selectedAnsweredExam?.level }}</span>
+                    <span>Mark student as passed for Level {{ selectedAnsweredExam?.level }}</span>
                   </label>
 
                   <button
@@ -1201,15 +1217,15 @@ onUnmounted(() => {
                     class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Save class="w-3.5 h-3.5" :class="isSavingTeacherGrade ? 'animate-spin' : ''" />
-                    <span>{{ isSavingTeacherGrade ? 'Salvando...' : 'Salvar Avaliação da Professora' }}</span>
+                    <span>{{ isSavingTeacherGrade ? 'Saving...' : 'Save Evaluation' }}</span>
                   </button>
                 </div>
               </div>
 
-              <!-- List of Student Answers -->
+              <!-- Student Question-by-Question Answers -->
               <div class="space-y-3">
                 <h5 class="text-xs font-bold uppercase tracking-wider text-text-muted px-1">
-                  Detalhamento das Questões &amp; Respostas do Aluno
+                  Question Breakdown &amp; Student Answers
                 </h5>
 
                 <div
@@ -1233,7 +1249,7 @@ onUnmounted(() => {
                     >
                       <CheckCircle2 v-if="corr.is_correct" class="w-3 h-3" />
                       <XCircle v-else class="w-3 h-3" />
-                      <span>{{ corr.is_correct ? `Correto (+${corr.points_earned || 10} pts)` : `Incorreto (+${corr.points_earned || 0} pts)` }}</span>
+                      <span>{{ corr.is_correct ? `Correct (+${corr.points_earned || 10} pts)` : `Incorrect (+${corr.points_earned || 0} pts)` }}</span>
                     </span>
                   </div>
 
@@ -1245,18 +1261,18 @@ onUnmounted(() => {
                   <!-- Answers Comparison -->
                   <div class="p-3 bg-bg-secondary/40 rounded-xl border border-border space-y-1.5 text-xs">
                     <div>
-                      <span class="text-text-muted">Resposta do aluno: </span>
+                      <span class="text-text-muted">Student answer: </span>
                       <strong :class="corr.is_correct ? 'text-success' : 'text-destructive'">
-                        {{ corr.student_answer || corr.raw_student_answer || '(não respondida)' }}
+                        {{ corr.student_answer || corr.raw_student_answer || '(not answered)' }}
                       </strong>
                     </div>
 
                     <div v-if="corr.correct_answer && !corr.is_correct">
-                      <span class="text-text-muted">Gabarito esperado: </span>
+                      <span class="text-text-muted">Expected answer: </span>
                       <strong class="text-success">{{ corr.correct_answer }}</strong>
                     </div>
 
-                    <!-- Audio Player if speaking / listening submission -->
+                    <!-- Audio Player if speaking submission -->
                     <div v-if="corr.student_audio_data" class="pt-2 flex items-center gap-2">
                       <button
                         type="button"
@@ -1265,23 +1281,23 @@ onUnmounted(() => {
                       >
                         <Pause v-if="playingAudioQId === `corr_${cIdx}`" class="w-3 h-3" />
                         <Play v-else class="w-3 h-3" />
-                        <span>{{ playingAudioQId === `corr_${cIdx}` ? 'Pausar Áudio' : 'Ouvir Áudio Gravado pelo Aluno' }}</span>
+                        <span>{{ playingAudioQId === `corr_${cIdx}` ? 'Pause Audio' : 'Listen to Student Recording' }}</span>
                       </button>
                     </div>
                   </div>
 
                   <!-- Pedagogical Feedback from AI -->
                   <div v-if="corr.explanation" class="text-xs text-text-muted leading-relaxed bg-bg p-3 rounded-xl border border-border/80">
-                    <span class="font-bold text-text block mb-0.5">Explicação pedagógica da IA:</span>
+                    <span class="font-bold text-text block mb-0.5">AI Pedagogical Explanation:</span>
                     <span>{{ corr.explanation }}</span>
                   </div>
 
-                  <!-- Teacher Per-Question Comment (Optional, Editable & Deletable) -->
+                  <!-- Teacher Per-Question Comment -->
                   <div class="p-3.5 bg-primary/5 rounded-xl border border-primary/20 space-y-2">
                     <div class="flex items-center justify-between">
                       <span class="text-xs font-bold text-primary flex items-center gap-1.5">
                         <MessageSquare class="w-3.5 h-3.5" />
-                        <span>Comentário da Tatiana para esta questão (Opcional)</span>
+                        <span>Teacher Comment for Question {{ cIdx + 1 }} (Optional)</span>
                       </span>
 
                       <button
@@ -1292,20 +1308,20 @@ onUnmounted(() => {
                         class="text-[0.65rem] text-destructive hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="w-3 h-3" />
-                        <span>Apagar comentário</span>
+                        <span>Delete comment</span>
                       </button>
                     </div>
 
                     <textarea
                       rows="2"
                       v-model="teacherQuestionComments[corr.question_id || `q${cIdx + 1}`]"
-                      placeholder="Ex: Excelente clareza na pronúncia! Apenas cuide da entonação na pergunta... (Opcional)"
+                      placeholder="Add a specific note for the student on this question... (Optional)"
                       class="w-full px-3 py-2 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all resize-y"
                     ></textarea>
 
                     <div class="flex items-center justify-between pt-0.5">
                       <span class="text-[0.65rem] text-text-muted">
-                        {{ teacherQuestionComments[corr.question_id || `q${cIdx + 1}`] ? 'Comentário personalizado pronto para o aluno' : 'Sem comentário específico nesta questão' }}
+                        {{ teacherQuestionComments[corr.question_id || `q${cIdx + 1}`] ? 'Custom note ready for student' : 'No custom note on this question' }}
                       </span>
                       <button
                         type="button"
@@ -1314,7 +1330,7 @@ onUnmounted(() => {
                         class="px-2.5 py-1 rounded-lg bg-primary/10 hover:bg-primary text-primary hover:text-white text-[0.68rem] font-bold transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Save class="w-3 h-3" :class="isSavingQuestionComment[corr.question_id || `q${cIdx + 1}`] ? 'animate-spin' : ''" />
-                        <span>{{ isSavingQuestionComment[corr.question_id || `q${cIdx + 1}`] ? 'Salvando...' : 'Salvar nesta questão' }}</span>
+                        <span>{{ isSavingQuestionComment[corr.question_id || `q${cIdx + 1}`] ? 'Saving...' : 'Save Note' }}</span>
                       </button>
                     </div>
                   </div>
@@ -1323,28 +1339,30 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- TAB 3: BASE DE ATIVIDADES PLAYWRIGHT -->
+          <!-- TAB 3: TRAIL & LEVEL ACTIVITIES -->
           <div v-else-if="activeTab === 'activities'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
             <div class="bg-surface border border-border rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-4">
               <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-text">Atividades Concluídas no Nível {{ studentDetail.student.level }}</h4>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-text">
+                  Learning Trail &amp; Level {{ studentDetail.student.level }} Activities
+                </h4>
                 <p class="text-[0.68rem] text-text-muted">
-                  Base estruturada pelo Playwright estritamente para Grammar, Vocabulary, Listening e Reading.
+                  Activities configured in the student's Learning Trail and completed at their level used to generate the exam.
                 </p>
               </div>
               <button
                 type="button"
-                @click="handleSyncPlaywright(true)"
-                :disabled="isSyncingPlaywright"
-                class="px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-all flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
+                @click="handleSyncActivities(true)"
+                :disabled="isSyncingActivities"
+                class="px-3 py-1.5 rounded-xl bg-surface border border-border text-xs font-bold text-text hover:border-primary/40 hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
               >
-                <RefreshCw class="w-3.5 h-3.5" :class="isSyncingPlaywright ? 'animate-spin' : ''" />
-                <span>Forçar Re-extração</span>
+                <RefreshCw class="w-3.5 h-3.5" :class="isSyncingActivities ? 'animate-spin text-primary' : ''" />
+                <span>{{ isSyncingActivities ? 'Syncing...' : 'Sync Activities' }}</span>
               </button>
             </div>
 
             <div v-if="!completedActivities.length" class="p-12 bg-surface border border-border rounded-2xl text-center text-xs text-text-muted">
-              Nenhuma atividade de Grammar até Reading concluída neste nível pelo aluno.
+              No trail or level activities found for this student yet.
             </div>
 
             <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1355,17 +1373,28 @@ onUnmounted(() => {
               >
                 <div class="flex items-center justify-between gap-2">
                   <span
-                    class="text-[0.62rem] font-bold uppercase px-2 py-0.5 rounded-md border"
-                    :class="getModalityBadge(act.category).color"
+                    class="text-[0.62rem] font-bold uppercase px-2 py-0.5 rounded-md border bg-bg-secondary border-border text-text"
                   >
                     {{ act.category }}
                   </span>
-                  <span
-                    class="text-[0.62rem] font-bold px-2 py-0.5 rounded-md border"
-                    :class="act.scraped ? 'bg-success/10 text-success border-success/20' : 'bg-amber-500/10 text-amber-500 border-amber-500/20'"
-                  >
-                    {{ act.scraped ? '✓ Salvo no Banco' : 'Pendente Playwright' }}
-                  </span>
+                  <div class="flex items-center gap-1.5">
+                    <span
+                      class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md border"
+                      :class="
+                        act.from_learning_trail
+                          ? 'bg-primary/10 text-primary border-primary/20'
+                          : 'bg-bg-secondary text-text-muted border-border'
+                      "
+                    >
+                      {{ act.from_learning_trail ? 'Learning Trail' : 'Level Activity' }}
+                    </span>
+                    <span
+                      v-if="act.is_student_completed"
+                      class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md bg-success/10 text-success border border-success/20"
+                    >
+                      Completed
+                    </span>
+                  </div>
                 </div>
 
                 <h5 class="text-xs font-bold text-text truncate">
@@ -1373,9 +1402,9 @@ onUnmounted(() => {
                 </h5>
 
                 <div class="text-[0.65rem] text-text-muted flex items-center gap-2">
-                  <span>{{ act.questions?.length || 0 }} questões extraídas</span>
-                  <span v-if="act.reading_text">• Texto de Reading</span>
-                  <span v-if="act.audio_text">• Áudio de Listening</span>
+                  <span>{{ act.questions?.length || 0 }} reference questions</span>
+                  <span v-if="act.reading_text">• Reading Passage</span>
+                  <span v-if="act.audio_text">• Listening Script</span>
                 </div>
 
                 <a
@@ -1384,7 +1413,7 @@ onUnmounted(() => {
                   target="_blank"
                   class="text-[0.65rem] text-primary hover:underline inline-flex items-center gap-1 font-medium pt-1"
                 >
-                  <span>Abrir atividade original</span>
+                  <span>Open activity</span>
                   <ExternalLink class="w-2.5 h-2.5" />
                 </a>
               </div>
@@ -1394,7 +1423,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- MODAL: AJUSTE PONTUAL COM IA -->
+    <!-- MODAL: ADJUST QUESTION WITH AI -->
     <Teleport to="body">
       <div
         v-if="aiModalQuestion"
@@ -1407,8 +1436,8 @@ onUnmounted(() => {
                 <Sparkles class="w-4 h-4" />
               </div>
               <div>
-                <h4 class="text-sm font-black text-text">Ajustar Questão {{ aiModalQuestion.id.toUpperCase() }} com IA</h4>
-                <p class="text-[0.68rem] text-text-muted">A IA reescreverá a questão em tempo real mantendo o nível CEFR.</p>
+                <h4 class="text-sm font-black text-text">Adjust Question {{ aiModalQuestion.id.toUpperCase() }} with AI</h4>
+                <p class="text-[0.68rem] text-text-muted">AI will rewrite the question in real time while preserving the CEFR level.</p>
               </div>
             </div>
             <button
@@ -1421,13 +1450,13 @@ onUnmounted(() => {
           </div>
 
           <div class="p-3 bg-bg-secondary/40 rounded-xl border border-border text-xs text-text">
-            <span class="text-text-muted font-bold block mb-0.5">Enunciado Atual:</span>
+            <span class="text-text-muted font-bold block mb-0.5">Current Question:</span>
             <span>{{ aiModalQuestion.question }}</span>
           </div>
 
-          <!-- Quick suggestions -->
+          <!-- Quick Suggestions -->
           <div class="space-y-1.5">
-            <span class="text-[0.68rem] font-bold uppercase tracking-wider text-text-muted block">Sugestões Rápidas:</span>
+            <span class="text-[0.68rem] font-bold uppercase tracking-wider text-text-muted block">Quick Suggestions:</span>
             <div class="flex flex-wrap gap-1.5">
               <button
                 v-for="sug in QUICK_AI_SUGGESTIONS"
@@ -1441,13 +1470,13 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Prompt input -->
+          <!-- Prompt Input -->
           <div class="space-y-1.5">
-            <label class="text-xs font-bold text-text">Instrução para a IA:</label>
+            <label class="text-xs font-bold text-text">Instruction for AI:</label>
             <textarea
               rows="3"
               v-model="aiModalSuggestion"
-              placeholder="Ex: Troque as opções para focar no Simple Past irregular e use o vocabulário de viagens..."
+              placeholder="e.g. Change the options to focus on irregular Simple Past verbs and travel vocabulary..."
               class="w-full px-3 py-2 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all resize-y"
             ></textarea>
           </div>
@@ -1458,7 +1487,7 @@ onUnmounted(() => {
               @click="aiModalQuestion = null"
               class="px-4 py-2 rounded-xl bg-surface border border-border text-xs font-bold text-text-muted hover:text-text cursor-pointer"
             >
-              Cancelar
+              Cancel
             </button>
             <button
               type="button"
@@ -1467,14 +1496,14 @@ onUnmounted(() => {
               class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Sparkles class="w-3.5 h-3.5" :class="isAiImproving ? 'animate-spin' : ''" />
-              <span>{{ isAiImproving ? 'Ajustando...' : 'Aplicar Ajuste' }}</span>
+              <span>{{ isAiImproving ? 'Updating...' : 'Apply AI Changes' }}</span>
             </button>
           </div>
         </div>
       </div>
     </Teleport>
 
-    <!-- MODAL: EDIÇÃO MANUAL DE QUESTÃO -->
+    <!-- MODAL: MANUAL QUESTION EDIT -->
     <Teleport to="body">
       <div
         v-if="manualModalQuestion"
@@ -1487,8 +1516,8 @@ onUnmounted(() => {
                 <Edit3 class="w-4 h-4" />
               </div>
               <div>
-                <h4 class="text-sm font-black text-text">Editar Questão {{ manualModalQuestion.id.toUpperCase() }}</h4>
-                <p class="text-[0.68rem] text-text-muted">Ajuste diretamente enunciado, opções e gabarito.</p>
+                <h4 class="text-sm font-black text-text">Edit Question {{ manualModalQuestion.id.toUpperCase() }}</h4>
+                <p class="text-[0.68rem] text-text-muted">Directly edit the question stem, passage, options, and answer key.</p>
               </div>
             </div>
             <button
@@ -1500,10 +1529,9 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Form Fields -->
           <div class="space-y-3 text-xs">
             <div class="space-y-1">
-              <label class="font-bold text-text">Enunciado da Questão:</label>
+              <label class="font-bold text-text">Question Stem:</label>
               <textarea
                 rows="2"
                 v-model="manualDraft.question"
@@ -1512,7 +1540,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="manualModalQuestion.type === 'reading'" class="space-y-1">
-              <label class="font-bold text-text">Texto de Leitura (Reading Passage):</label>
+              <label class="font-bold text-text">Reading Passage:</label>
               <textarea
                 rows="4"
                 v-model="manualDraft.reading_text"
@@ -1521,7 +1549,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="manualModalQuestion.type === 'listening'" class="space-y-1">
-              <label class="font-bold text-text">Script de Áudio (Listening Script):</label>
+              <label class="font-bold text-text">Listening Audio Script:</label>
               <textarea
                 rows="3"
                 v-model="manualDraft.audio_text"
@@ -1530,7 +1558,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="manualDraft.options && manualDraft.options.length" class="space-y-1.5">
-              <label class="font-bold text-text">Alternativas:</label>
+              <label class="font-bold text-text">Options:</label>
               <div v-for="(_, oIdx) in manualDraft.options" :key="oIdx" class="flex items-center gap-2">
                 <span class="w-5 text-center font-bold text-text-muted">{{ String.fromCharCode(65 + oIdx) }}</span>
                 <input
@@ -1542,7 +1570,7 @@ onUnmounted(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="font-bold text-text">Resposta Correta (Gabarito):</label>
+              <label class="font-bold text-text">Correct Answer (Answer Key):</label>
               <input
                 type="text"
                 v-model="manualDraft.correct_answer"
@@ -1551,7 +1579,7 @@ onUnmounted(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="font-bold text-text">Explicação Pedagógica:</label>
+              <label class="font-bold text-text">Pedagogical Explanation:</label>
               <textarea
                 rows="2"
                 v-model="manualDraft.explanation"
@@ -1566,7 +1594,7 @@ onUnmounted(() => {
               @click="manualModalQuestion = null"
               class="px-4 py-2 rounded-xl bg-surface border border-border text-xs font-bold text-text-muted hover:text-text cursor-pointer"
             >
-              Cancelar
+              Cancel
             </button>
             <button
               type="button"
@@ -1575,14 +1603,14 @@ onUnmounted(() => {
               class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Save class="w-3.5 h-3.5" :class="isSavingManual ? 'animate-spin' : ''" />
-              <span>{{ isSavingManual ? 'Salvando...' : 'Salvar Questão' }}</span>
+              <span>{{ isSavingManual ? 'Saving...' : 'Save Question' }}</span>
             </button>
           </div>
         </div>
       </div>
     </Teleport>
 
-    <!-- MODAL: RESET DE EXAME -->
+    <!-- MODAL: EXAM RESET OPTIONS -->
     <Teleport to="body">
       <div
         v-if="isResetModalOpen"
@@ -1590,7 +1618,7 @@ onUnmounted(() => {
       >
         <div class="w-full max-w-md bg-surface border border-border rounded-3xl shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-200">
           <div class="flex items-center justify-between border-b border-border/80 pb-3">
-            <h4 class="text-sm font-black text-text">Opções de Reset de Exame</h4>
+            <h4 class="text-sm font-black text-text">Exam Reset Options</h4>
             <button type="button" @click="isResetModalOpen = false" class="p-1 rounded-lg text-text-muted hover:text-text cursor-pointer">
               <X class="w-4 h-4" />
             </button>
@@ -1603,8 +1631,8 @@ onUnmounted(() => {
               :disabled="isResettingExam"
               class="w-full p-3 rounded-2xl bg-bg hover:bg-bg-secondary border border-border text-left transition-colors cursor-pointer space-y-0.5"
             >
-              <span class="font-bold text-text block">Reabrir Exame Atual</span>
-              <span class="text-text-muted">Mantém as 10 questões aprovadas e permite ao aluno refazer a prova agora.</span>
+              <span class="font-bold text-text block">Reopen Current Exam</span>
+              <span class="text-text-muted">Keeps the current approved questions and allows the student to retake the exam immediately.</span>
             </button>
 
             <button
@@ -1613,8 +1641,8 @@ onUnmounted(() => {
               :disabled="isResettingExam"
               class="w-full p-3 rounded-2xl bg-destructive/5 hover:bg-destructive/10 border border-destructive/20 text-left transition-colors cursor-pointer space-y-0.5"
             >
-              <span class="font-bold text-destructive block">Zerar Ciclo Trimestral</span>
-              <span class="text-text-muted">Apaga tentativas em andamento e permite gerar um novo exame do zero.</span>
+              <span class="font-bold text-destructive block">Reset Full Exam Cycle</span>
+              <span class="text-text-muted">Clears active attempts and allows generating a brand-new exam from scratch.</span>
             </button>
           </div>
         </div>

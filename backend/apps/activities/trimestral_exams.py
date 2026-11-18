@@ -2469,6 +2469,28 @@ class TrimestralExamService:
             f"[TrimestralExamService] Exame {exam.id} submetido por {username}: Score={score}%, Passed={passed}."
         )
 
+        # Broadcast live WebSocket updates to teachers, student, and leaderboard
+        try:
+            from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
+
+            exam_ws_data = {
+                "student_username": username,
+                "exam_id": str(exam.id),
+                "action": "submitted",
+                "score": score,
+                "passed": passed,
+                "level": current_level,
+            }
+            notify_teacher("exam_updated", exam_ws_data)
+            notify_teacher("dashboard_updated", {"section": "exams", "action": "submitted", "student_username": username})
+            notify_teacher("dashboard_updated", {"section": "reports", "action": "exam_submitted", "student_username": username})
+            notify_teacher("learning_trail_updated", {"student_username": username, "action": "exam_submitted"})
+            notify_user(username, "exam_updated", exam_ws_data)
+            notify_user(username, "user_stats_updated", {"username": username, "xp_earned": xp_earned})
+            notify_all_users("competition_updated", {"username": username, "xp_earned": xp_earned})
+        except Exception as ws_err:
+            logger.debug(f"[TrimestralExamService] Warning broadcasting exam submit WS: {ws_err}")
+
         return {
             "exam_id": str(exam.id),
             "score": score,

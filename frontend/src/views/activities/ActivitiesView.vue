@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
   Layers,
@@ -532,11 +532,25 @@ const tabs = [
   { id: 'news', label: 'News', icon: Newspaper },
 ] as const;
 
+function handleActivitiesWsRefresh() {
+  fetchSubmissions();
+  fetchCurrentTabContent();
+}
+
 onMounted(() => {
   fetchSubmissions();
   fetchCurrentTabContent().then(() => {
     setTimeout(prewarmStaticActivityCatalogs, 400);
   });
+  window.addEventListener('content-updated', handleActivitiesWsRefresh);
+  window.addEventListener('learning-trail-step-updated', fetchSubmissions);
+  window.addEventListener('user-profile-updated', handleActivitiesWsRefresh);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('content-updated', handleActivitiesWsRefresh);
+  window.removeEventListener('learning-trail-step-updated', fetchSubmissions);
+  window.removeEventListener('user-profile-updated', handleActivitiesWsRefresh);
 });
 </script>
 

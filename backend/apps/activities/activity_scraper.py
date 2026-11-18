@@ -273,6 +273,63 @@ class ActivityPlaywrightScraper:
         seen_keys = set()
         matched_items: List[Dict[str, Any]] = []
 
+        # 1. Include activities configured by the teacher in the student's Learning Trail
+        try:
+            from apps.authentication.models import User
+
+            trail_user = User.objects.filter(username__iexact=username).first()
+            if trail_user:
+                trail_data = None
+                if isinstance(trail_user.weekly_plan, dict) and "learning_trail" in trail_user.weekly_plan:
+                    trail_data = trail_user.weekly_plan.get("learning_trail")
+                elif isinstance(trail_user.study_goals, dict) and "learning_trail" in trail_user.study_goals:
+                    trail_data = trail_user.study_goals.get("learning_trail")
+
+                if isinstance(trail_data, dict):
+                    for ph in trail_data.get("phases") or []:
+                        for st in ph.get("steps") or []:
+                            raw_route = str(st.get("route") or "").strip()
+                            st_url = cls.normalize_url(raw_route) if raw_route.startswith("http") else ""
+                            st_title = str(st.get("title") or "").strip()
+                            st_cat_raw = str(st.get("category") or "").strip().lower()
+                            cat_info = catalog_by_url.get(st_url, {})
+                            category = (
+                                cls.classify_category(st_cat_raw, {"category": st_cat_raw}, st_url)
+                                or cat_info.get("category")
+                                or (st_cat_raw if st_cat_raw in ALLOWED_EXAM_CATEGORIES else None)
+                            )
+                            if not category:
+                                continue
+
+                            slug = cat_info.get("slug") or ""
+                            if not slug and st_url:
+                                slug = urlparse(st_url).path.strip("/").split("/")[-1]
+
+                            dedup_key = st_url or f"{category}:{slug or st_title.lower()}"
+                            if not dedup_key or dedup_key in seen_keys:
+                                continue
+                            seen_keys.add(dedup_key)
+
+                            act_levels = cls.extract_activity_levels({"title": st_title}, st_url, st_title)
+                            matched_items.append({
+                                "submission_id": str(st.get("id") or f"trail-{len(matched_items)}"),
+                                "url": st_url,
+                                "slug": slug,
+                                "title": st_title or cat_info.get("title") or st_url,
+                                "category": category,
+                                "level": target_level or (act_levels[0] if act_levels else "A1"),
+                                "activity_levels": act_levels,
+                                "score": 100 if st.get("is_completed") else 0,
+                                "completed_at": st.get("completed_at"),
+                                "is_student_completed": bool(st.get("is_completed")),
+                                "from_learning_trail": True,
+                                "phase_title": ph.get("title", ""),
+                                "description": st.get("description", ""),
+                            })
+        except Exception as trail_err:
+            logger.debug(f"[ActivityPlaywrightScraper] Warning reading student trail for {username}: {trail_err}")
+
+        # 2. Include activities completed by the student at their current CEFR level
         for s in subs:
             meta = s.metadata if isinstance(s.metadata, dict) else {}
             raw_url = meta.get("url") or meta.get("activity_id") or meta.get("id") or ""
@@ -316,6 +373,7 @@ class ActivityPlaywrightScraper:
                 "score": s.score,
                 "completed_at": s.created_at.isoformat() if s.created_at else None,
                 "is_student_completed": True,
+                "from_learning_trail": False,
             })
 
         # Anexa registros já salvos em scraped_activity_contents
@@ -838,15 +896,38 @@ class ActivityPlaywrightScraper:
         lines: List[str] = []
         if username and student_activities:
             lines.append(
-                f"STUDENT COMPLETED ACTIVITIES AT CURRENT LEVEL {lvl} "
-                f"(Verified via Playwright & stored in database — ONLY Grammar, Vocabulary, Listening, and Reading; "
-                f"Music, Flashcards, Simulations, Games, and News are strictly excluded):"
+                f"STUDENT LEARNING TRAIL & COMPLETED ACTIVITIES AT CURRENT LEVEL {lvl} "
+                f"(Activities assigned by the teacher in the student's Learning Trail + activities completed at level {lvl}):"
             )
         else:
             lines.append(
                 f"LEVEL {lvl} VERIFIED ACTIVITIES IN DATABASE "
-                f"(Strictly Grammar, Vocabulary, Listening, and Reading):"
+                f"(Grammar, Vocabulary, Listening, and Reading):"
             )
+
+        # Also include any additional Learning Trail steps (simulations, speaking/writing prompts, custom quests)
+        if username:
+            try:
+                from apps.authentication.models import User
+
+                t_user = User.objects.filter(username__iexact=username).first()
+                t_plan = (t_user.weekly_plan or {}).get("learning_trail") if t_user and isinstance(t_user.weekly_plan, dict) else None
+                if isinstance(t_plan, dict) and t_plan.get("phases"):
+                    trail_summary_lines = []
+                    for ph in t_plan.get("phases") or []:
+                        ph_title = ph.get("title") or f"Phase {ph.get('number', 1)}"
+                        for st in ph.get("steps") or []:
+                            st_cat = (st.get("category") or "activity").upper()
+                            st_title = st.get("title") or ""
+                            st_desc = f" ({st.get('description')})" if st.get("description") else ""
+                            st_done = "Completed" if st.get("is_completed") else "Assigned in Trail"
+                            if st_title:
+                                trail_summary_lines.append(f"  - [{ph_title} | {st_cat} | {st_done}]: {st_title}{st_desc}")
+                    if trail_summary_lines:
+                        lines.append("\n### TEACHER'S CUSTOM LEARNING TRAIL FOR THIS STUDENT (Primary Exam Basis):")
+                        lines.extend(trail_summary_lines[:15])
+            except Exception:
+                pass
 
         titles_by_cat: Dict[str, List[str]] = {c: [] for c in by_cat}
 
@@ -859,8 +940,13 @@ class ActivityPlaywrightScraper:
                 continue
 
             lines.append(f"\n### {cat.upper()} BASE ACTIVITIES (Level {lvl}):")
-            for act in cat_acts[:3]:
-                origin_tag = "COMPLETED BY STUDENT" if act.get("is_student_completed") else f"LEVEL {lvl} REFERENCE"
+            for act in cat_acts[:4]:
+                if act.get("from_learning_trail"):
+                    origin_tag = "ASSIGNED IN LEARNING TRAIL & COMPLETED" if act.get("is_student_completed") else "ASSIGNED IN LEARNING TRAIL BY TEACHER"
+                elif act.get("is_student_completed"):
+                    origin_tag = "COMPLETED BY STUDENT IN LEVEL"
+                else:
+                    origin_tag = f"LEVEL {lvl} REFERENCE"
                 act_title = act.get("title") or act.get("slug") or cat
                 titles_by_cat[cat].append(act_title)
                 lines.append(f"- Activity ({origin_tag}): \"{act_title}\"")

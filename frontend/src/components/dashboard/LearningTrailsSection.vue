@@ -6,8 +6,8 @@ import {
   Trash2,
   Save,
   RotateCcw,
+  Lock,
   Unlock,
-  Swords,
   Trophy,
   BookOpen,
   Headphones,
@@ -22,10 +22,17 @@ import {
   ChevronDown,
   Loader2,
   X,
+  Copy,
+  ExternalLink,
+  Award,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
+
+const emit = defineEmits<{
+  (e: 'open-student-exam', username: string): void;
+}>();
 
 interface Step {
   id: string;
@@ -35,6 +42,7 @@ interface Step {
   route?: string;
   target_count?: number;
   progress?: number;
+  status?: 'pending' | 'doing' | 'completed';
   is_completed?: boolean;
   completed_at?: string | null;
 }
@@ -44,6 +52,9 @@ interface BossFight {
   title: string;
   description: string;
   min_score: number;
+  exam_generated?: boolean;
+  exam_id?: string | null;
+  generated_at?: string | null;
   is_unlocked: boolean;
   is_completed: boolean;
   score?: number | null;
@@ -70,6 +81,9 @@ interface LearningTrail {
   title: string;
   level: string;
   teacher_notes?: string;
+  is_teacher_custom?: boolean;
+  is_unlocked_for_student?: boolean;
+  cloned_from?: string;
   phases: Phase[];
   updated_at?: string;
   updated_by?: string;
@@ -88,14 +102,17 @@ const toast = useToast();
 const students = ref<any[]>([]);
 const selectedUsername = ref<string>('');
 const searchQuery = ref('');
+const selectedLevelFilter = ref<string>('ALL');
 const isLoadingStudents = ref(false);
 const isLoadingTrail = ref(false);
 const isSaving = ref(false);
-const isApplyingTemplate = ref(false);
+const isTogglingAccess = ref(false);
+const generatingPhaseId = ref<string | null>(null);
+const unlockingPhaseId = ref<string | null>(null);
 
 const trail = ref<LearningTrail | null>(null);
 
-// Modal de adicionar / editar etapa
+// Add / Edit Activity Modal State
 const isStepModalOpen = ref(false);
 const isEditingStep = ref(false);
 const editingStepId = ref<string | null>(null);
@@ -106,38 +123,78 @@ const newStepTitle = ref<string>('');
 const newStepDescription = ref<string>('');
 const newStepRoute = ref<string>('/activities?tab=grammar');
 
-// Autocomplete do Catálogo
+// Catalog Autocomplete State
 const catalogSuggestions = ref<CatalogItem[]>([]);
 const isSearchingCatalog = ref(false);
 const showSuggestions = ref(false);
 let searchDebounceTimer: any = null;
 
-// Categorias
+// Clone Trail Modal State
+const isCloneModalOpen = ref(false);
+const cloneDirection = ref<'to_others' | 'from_student'>('to_others');
+const cloneMode = ref<'replace' | 'append'>('replace');
+const isCloning = ref(false);
+const cloneTargetSearch = ref('');
+const cloneTargetLevel = ref<string>('ALL');
+const selectedTargetUsernames = ref<string[]>([]);
+const selectedSourceUsername = ref<string>('');
+const sourcePreviewTrail = ref<LearningTrail | null>(null);
+const isLoadingSourcePreview = ref(false);
+const selectedClonePhaseIds = ref<string[]>([]);
+const selectedCloneStepIds = ref<string[]>([]);
+
+// Unified Design System Categories
 const CATEGORIES = [
-  { id: 'grammar', label: 'Grammar', icon: FileText, tab: 'grammar', color: 'text-blue-500 bg-blue-500/10 border-blue-500/20' },
-  { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen, tab: 'vocabulary', color: 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20' },
-  { id: 'reading', label: 'Reading', icon: BookOpen, tab: 'reading', color: 'text-amber-500 bg-amber-500/10 border-amber-500/20' },
-  { id: 'listening', label: 'Listening / Podcast', icon: Headphones, tab: 'listening', color: 'text-purple-500 bg-purple-500/10 border-purple-500/20' },
-  { id: 'simulations', label: 'Simulations / Voice', icon: Users, tab: 'simulations', color: 'text-rose-500 bg-rose-500/10 border-rose-500/20' },
-  { id: 'music', label: 'Music & Lyrics', icon: Music, tab: 'musics', color: 'text-pink-500 bg-pink-500/10 border-pink-500/20' },
-  { id: 'games', label: 'Games & Wordwall', icon: Gamepad2, tab: 'games', color: 'text-indigo-500 bg-indigo-500/10 border-indigo-500/20' },
-  { id: 'flashcards', label: 'Flashcards (SRS)', icon: Sparkles, tab: 'flashcards', color: 'text-yellow-500 bg-yellow-500/10 border-yellow-500/20' },
-  { id: 'custom', label: 'Custom Quest', icon: FileText, tab: 'grammar', color: 'text-cyan-500 bg-cyan-500/10 border-cyan-500/20' },
+  { id: 'grammar', label: 'Grammar', icon: FileText, tab: 'grammar' },
+  { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen, tab: 'vocabulary' },
+  { id: 'reading', label: 'Reading', icon: BookOpen, tab: 'reading' },
+  { id: 'listening', label: 'Listening', icon: Headphones, tab: 'listening' },
+  { id: 'simulations', label: 'Simulations / Voice', icon: Users, tab: 'simulations' },
+  { id: 'music', label: 'Music & Lyrics', icon: Music, tab: 'musics' },
+  { id: 'games', label: 'Games & Wordwall', icon: Gamepad2, tab: 'games' },
+  { id: 'flashcards', label: 'Flashcards (SRS)', icon: Sparkles, tab: 'flashcards' },
+  { id: 'custom', label: 'Custom Activity', icon: Compass, tab: 'grammar' },
 ];
+
+function getCategoryMeta(cat: string) {
+  const c = (cat || '').toLowerCase();
+  return (
+    CATEGORIES.find((item) => item.id === c) || {
+      id: cat,
+      label: (cat || 'Activity').toUpperCase(),
+      icon: Compass,
+      tab: 'grammar',
+    }
+  );
+}
+
+function getStepStatus(step: Step): 'pending' | 'doing' | 'completed' {
+  const s = (step.status || '').toLowerCase();
+  if (s === 'completed' || step.is_completed) return 'completed';
+  if (s === 'doing') return 'doing';
+  return 'pending';
+}
 
 function handleLearningTrailUpdate(event?: any) {
   const data = event?.detail || event;
   if (!data) return;
 
-  // Atualização instantânea em memória se for o aluno atualmente selecionado
+  const liveStatus: 'pending' | 'doing' | 'completed' =
+    data.status === 'doing'
+      ? 'doing'
+      : data.status === 'completed' || data.is_completed
+      ? 'completed'
+      : 'pending';
+
   if (selectedUsername.value && data.student_username === selectedUsername.value && trail.value) {
     let stepFound = false;
     for (const phase of trail.value.phases) {
       if (!data.phase_id || phase.id === data.phase_id) {
         const step = phase.steps.find((s) => s.id === data.step_id);
         if (step) {
-          step.is_completed = data.is_completed;
-          step.progress = data.is_completed ? (step.target_count || 1) : 0;
+          step.status = liveStatus;
+          step.is_completed = liveStatus === 'completed';
+          step.progress = liveStatus === 'completed' ? (step.target_count || 1) : 0;
           stepFound = true;
         }
         if (data.boss_unlocked !== undefined && phase.boss_fight) {
@@ -153,17 +210,22 @@ function handleLearningTrailUpdate(event?: any) {
   }
 
   if (data.student_name && data.step_title) {
-    toast.info(
-      `${data.student_name}: "${data.step_title}" marked as ${
-        data.is_completed ? 'Completed' : 'Pending'
-      }`
-    );
+    const label = liveStatus === 'completed' ? 'Completed' : liveStatus === 'doing' ? 'Doing' : 'Pending';
+    toast.info(`${data.student_name}: "${data.step_title}" is now ${label}`);
   }
 }
 
 function handleFullTrailUpdate(event?: any) {
   const data = event?.detail || event;
   if (!data) return;
+
+  if (data.student_username && data.is_unlocked_for_student !== undefined) {
+    const row = students.value.find((s) => s.username === data.student_username);
+    if (row) {
+      row.trail_unlocked = Boolean(data.is_unlocked_for_student);
+    }
+  }
+
   if (selectedUsername.value && data.student_username === selectedUsername.value) {
     if (data.trail) {
       trail.value = data.trail;
@@ -173,57 +235,68 @@ function handleFullTrailUpdate(event?: any) {
   }
 }
 
+function handleExamWsUpdate(event?: any) {
+  const data = event?.detail || event;
+  if (selectedUsername.value && (!data?.student_username || data.student_username === selectedUsername.value)) {
+    loadTrail(selectedUsername.value);
+  }
+}
+
 onMounted(() => {
   loadStudents();
-
-  window.addEventListener(
-    'learning-trail-step-updated',
-    handleLearningTrailUpdate
-  );
-  window.addEventListener(
-    'learning-trail-updated',
-    handleFullTrailUpdate
-  );
+  window.addEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
+  window.addEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.addEventListener('exam-updated', handleExamWsUpdate);
 });
 
 onUnmounted(() => {
-  window.removeEventListener(
-    'learning-trail-step-updated',
-    handleLearningTrailUpdate
-  );
-  window.removeEventListener(
-    'learning-trail-updated',
-    handleFullTrailUpdate
-  );
+  window.removeEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
+  window.removeEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.removeEventListener('exam-updated', handleExamWsUpdate);
 });
 
-function getCategoryMeta(cat: string) {
-  const c = (cat || '').toLowerCase();
-  return (
-    CATEGORIES.find((item) => item.id === c) || {
-      id: cat,
-      label: cat.toUpperCase(),
-      icon: Compass,
-      tab: 'grammar',
-      color: 'text-primary bg-primary/10 border-primary/20',
-    }
-  );
-}
-
-// Filtro de alunos
 const filteredStudents = computed(() => {
-  if (!searchQuery.value.trim()) return students.value;
-  const q = searchQuery.value.toLowerCase();
-  return students.value.filter(
-    (s) =>
+  const q = searchQuery.value.trim().toLowerCase();
+  return students.value.filter((s) => {
+    if (selectedLevelFilter.value !== 'ALL' && (s.level || 'A1').toUpperCase() !== selectedLevelFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    return (
       (s.name || '').toLowerCase().includes(q) ||
       (s.username || '').toLowerCase().includes(q) ||
       (s.level || '').toLowerCase().includes(q)
-  );
+    );
+  });
 });
 
 const currentStudent = computed(() => {
   return students.value.find((s) => s.username === selectedUsername.value) || null;
+});
+
+const otherStudents = computed(() => {
+  return students.value.filter((s) => s.username !== selectedUsername.value);
+});
+
+const filteredCloneTargetStudents = computed(() => {
+  const q = cloneTargetSearch.value.trim().toLowerCase();
+  return otherStudents.value.filter((s) => {
+    if (cloneTargetLevel.value !== 'ALL' && (s.level || 'A1').toUpperCase() !== cloneTargetLevel.value) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.username || '').toLowerCase().includes(q)
+    );
+  });
+});
+
+const activeCloneSourceTrail = computed<LearningTrail | null>(() => {
+  if (cloneDirection.value === 'to_others') {
+    return trail.value;
+  }
+  return sourcePreviewTrail.value;
 });
 
 async function loadStudents() {
@@ -235,8 +308,8 @@ async function loadStudents() {
       selectedUsername.value = students.value[0].username;
       loadTrail(selectedUsername.value);
     }
-  } catch (err) {
-    toast.error('Erro ao listar estudantes.');
+  } catch {
+    toast.error('Failed to load students.');
   } finally {
     isLoadingStudents.value = false;
   }
@@ -248,8 +321,8 @@ async function loadTrail(username: string) {
   try {
     const res = await apiGet<LearningTrail>(`/dashboard/students/${username}/trail`);
     trail.value = res;
-  } catch (err) {
-    toast.error('Erro ao carregar trilha do aluno.');
+  } catch {
+    toast.error('Failed to load student learning trail.');
   } finally {
     isLoadingTrail.value = false;
   }
@@ -261,7 +334,7 @@ watch(selectedUsername, (newVal) => {
   }
 });
 
-// Autocomplete de atividades
+// Catalog Autocomplete
 async function fetchCatalogSuggestions(queryText = '') {
   const cleanQ = queryText.trim();
   if (cleanQ.length < 2) {
@@ -277,7 +350,7 @@ async function fetchCatalogSuggestions(queryText = '') {
     );
     catalogSuggestions.value = res?.items || [];
     showSuggestions.value = catalogSuggestions.value.length > 0;
-  } catch (err) {
+  } catch {
     catalogSuggestions.value = [];
     showSuggestions.value = false;
   } finally {
@@ -319,7 +392,6 @@ function handleSelectSuggestion(item: CatalogItem) {
   showSuggestions.value = false;
 }
 
-// Abertura do modal para adicionar ou editar
 function openAddStepModal(phaseId: string) {
   targetPhaseId.value = phaseId;
   isEditingStep.value = false;
@@ -358,7 +430,12 @@ function handleSaveStep() {
 
   const cat = newStepCategory.value;
   let resolvedRoute = (newStepRoute.value || '').trim();
-  if (!resolvedRoute || resolvedRoute.startsWith('/grammar') || resolvedRoute.startsWith('/vocabulary') || resolvedRoute.startsWith('/activities')) {
+  if (
+    !resolvedRoute ||
+    resolvedRoute.startsWith('/grammar') ||
+    resolvedRoute.startsWith('/vocabulary') ||
+    resolvedRoute.startsWith('/activities')
+  ) {
     if (cat === 'simulations') {
       resolvedRoute = '/voice';
     } else {
@@ -367,8 +444,12 @@ function handleSaveStep() {
       );
       if (match?.route) {
         resolvedRoute = match.route;
-      } else {
-        const cleanSlug = newStepTitle.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      } else if (['grammar', 'vocabulary', 'reading', 'listening'].includes(cat)) {
+        const cleanSlug = newStepTitle.value
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
         resolvedRoute = `https://test-english.com/${cat}/${cleanSlug}/`;
       }
     }
@@ -381,22 +462,23 @@ function handleSaveStep() {
       existing.title = newStepTitle.value.trim();
       existing.description = newStepDescription.value.trim();
       existing.route = resolvedRoute;
-      toast.success('Activity updated! Remember to save the trail.');
+      toast.success('Activity updated. Remember to save the trail.');
     }
   } else {
     const newStep: Step = {
-      id: `step-${Date.now().toString(36)}`,
+      id: `step-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       category: newStepCategory.value,
       title: newStepTitle.value.trim(),
       description: newStepDescription.value.trim(),
       route: resolvedRoute,
       target_count: 1,
       progress: 0,
+      status: 'pending',
       is_completed: false,
       completed_at: null,
     };
     phase.steps.push(newStep);
-    toast.success('Activity added to phase! Remember to save the trail.');
+    toast.success('Activity added to phase. Remember to save the trail.');
   }
 
   isStepModalOpen.value = false;
@@ -404,107 +486,153 @@ function handleSaveStep() {
 
 function handleDeleteStep(phase: Phase, stepIdx: number) {
   phase.steps.splice(stepIdx, 1);
-  toast.success('Activity removed.');
+  toast.success('Activity removed from phase.');
 }
 
-async function handleSaveTrail() {
-  if (!trail.value || !selectedUsername.value) return;
+async function handleSaveTrail(silent = false): Promise<boolean> {
+  if (!trail.value || !selectedUsername.value) return false;
   isSaving.value = true;
   try {
     const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail`, {
       trail: trail.value,
     });
     trail.value = res;
-    toast.success('Student trail saved successfully!');
+    if (!silent) {
+      toast.success('Learning trail saved successfully!');
+    }
+    return true;
   } catch (err: any) {
-    toast.error(err?.message || 'Error saving trail.');
+    toast.error(err?.message || 'Failed to save learning trail.');
+    return false;
   } finally {
     isSaving.value = false;
   }
 }
 
-async function handleApplyTemplate(level: string) {
+async function handleClearTrail() {
   if (!selectedUsername.value) return;
-  if (!confirm(`Replace current student trail with the standard ${level} preset?`)) return;
-  isApplyingTemplate.value = true;
-  try {
-    const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail/template`, {
-      level,
-    });
-    trail.value = res;
-    toast.success(`${level} preset applied successfully!`);
-  } catch (err: any) {
-    toast.error(err?.message || 'Error applying template.');
-  } finally {
-    isApplyingTemplate.value = false;
-  }
-}
-
-async function handleResetTrail() {
-  if (!selectedUsername.value) return;
-  if (!confirm('Reset this student trail to the initial level default?')) return;
+  if (!confirm('Clear all phases and activities from this student trail?')) return;
   try {
     const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail/reset`, {});
     trail.value = res;
-    toast.success('Trail reset successfully!');
+    toast.success('Student trail cleared.');
   } catch (err: any) {
-    toast.error(err?.message || 'Error resetting trail.');
+    toast.error(err?.message || 'Failed to clear trail.');
   }
 }
 
-async function handleToggleStep(phaseId: string, step: Step) {
-  if (!selectedUsername.value) return;
-  const oldVal = step.is_completed;
-  const oldProgress = step.progress;
-  const newVal = !oldVal;
+async function handleToggleTrailAccess() {
+  if (!selectedUsername.value || !trail.value || isTogglingAccess.value) return;
+  const nextUnlocked = !trail.value.is_unlocked_for_student;
 
-  step.is_completed = !oldVal;
-  step.progress = step.is_completed ? (step.target_count || 1) : 0;
+  if (nextUnlocked && (!trail.value.phases || trail.value.phases.length === 0)) {
+    toast.error('Please add at least one phase before unlocking the Learning Trail for this student.');
+    return;
+  }
+
+  isTogglingAccess.value = true;
   try {
-    await apiPost(`/dashboard/students/${selectedUsername.value}/trail/step-toggle`, {
-      phase_id: phaseId,
-      step_id: step.id,
-      is_completed: newVal,
-    });
-    toast.success(`Quest "${step.title}" updated!`);
-  } catch (err) {
-    step.is_completed = oldVal;
-    step.progress = oldProgress;
-    console.error(err);
-    toast.error('Error updating step.');
+    // Save any unsaved trail changes before toggling access
+    if (nextUnlocked) {
+      await handleSaveTrail(true);
+    }
+    const res = await apiPost<LearningTrail>(
+      `/dashboard/students/${selectedUsername.value}/trail/access`,
+      { is_unlocked: nextUnlocked }
+    );
+    trail.value = res;
+    const stuRow = students.value.find((s) => s.username === selectedUsername.value);
+    if (stuRow) {
+      stuRow.trail_unlocked = Boolean(res.is_unlocked_for_student);
+    }
+    toast.success(
+      res.is_unlocked_for_student
+        ? `Learning Trail unlocked for @${selectedUsername.value}! They can access it right now.`
+        : `Learning Trail locked for @${selectedUsername.value}.`
+    );
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to update trail access for this student.');
+  } finally {
+    isTogglingAccess.value = false;
   }
 }
 
-async function handleUnlockBoss(phaseId: string) {
+async function handleGeneratePhaseExam(phase: Phase) {
+  if (!selectedUsername.value || !trail.value) return;
+  if (!phase.steps || phase.steps.length === 0) {
+    toast.error('Please add at least one activity to this phase before generating the exam.');
+    return;
+  }
+
+  generatingPhaseId.value = phase.id;
+  try {
+    // Save current trail changes first so all newly added activities are included in the exam generation
+    await handleSaveTrail(true);
+
+    const res = await apiPost<{ trail: LearningTrail; exam: any }>(
+      `/dashboard/students/${selectedUsername.value}/trail/generate-exam`,
+      {
+        phase_id: phase.id,
+        num_questions: 10,
+      }
+    );
+    if (res?.trail) {
+      trail.value = res.trail;
+    }
+    toast.success('Exam generated based on this trail and level activities! You can now review it in the Exams tab or unlock it.');
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to generate exam for this student.');
+  } finally {
+    generatingPhaseId.value = null;
+  }
+}
+
+async function handleUnlockBoss(phase: Phase) {
   if (!selectedUsername.value) return;
-  if (!confirm('Manually unlock the Exam for this phase?')) return;
+  if (!phase.boss_fight?.exam_generated) {
+    toast.error('Please generate the exam first before unlocking it for the student.');
+    return;
+  }
+  unlockingPhaseId.value = phase.id;
   try {
     const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail/unlock-boss`, {
-      phase_id: phaseId,
+      phase_id: phase.id,
     });
     trail.value = res;
-    toast.success('Exam unlocked successfully for the student!');
+    toast.success('Exam unlocked for the student!');
   } catch (err: any) {
-    toast.error(err?.message || 'Error unlocking Exam.');
+    toast.error(err?.message || 'Failed to unlock exam.');
+  } finally {
+    unlockingPhaseId.value = null;
   }
+}
+
+function handleViewInExamsTab() {
+  if (!selectedUsername.value) return;
+  emit('open-student-exam', selectedUsername.value);
 }
 
 function handleAddPhase() {
   if (!trail.value) return;
-  const num = (trail.value.phases?.length || 0) + 1;
+  if (!Array.isArray(trail.value.phases)) {
+    trail.value.phases = [];
+  }
+  const num = trail.value.phases.length + 1;
   const newPhase: Phase = {
     id: `phase-${num}-${Date.now().toString(36)}`,
     number: num,
-    title: `Phase ${num}: New Learning Module`,
-    description: 'Define specific learning goals and topics for this stage.',
+    title: `Learning Module ${num}`,
+    description: 'Define specific learning goals and activities for this phase.',
     duration_days: 30,
     status: num === 1 ? 'active' : 'locked',
     steps: [],
     boss_fight: {
-      id: `boss-p${num}`,
+      id: `boss-p${num}-${Date.now().toString(36)}`,
       title: `Phase ${num} Exam`,
-      description: 'Custom evaluation exam based on the activities completed in this phase.',
+      description: 'Custom evaluation based on this student\'s Learning Trail and level activities.',
       min_score: 7.0,
+      exam_generated: false,
+      exam_id: null,
       is_unlocked: false,
       is_completed: false,
       score: null,
@@ -514,99 +642,309 @@ function handleAddPhase() {
     },
   };
   trail.value.phases.push(newPhase);
-  toast.success(`Phase ${num} added! Remember to save.`);
+  toast.success(`Phase ${num} created. Add activities and save the trail.`);
 }
 
 function handleDeletePhase(phaseIdx: number) {
   if (!trail.value) return;
-  if (!confirm('Delete this phase from the trail?')) return;
+  if (!confirm('Remove this phase from the learning trail?')) return;
   trail.value.phases.splice(phaseIdx, 1);
+  trail.value.phases.forEach((p, idx) => {
+    p.number = idx + 1;
+  });
   toast.success('Phase removed.');
+}
+
+// Clone Modal Logic
+function selectAllPhasesAndStepsFrom(src: LearningTrail | null) {
+  if (!src?.phases) {
+    selectedClonePhaseIds.value = [];
+    selectedCloneStepIds.value = [];
+    return;
+  }
+  selectedClonePhaseIds.value = src.phases.map((p) => p.id);
+  selectedCloneStepIds.value = src.phases.flatMap((p) => (p.steps || []).map((s) => s.id));
+}
+
+function openCloneModal(direction: 'to_others' | 'from_student') {
+  cloneDirection.value = direction;
+  cloneMode.value = 'replace';
+  cloneTargetSearch.value = '';
+  cloneTargetLevel.value = 'ALL';
+  selectedTargetUsernames.value = [];
+
+  if (direction === 'to_others') {
+    if (!trail.value?.phases?.length) {
+      toast.error('Add at least one phase to this student before cloning to other students.');
+      return;
+    }
+    selectAllPhasesAndStepsFrom(trail.value);
+  } else {
+    selectedClonePhaseIds.value = [];
+    selectedCloneStepIds.value = [];
+    sourcePreviewTrail.value = null;
+    const firstOther = otherStudents.value[0]?.username || '';
+    selectedSourceUsername.value = firstOther;
+    if (firstOther) {
+      loadSourceStudentPreview(firstOther);
+    }
+  }
+  isCloneModalOpen.value = true;
+}
+
+async function loadSourceStudentPreview(username: string) {
+  if (!username) {
+    sourcePreviewTrail.value = null;
+    return;
+  }
+  isLoadingSourcePreview.value = true;
+  try {
+    const res = await apiGet<LearningTrail>(`/dashboard/students/${username}/trail`);
+    sourcePreviewTrail.value = res;
+    selectAllPhasesAndStepsFrom(res);
+  } catch {
+    sourcePreviewTrail.value = null;
+    toast.error('Failed to load source student trail.');
+  } finally {
+    isLoadingSourcePreview.value = false;
+  }
+}
+
+watch(selectedSourceUsername, (newVal) => {
+  if (cloneDirection.value === 'from_student' && newVal) {
+    loadSourceStudentPreview(newVal);
+  }
+});
+
+function togglePhaseInClone(phase: Phase) {
+  const idx = selectedClonePhaseIds.value.indexOf(phase.id);
+  const phaseStepIds = (phase.steps || []).map((s) => s.id);
+  if (idx > -1) {
+    selectedClonePhaseIds.value.splice(idx, 1);
+    selectedCloneStepIds.value = selectedCloneStepIds.value.filter((id) => !phaseStepIds.includes(id));
+  } else {
+    selectedClonePhaseIds.value.push(phase.id);
+    for (const sId of phaseStepIds) {
+      if (!selectedCloneStepIds.value.includes(sId)) {
+        selectedCloneStepIds.value.push(sId);
+      }
+    }
+  }
+}
+
+function toggleStepInClone(phase: Phase, stepId: string) {
+  const sIdx = selectedCloneStepIds.value.indexOf(stepId);
+  if (sIdx > -1) {
+    selectedCloneStepIds.value.splice(sIdx, 1);
+  } else {
+    selectedCloneStepIds.value.push(stepId);
+    if (!selectedClonePhaseIds.value.includes(phase.id)) {
+      selectedClonePhaseIds.value.push(phase.id);
+    }
+  }
+}
+
+function toggleAllCloneTargets() {
+  const visibleUsernames = filteredCloneTargetStudents.value.map((s) => s.username);
+  const allSelected = visibleUsernames.every((u) => selectedTargetUsernames.value.includes(u));
+  if (allSelected) {
+    selectedTargetUsernames.value = selectedTargetUsernames.value.filter((u) => !visibleUsernames.includes(u));
+  } else {
+    for (const u of visibleUsernames) {
+      if (!selectedTargetUsernames.value.includes(u)) {
+        selectedTargetUsernames.value.push(u);
+      }
+    }
+  }
+}
+
+async function handleExecuteClone() {
+  if (selectedClonePhaseIds.value.length === 0) {
+    toast.error('Please select at least one phase to copy.');
+    return;
+  }
+
+  const srcUsername =
+    cloneDirection.value === 'to_others' ? selectedUsername.value : selectedSourceUsername.value;
+  const targets =
+    cloneDirection.value === 'to_others' ? selectedTargetUsernames.value : [selectedUsername.value];
+
+  if (!srcUsername || targets.length === 0) {
+    toast.error('Please select the target student(s).');
+    return;
+  }
+
+  isCloning.value = true;
+  try {
+    const res = await apiPost<any>(`/dashboard/students/${srcUsername}/trail/clone`, {
+      target_usernames: targets,
+      selected_phase_ids: selectedClonePhaseIds.value,
+      selected_step_ids: selectedCloneStepIds.value,
+      mode: cloneMode.value,
+      source_trail: cloneDirection.value === 'to_others' ? trail.value : sourcePreviewTrail.value,
+    });
+
+    isCloneModalOpen.value = false;
+    if (cloneDirection.value === 'from_student' && res?.last_trail) {
+      trail.value = res.last_trail;
+      toast.success(`Trail copied from @${srcUsername}! You can now edit the activities for this student.`);
+    } else {
+      toast.success(`Trail cloned to ${res?.cloned_count || targets.length} student(s) successfully!`);
+    }
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to clone learning trail.');
+  } finally {
+    isCloning.value = false;
+  }
 }
 </script>
 
 <template>
-  <div class="space-y-8 animate-fade-in">
-    <!-- Header Controls -->
+  <div class="space-y-6 animate-fade-in">
+    <!-- Top Header & Controls -->
     <div
-      class="bg-surface border border-border rounded-2xl p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-      <div class="flex items-center gap-4">
+      class="bg-surface border border-border rounded-2xl p-5 md:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+    >
+      <div class="flex items-center gap-3.5">
         <div
-          class="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-          <Compass class="w-6 h-6" />
+          class="w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"
+        >
+          <Compass class="w-5 h-5" />
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <h2 class="text-xl font-display font-black text-text">Learning Trails & Goals</h2>
+            <h2 class="text-lg md:text-xl font-display font-black text-text">Learning Trails</h2>
             <span
-              class="px-2 py-0.5 rounded-full text-[0.65rem] font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
-              Teacher Hub
+              class="px-2 py-0.5 rounded-full text-[0.65rem] font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20"
+            >
+              Custom Per Student
             </span>
           </div>
           <p class="text-xs text-text-muted mt-0.5">
-            Build custom learning phases with direct activities. The Exam evaluates exactly what the student practiced!
+            Create custom phases and activities for each student, clone trails across students, and generate exams directly from their trail.
           </p>
         </div>
       </div>
 
-      <!-- Action Buttons -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <!-- Preset Templates Dropdown -->
-        <div class="flex items-center gap-1.5 bg-bg-secondary p-1 rounded-xl border border-border">
-          <span class="text-[0.65rem] font-bold text-text-muted px-2 uppercase">Presets:</span>
-          <button v-for="lvl in ['A1', 'A2', 'B1', 'B2', 'C1']" :key="lvl" type="button"
-            @click="handleApplyTemplate(lvl)" :disabled="isApplyingTemplate"
-            class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all hover:bg-surface text-text hover:text-primary active:scale-95 disabled:opacity-50 cursor-pointer">
-            {{ lvl }}
-          </button>
-        </div>
-
-        <button type="button" @click="handleAddPhase"
-          class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all active:scale-95 cursor-pointer">
-          <Plus class="w-4 h-4 text-primary" />
-          New Phase
+      <!-- Action Toolbar -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="openCloneModal('from_student')"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
+          title="Copy phases and activities from another student"
+        >
+          <Copy class="w-3.5 h-3.5 text-primary" />
+          <span>Copy from Student</span>
         </button>
 
-        <button type="button" @click="handleResetTrail"
-          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-error/10 border border-border text-text-muted hover:text-error transition-all active:scale-95 cursor-pointer"
-          title="Reset student trail to level default">
+        <button
+          type="button"
+          @click="openCloneModal('to_others')"
+          :disabled="!trail?.phases?.length"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all disabled:opacity-50 cursor-pointer"
+          title="Clone this student's trail to other students"
+        >
+          <Users class="w-3.5 h-3.5 text-primary" />
+          <span>Clone to Students</span>
+        </button>
+
+        <button
+          type="button"
+          @click="handleAddPhase"
+          class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
+        >
+          <Plus class="w-3.5 h-3.5 text-primary" />
+          <span>New Phase</span>
+        </button>
+
+        <button
+          v-if="trail?.phases?.length"
+          type="button"
+          @click="handleClearTrail"
+          class="p-2 rounded-xl text-xs font-bold bg-surface hover:bg-destructive/10 border border-border text-text-muted hover:text-destructive transition-all cursor-pointer"
+          title="Clear all phases from this student's trail"
+        >
           <RotateCcw class="w-3.5 h-3.5" />
         </button>
 
-        <button type="button" @click="handleSaveTrail" :disabled="isSaving"
-          class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all active:scale-95 disabled:opacity-50 cursor-pointer">
-          <Save class="w-4 h-4" />
-          {{ isSaving ? 'Saving...' : 'Save Trail' }}
+        <button
+          type="button"
+          @click="handleSaveTrail(false)"
+          :disabled="isSaving"
+          class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+        >
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ isSaving ? 'Saving...' : 'Save Trail' }}</span>
         </button>
       </div>
     </div>
 
-    <!-- Layout: Students Sidebar + Trail Editor -->
-    <div class="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-      <!-- 1. Coluna de Alunos -->
-      <div class="bg-surface border border-border rounded-2xl p-4 shadow-xs space-y-4 lg:col-span-1">
+    <!-- Main Grid: Students Sidebar + Trail Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Left Column: Students List -->
+      <div class="lg:col-span-4 xl:col-span-3 bg-surface border border-border rounded-2xl p-4 shadow-xs space-y-3.5">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-text-subtle">Students ({{ students.length }})</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-text-muted">
+            Students ({{ filteredStudents.length }})
+          </h3>
           <span v-if="isLoadingStudents" class="text-[0.65rem] text-primary animate-pulse">Loading...</span>
+        </div>
+
+        <!-- Level Filter Pills -->
+        <div class="flex items-center gap-1 overflow-x-auto pb-1 custom-scrollbar">
+          <button
+            v-for="lvl in ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2']"
+            :key="lvl"
+            type="button"
+            @click="selectedLevelFilter = lvl"
+            class="px-2 py-1 rounded-lg text-[0.65rem] font-bold transition-colors cursor-pointer shrink-0 border"
+            :class="
+              selectedLevelFilter === lvl
+                ? 'bg-primary text-white border-primary'
+                : 'bg-bg-secondary border-border text-text-muted hover:text-text'
+            "
+          >
+            {{ lvl === 'ALL' ? 'All' : lvl }}
+          </button>
         </div>
 
         <!-- Search Input -->
         <div class="relative">
           <Search class="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-          <input v-model="searchQuery" type="text" placeholder="Search student by name..."
-            class="w-full pl-8 pr-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text placeholder:text-text-muted focus:outline-none focus:border-primary" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="Search student by name..."
+            class="w-full pl-8 pr-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text placeholder:text-text-muted focus:outline-none focus:border-primary"
+          />
         </div>
 
         <!-- Students List -->
-        <div class="space-y-1 max-h-[580px] overflow-y-auto custom-scrollbar pr-1">
-          <button v-for="s in filteredStudents" :key="s.username" type="button" @click="selectedUsername = s.username"
+        <div class="space-y-1 max-h-[560px] overflow-y-auto custom-scrollbar pr-1">
+          <button
+            v-for="s in filteredStudents"
+            :key="s.username"
+            type="button"
+            @click="selectedUsername = s.username"
             class="w-full flex items-center justify-between p-2.5 rounded-xl text-left transition-all cursor-pointer border"
-            :class="selectedUsername === s.username ? 'bg-primary/10 border-primary text-primary font-bold shadow-xs' : 'bg-transparent border-transparent hover:bg-surface-hover text-text'">
+            :class="
+              selectedUsername === s.username
+                ? 'bg-primary/10 border-primary text-primary font-bold shadow-2xs'
+                : 'bg-transparent border-transparent hover:bg-surface-hover text-text'
+            "
+          >
             <div class="flex items-center gap-2.5 min-w-0">
               <div
-                class="w-7 h-7 rounded-full bg-primary/20 flex items-center justify-center text-[0.65rem] font-bold shrink-0 overflow-hidden">
-                <img v-if="s.avatar_url && s.avatar_url !== DEFAULT_AVATAR_URL" :src="s.avatar_url"
-                  :alt="s.name || s.username" class="w-full h-full object-cover" referrerpolicy="no-referrer" />
+                class="w-7 h-7 rounded-full bg-primary/15 flex items-center justify-center text-[0.65rem] font-bold text-primary shrink-0 overflow-hidden"
+              >
+                <img
+                  v-if="s.avatar_url && s.avatar_url !== DEFAULT_AVATAR_URL"
+                  :src="s.avatar_url"
+                  :alt="s.name || s.username"
+                  class="w-full h-full object-cover"
+                  referrerpolicy="no-referrer"
+                />
                 <span v-else>{{ (s.name || s.username || '?').charAt(0).toUpperCase() }}</span>
               </div>
               <div class="min-w-0">
@@ -614,135 +952,259 @@ function handleDeletePhase(phaseIdx: number) {
                 <div class="text-[0.65rem] text-text-muted truncate">@{{ s.username }}</div>
               </div>
             </div>
-            <span
-              class="text-[0.65rem] font-bold px-1.5 py-0.5 rounded-md bg-surface border border-border text-text-subtle shrink-0">
-              {{ s.level || 'A1' }}
-            </span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span
+                class="w-5 h-5 rounded-md flex items-center justify-center border"
+                :class="
+                  s.trail_unlocked
+                    ? 'bg-success/10 text-success border-success/25'
+                    : 'bg-bg-secondary text-text-muted border-border'
+                "
+                :title="s.trail_unlocked ? 'Trail unlocked for student' : 'Trail locked for student'"
+              >
+                <Unlock v-if="s.trail_unlocked" class="w-3 h-3" />
+                <Lock v-else class="w-3 h-3" />
+              </span>
+              <span
+                class="text-[0.62rem] font-bold px-2 py-0.5 rounded-md bg-bg-secondary border border-border text-text-muted"
+              >
+                {{ s.level || 'A1' }}
+              </span>
+            </div>
           </button>
         </div>
       </div>
 
-      <!-- 2. Coluna Principal do Editor da Trilha -->
-      <div class="lg:col-span-3 space-y-6">
-        <!-- Banner do Aluno Ativo -->
-        <div v-if="currentStudent"
-          class="p-5 rounded-2xl bg-surface border border-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-center gap-3.5">
-            <div
-              class="w-11 h-11 rounded-2xl bg-primary/15 flex items-center justify-center font-bold text-primary text-sm shrink-0 overflow-hidden">
-              <img v-if="currentStudent.avatar_url && currentStudent.avatar_url !== DEFAULT_AVATAR_URL"
-                :src="currentStudent.avatar_url" :alt="currentStudent.name" class="w-full h-full object-cover" referrerpolicy="no-referrer" />
-              <span v-else>{{ (currentStudent.name || currentStudent.username || '?').charAt(0).toUpperCase() }}</span>
-            </div>
-            <div>
-              <div class="flex items-center gap-2">
-                <h3 class="font-display font-bold text-base text-text">{{ currentStudent.name || currentStudent.username
-                  }}</h3>
-                <span
-                  class="px-2 py-0.2 rounded-full text-[0.65rem] font-extrabold bg-primary/15 text-primary border border-primary/20">
-                  CEFR Level: {{ currentStudent.level || 'A1' }}
-                </span>
+      <!-- Right Column: Trail Editor -->
+      <div class="lg:col-span-8 xl:col-span-9 space-y-5">
+        <!-- Selected Student Banner -->
+        <div
+          v-if="currentStudent"
+          class="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4"
+        >
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <div
+                class="w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center font-bold text-primary text-sm shrink-0 overflow-hidden"
+              >
+                <img
+                  v-if="currentStudent.avatar_url && currentStudent.avatar_url !== DEFAULT_AVATAR_URL"
+                  :src="currentStudent.avatar_url"
+                  :alt="currentStudent.name"
+                  class="w-full h-full object-cover"
+                  referrerpolicy="no-referrer"
+                />
+                <span v-else>{{ (currentStudent.name || currentStudent.username || '?').charAt(0).toUpperCase() }}</span>
               </div>
-              <p class="text-xs text-text-muted mt-0.5">
-                Active Trail: <span class="font-semibold text-text">{{ trail?.title || 'Loading...' }}</span>
-              </p>
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h3 class="font-display font-bold text-base text-text">
+                    {{ currentStudent.name || currentStudent.username }}
+                  </h3>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[0.65rem] font-extrabold bg-primary/10 text-primary border border-primary/20"
+                  >
+                    Level {{ currentStudent.level || 'A1' }}
+                  </span>
+                  <span class="text-xs text-text-muted">@{{ currentStudent.username }}</span>
+                </div>
+                <p class="text-xs text-text-muted mt-0.5">
+                  Phases configured:
+                  <span class="font-semibold text-text">{{ trail?.phases?.length || 0 }}</span>
+                  <span v-if="trail?.cloned_from" class="ml-2 text-text-subtle">
+                    • Cloned from @{{ trail.cloned_from }}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <!-- Per-Student Trail Page Unlock Toggle -->
+            <div v-if="trail" class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                @click="handleToggleTrailAccess"
+                :disabled="isTogglingAccess"
+                class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50"
+                :class="
+                  trail.is_unlocked_for_student
+                    ? 'bg-success/10 text-success border-success/30 hover:bg-success/15'
+                    : 'bg-primary text-white border-primary hover:bg-primary-hover shadow-xs'
+                "
+                :title="
+                  trail.is_unlocked_for_student
+                    ? 'Learning Trail page is visible to this student. Click to lock.'
+                    : 'Unlock the Learning Trail page so this student can view and complete activities.'
+                "
+              >
+                <Unlock v-if="trail.is_unlocked_for_student" class="w-3.5 h-3.5" />
+                <Lock v-else class="w-3.5 h-3.5" />
+                <span>
+                  {{
+                    isTogglingAccess
+                      ? 'Updating...'
+                      : trail.is_unlocked_for_student
+                      ? 'Trail Unlocked for Student'
+                      : 'Unlock Trail for Student'
+                  }}
+                </span>
+              </button>
             </div>
           </div>
 
-          <!-- Campos editáveis de título e recado da professora -->
-          <div class="flex-1 max-w-md space-y-2">
-            <input v-if="trail" v-model="trail.title" type="text"
-              placeholder="Trail Name (e.g. Intermediate Trail: Fluency & Career)"
-              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary" />
-            <input v-if="trail" v-model="trail.teacher_notes" type="text" placeholder="Teacher notes for the student..."
-              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text-muted focus:outline-none focus:border-primary" />
+          <!-- Editable Trail Title & Teacher Notes -->
+          <div v-if="trail" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-border/60">
+            <input
+              v-model="trail.title"
+              type="text"
+              placeholder="Trail Title (e.g. Custom B1 Fluency Path)"
+              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary"
+            />
+            <input
+              v-model="trail.teacher_notes"
+              type="text"
+              placeholder="Teacher guidance or notes for the student..."
+              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text-muted focus:outline-none focus:border-primary"
+            />
           </div>
         </div>
 
         <!-- Loading State -->
         <div v-if="isLoadingTrail" class="py-16 text-center bg-surface border border-border rounded-2xl">
-          <div class="w-8 h-8 border-3 border-primary/20 border-t-primary rounded-full animate-spin mx-auto mb-2"></div>
-          <p class="text-xs font-bold text-text-muted">Loading trail phases...</p>
+          <div class="w-8 h-8 border-2 border-primary/20 border-t-primary rounded-full animate-spin mx-auto mb-2"></div>
+          <p class="text-xs font-bold text-text-muted">Loading student trail...</p>
         </div>
 
-        <!-- Fases da Trilha -->
-        <div v-else-if="trail && trail.phases && trail.phases.length > 0" class="space-y-6">
-          <div v-for="(phase, pIdx) in trail.phases" :key="phase.id || pIdx"
-            class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs transition-all hover:border-primary/40">
-            <!-- Header da Fase -->
+        <!-- Trail Phases List -->
+        <div v-else-if="trail && trail.phases && trail.phases.length > 0" class="space-y-5">
+          <div
+            v-for="(phase, pIdx) in trail.phases"
+            :key="phase.id || pIdx"
+            class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs transition-all"
+          >
+            <!-- Phase Header -->
             <div
-              class="p-5 border-b border-border bg-bg-secondary/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div class="space-y-1 min-w-0">
-                <div class="flex items-center gap-2">
+              class="p-4 md:p-5 border-b border-border bg-bg-secondary/40 flex flex-col md:flex-row md:items-center justify-between gap-4"
+            >
+              <div class="space-y-1 min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
                   <span
-                    class="px-2 py-0.5 rounded-md text-[0.65rem] font-black uppercase tracking-wider bg-primary text-white">
+                    class="px-2 py-0.5 rounded-md text-[0.65rem] font-black uppercase tracking-wider bg-primary text-white shrink-0"
+                  >
                     Phase {{ phase.number || pIdx + 1 }}
                   </span>
-                  <input v-model="phase.title" type="text"
-                    class="font-display font-extrabold text-sm md:text-base text-text bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5" />
-                  <span class="px-2 py-0.2 rounded-full text-[0.65rem] font-bold uppercase tracking-wider" :class="{
-                    'bg-success/15 text-success border border-success/30': phase.status === 'completed',
-                    'bg-primary/15 text-primary border border-primary/30': phase.status === 'active',
-                    'bg-muted/15 text-text-muted border border-border': phase.status === 'locked',
-                  }">
+                  <input
+                    v-model="phase.title"
+                    type="text"
+                    placeholder="Phase title..."
+                    class="font-display font-extrabold text-sm md:text-base text-text bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 min-w-[220px] flex-1"
+                  />
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[0.62rem] font-bold uppercase tracking-wider border shrink-0"
+                    :class="{
+                      'bg-success/10 text-success border-success/25': phase.status === 'completed',
+                      'bg-primary/10 text-primary border-primary/25': phase.status === 'active',
+                      'bg-bg-secondary text-text-muted border-border': phase.status === 'locked',
+                    }"
+                  >
                     {{ phase.status }}
                   </span>
                 </div>
-                <input v-model="phase.description" type="text" placeholder="Phase description or learning objectives..."
-                  class="w-full text-xs text-text-muted bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1" />
+                <input
+                  v-model="phase.description"
+                  type="text"
+                  placeholder="Phase description or learning objectives..."
+                  class="w-full text-xs text-text-muted bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1"
+                />
               </div>
 
-              <!-- Controles da Fase -->
+              <!-- Phase Controls -->
               <div class="flex items-center gap-2 shrink-0">
-                <span class="text-xs font-bold text-text-subtle">
-                  {{phase.steps.filter((s) => s.is_completed).length}} / {{ phase.steps.length }} completed
+                <span class="text-xs font-semibold text-text-muted">
+                  {{ phase.steps.filter((s) => s.is_completed).length }} / {{ phase.steps.length }} completed
                 </span>
-                <button type="button" @click="openAddStepModal(phase.id)"
-                  class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-all active:scale-95 cursor-pointer">
+                <button
+                  type="button"
+                  @click="openAddStepModal(phase.id)"
+                  class="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-all cursor-pointer"
+                >
                   <Plus class="w-3.5 h-3.5" />
-                  Add Activity
+                  <span>Add Activity</span>
                 </button>
-                <button type="button" @click="handleDeletePhase(pIdx)"
-                  class="p-1.5 rounded-lg text-text-muted hover:text-error hover:bg-error/10 transition-colors cursor-pointer"
-                  title="Delete phase">
+                <button
+                  type="button"
+                  @click="handleDeletePhase(pIdx)"
+                  class="p-1.5 rounded-xl text-text-muted hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                  title="Delete phase"
+                >
                   <Trash2 class="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            <!-- Lista de Atividades (Steps) da Fase -->
-            <div class="p-5 space-y-3">
-              <div v-if="phase.steps.length === 0"
-                class="py-6 text-center border-2 border-dashed border-border rounded-xl">
-                <p class="text-xs text-text-muted">No activities added to this phase.</p>
-                <button type="button" @click="openAddStepModal(phase.id)"
-                  class="mt-2 text-xs font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer">
-                  <Plus class="w-3.5 h-3.5" /> Add first activity
+            <!-- Phase Steps & Exam Section -->
+            <div class="p-4 md:p-5 space-y-3">
+              <div
+                v-if="phase.steps.length === 0"
+                class="py-8 text-center border border-dashed border-border rounded-xl bg-bg-secondary/20"
+              >
+                <p class="text-xs text-text-muted">No activities added to this phase yet.</p>
+                <button
+                  type="button"
+                  @click="openAddStepModal(phase.id)"
+                  class="mt-2 text-xs font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                  <span>Add first activity</span>
                 </button>
               </div>
 
-              <div v-for="(step, sIdx) in phase.steps" :key="step.id || sIdx"
-                class="flex items-center justify-between p-3.5 rounded-xl border transition-all"
-                :class="step.is_completed ? 'bg-success/5 border-success/20' : 'bg-surface border-border hover:border-border/80'">
-                <!-- Checkbox + Category Icon + Info -->
+              <!-- Activity Rows (Read-only live WebSocket status: Pending / Doing / Completed) -->
+              <div
+                v-for="(step, sIdx) in phase.steps"
+                :key="step.id || sIdx"
+                class="flex items-center justify-between p-3.5 rounded-xl border transition-all gap-3"
+                :class="
+                  getStepStatus(step) === 'completed'
+                    ? 'bg-success/5 border-success/20'
+                    : getStepStatus(step) === 'doing'
+                    ? 'bg-primary/5 border-primary/30'
+                    : 'bg-surface border-border hover:border-primary/30'
+                "
+              >
                 <div class="flex items-center gap-3 min-w-0">
-                  <button type="button" @click="handleToggleStep(phase.id, step)"
-                    class="w-5 h-5 rounded-md border flex items-center justify-center transition-all shrink-0 cursor-pointer"
-                    :class="step.is_completed ? 'bg-success border-success text-white' : 'border-border hover:border-primary text-transparent'">
-                    <Check class="w-3.5 h-3.5" />
-                  </button>
+                  <!-- Read-only live status indicator -->
+                  <div
+                    class="w-5 h-5 rounded-full border flex items-center justify-center shrink-0"
+                    :class="
+                      getStepStatus(step) === 'completed'
+                        ? 'bg-success border-success text-white'
+                        : getStepStatus(step) === 'doing'
+                        ? 'bg-primary/15 border-primary text-primary'
+                        : 'bg-bg-secondary border-border text-text-muted'
+                    "
+                    :title="`Live student status: ${getStepStatus(step)}`"
+                  >
+                    <Check v-if="getStepStatus(step) === 'completed'" class="w-3 h-3" />
+                    <span
+                      v-else-if="getStepStatus(step) === 'doing'"
+                      class="w-2 h-2 rounded-full bg-primary animate-pulse"
+                    />
+                    <span v-else class="w-1.5 h-1.5 rounded-full bg-text-muted/50" />
+                  </div>
 
-                  <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
-                    :class="getCategoryMeta(step.category).color">
+                  <div
+                    class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border bg-primary/10 text-primary border-primary/20"
+                  >
                     <component :is="getCategoryMeta(step.category).icon" class="w-4 h-4" />
                   </div>
 
                   <div class="min-w-0">
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
                       <span class="text-xs font-bold text-text truncate">{{ step.title }}</span>
                       <span
-                        class="px-1.5 py-0.2 rounded text-[0.6rem] font-bold uppercase tracking-wider bg-bg-secondary border border-border text-text-muted">
-                        {{ step.category }}
+                        class="px-1.5 py-0.2 rounded text-[0.6rem] font-bold uppercase tracking-wider bg-bg-secondary border border-border text-text-muted"
+                      >
+                        {{ getCategoryMeta(step.category).label }}
                       </span>
                     </div>
                     <p v-if="step.description" class="text-[0.7rem] text-text-muted truncate mt-0.5">
@@ -751,73 +1213,169 @@ function handleDeletePhase(phaseIdx: number) {
                   </div>
                 </div>
 
-                <!-- Ações do Step: Editar / Excluir / Status -->
+                <!-- Read-only Live Status Pill & Admin Edit/Remove Actions -->
                 <div class="flex items-center gap-2 shrink-0">
-                  <span class="text-[0.65rem] font-black uppercase px-2 py-0.5 rounded-full"
-                    :class="step.is_completed ? 'bg-success/15 text-success' : 'bg-primary/10 text-primary'">
-                    {{ step.is_completed ? 'Completed' : 'Pending' }}
+                  <span
+                    class="text-[0.62rem] font-bold uppercase px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5"
+                    :class="
+                      getStepStatus(step) === 'completed'
+                        ? 'bg-success/10 text-success border-success/25'
+                        : getStepStatus(step) === 'doing'
+                        ? 'bg-primary/10 text-primary border-primary/25'
+                        : 'bg-bg-secondary text-text-muted border-border'
+                    "
+                  >
+                    <span
+                      v-if="getStepStatus(step) === 'doing'"
+                      class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"
+                    />
+                    <span>
+                      {{
+                        getStepStatus(step) === 'completed'
+                          ? 'Completed'
+                          : getStepStatus(step) === 'doing'
+                          ? 'Doing'
+                          : 'Pending'
+                      }}
+                    </span>
                   </span>
 
-                  <button type="button" @click="openEditStepModal(phase.id, step)"
-                    class="p-1 rounded-md text-text-muted hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
-                    title="Edit Activity">
+                  <button
+                    type="button"
+                    @click="openEditStepModal(phase.id, step)"
+                    class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                    title="Edit activity"
+                  >
                     <Edit2 class="w-3.5 h-3.5" />
                   </button>
 
-                  <button type="button" @click="handleDeleteStep(phase, sIdx)"
-                    class="p-1 rounded-md text-text-muted hover:text-error hover:bg-error/10 transition-colors cursor-pointer"
-                    title="Delete">
+                  <button
+                    type="button"
+                    @click="handleDeleteStep(phase, sIdx)"
+                    class="p-1.5 rounded-lg text-text-muted hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                    title="Remove activity"
+                  >
                     <Trash2 class="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
-              <!-- Phase Exam Card (Exame Trimestral Personalizado da Fase) -->
-              <div
-                class="mt-4 p-4 rounded-xl border border-amber-500/30 bg-gradient-to-r from-amber-500/5 via-amber-500/10 to-amber-500/5 shadow-xs">
-                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <!-- Phase Exam Card (Generate Exam -> View in Exams Tab -> Unlock Exam) -->
+              <div class="mt-4 p-4 rounded-xl border border-border bg-bg-secondary/40">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div class="flex items-center gap-3">
                     <div
-                      class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-500 shrink-0">
-                      <Swords class="w-5 h-5" />
+                      class="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"
+                    >
+                      <Award class="w-5 h-5" />
                     </div>
                     <div>
-                      <div class="flex items-center gap-2">
-                        <h4 class="text-xs font-extrabold text-text uppercase tracking-wider flex items-center gap-1.5">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h4 class="text-xs font-extrabold text-text uppercase tracking-wider">
                           Phase {{ phase.number }} Exam
                         </h4>
-                        <span class="px-2 py-0.2 rounded-full text-[0.6rem] font-black uppercase"
-                          :class="phase.boss_fight?.is_completed ? 'bg-success text-white' : (phase.boss_fight?.is_unlocked ? 'bg-amber-500 text-white animate-pulse' : 'bg-surface border border-border text-text-muted')">
-                          {{ phase.boss_fight?.is_completed ? 'Completed' : (phase.boss_fight?.is_unlocked ? 'Unlocked'
-                          : 'Locked') }}
+                        <span
+                          class="px-2 py-0.5 rounded-full text-[0.6rem] font-bold uppercase border"
+                          :class="
+                            phase.boss_fight?.is_completed
+                              ? 'bg-success/10 text-success border-success/25'
+                              : phase.boss_fight?.is_unlocked
+                              ? 'bg-primary/10 text-primary border-primary/25'
+                              : phase.boss_fight?.exam_generated
+                              ? 'bg-bg-secondary text-text border-border'
+                              : 'bg-surface text-text-muted border-border'
+                          "
+                        >
+                          {{
+                            phase.boss_fight?.is_completed
+                              ? 'Completed'
+                              : phase.boss_fight?.is_unlocked
+                              ? 'Unlocked for Student'
+                              : phase.boss_fight?.exam_generated
+                              ? 'Generated • Ready for Review'
+                              : 'Not Generated Yet'
+                          }}
                         </span>
                       </div>
                       <p class="text-[0.7rem] text-text-muted mt-0.5">
-                        Exam generated based on the activities configured above for this student.
+                        Generated from the activities in this Learning Trail and the student's completed level activities.
                       </p>
                     </div>
                   </div>
 
-                  <!-- Botão de Liberar Exame Manualmente -->
-                  <div class="flex items-center gap-2 shrink-0">
-                    <div class="text-right mr-2">
-                      <span class="text-[0.65rem] text-text-muted block">Minimum score:</span>
-                      <span class="text-xs font-bold text-amber-600 dark:text-amber-400">
+                  <!-- Phase Exam Action Buttons -->
+                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <div class="text-right mr-2 hidden sm:block">
+                      <span class="text-[0.62rem] text-text-muted block">Passing score</span>
+                      <span class="text-xs font-bold text-text">
                         {{ phase.boss_fight?.min_score || 7.0 }} / 10
                       </span>
                     </div>
 
-                    <button v-if="!phase.boss_fight?.is_unlocked && !phase.boss_fight?.is_completed" type="button"
-                      @click="handleUnlockBoss(phase.id)"
-                      class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-white hover:bg-amber-600 shadow-xs transition-all active:scale-95 cursor-pointer">
-                      <Unlock class="w-3.5 h-3.5" />
-                      Unlock Exam
-                    </button>
-                    <span v-else-if="phase.boss_fight?.is_completed"
-                      class="flex items-center gap-1 text-xs font-bold text-success">
-                      <Trophy class="w-4 h-4" />
-                      Passed (Score: {{ phase.boss_fight?.score ?? '10' }})
-                    </span>
+                    <!-- 1. If Exam is Completed -->
+                    <template v-if="phase.boss_fight?.is_completed">
+                      <span class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-success/10 border border-success/25 text-xs font-bold text-success">
+                        <Trophy class="w-3.5 h-3.5" />
+                        <span>Passed ({{ phase.boss_fight?.score ?? '10' }}/10)</span>
+                      </span>
+                      <button
+                        type="button"
+                        @click="handleViewInExamsTab"
+                        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
+                      >
+                        <ExternalLink class="w-3.5 h-3.5 text-primary" />
+                        <span>View in Exams Tab</span>
+                      </button>
+                    </template>
+
+                    <!-- 2. Before Exam is Generated: Show Generate Exam -->
+                    <template v-else-if="!phase.boss_fight?.exam_generated">
+                      <button
+                        type="button"
+                        @click="handleGeneratePhaseExam(phase)"
+                        :disabled="generatingPhaseId === phase.id || phase.steps.length === 0"
+                        class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+                        title="Generate exam based on this trail and completed level activities"
+                      >
+                        <Sparkles class="w-3.5 h-3.5" :class="generatingPhaseId === phase.id ? 'animate-spin' : ''" />
+                        <span>{{ generatingPhaseId === phase.id ? 'Generating Exam...' : 'Generate Exam' }}</span>
+                      </button>
+                    </template>
+
+                    <!-- 3. After Exam is Generated: Show View in Exams Tab, Regenerate, and Unlock Exam -->
+                    <template v-else>
+                      <button
+                        type="button"
+                        @click="handleViewInExamsTab"
+                        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
+                        title="Inspect and edit the generated exam in the Exams tab"
+                      >
+                        <ExternalLink class="w-3.5 h-3.5 text-primary" />
+                        <span>View in Exams Tab</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        @click="handleGeneratePhaseExam(phase)"
+                        :disabled="generatingPhaseId === phase.id"
+                        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text-muted hover:text-text transition-all disabled:opacity-50 cursor-pointer"
+                        title="Regenerate exam with updated trail activities"
+                      >
+                        <Sparkles class="w-3.5 h-3.5" :class="generatingPhaseId === phase.id ? 'animate-spin text-primary' : ''" />
+                        <span>{{ generatingPhaseId === phase.id ? 'Regenerating...' : 'Regenerate' }}</span>
+                      </button>
+
+                      <button
+                        v-if="!phase.boss_fight?.is_unlocked"
+                        type="button"
+                        @click="handleUnlockBoss(phase)"
+                        :disabled="unlockingPhaseId === phase.id"
+                        class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        <Unlock class="w-3.5 h-3.5" />
+                        <span>{{ unlockingPhaseId === phase.id ? 'Unlocking...' : 'Unlock Exam' }}</span>
+                      </button>
+                    </template>
                   </div>
                 </div>
               </div>
@@ -825,38 +1383,53 @@ function handleDeletePhase(phaseIdx: number) {
           </div>
         </div>
 
-        <!-- Empty State -->
-        <div v-else class="p-12 text-center bg-surface border border-border rounded-2xl">
-          <Compass class="w-12 h-12 text-primary/40 mx-auto mb-3" />
-          <h3 class="font-bold text-text text-base">No learning trail found</h3>
-          <p class="text-xs text-text-muted mt-1 max-w-sm mx-auto">
-            Select a student or apply a standard preset (A1, A2, B1, B2, C1) to start.
-          </p>
-          <div class="mt-4 flex justify-center gap-2">
-            <button v-for="lvl in ['A1', 'A2', 'B1', 'B2', 'C1']" :key="lvl" type="button"
-              @click="handleApplyTemplate(lvl)"
-              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-all cursor-pointer">
-              Create {{ lvl }} Trail
+        <!-- Empty State (No Hardcoded Trails) -->
+        <div v-else class="p-12 text-center bg-surface border border-border rounded-2xl space-y-4">
+          <div class="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center mx-auto">
+            <Compass class="w-6 h-6" />
+          </div>
+          <div class="space-y-1 max-w-md mx-auto">
+            <h3 class="font-bold text-text text-base">No custom learning trail configured yet</h3>
+            <p class="text-xs text-text-muted leading-relaxed">
+              Start building a custom phase for
+              <strong class="text-text">{{ currentStudent?.name || currentStudent?.username || 'this student' }}</strong>
+              from scratch, or copy phases and activities from another student's trail and edit as needed.
+            </p>
+          </div>
+          <div class="flex flex-wrap justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              @click="handleAddPhase"
+              class="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus class="w-4 h-4" />
+              <span>Create First Phase</span>
+            </button>
+            <button
+              type="button"
+              @click="openCloneModal('from_student')"
+              class="px-4 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy class="w-4 h-4 text-primary" />
+              <span>Copy from Another Student</span>
             </button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Modal de Adicionar / Editar Atividade à Fase (Teleported directly to body to avoid container scroll cutoff) -->
+    <!-- MODAL 1: Add / Edit Phase Activity -->
     <Teleport to="body">
       <div v-if="isStepModalOpen" class="fixed inset-0 z-[99999] overflow-y-auto" role="dialog" aria-modal="true">
-        <!-- Backdrop overlay -->
-        <div class="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity" @click="isStepModalOpen = false"></div>
+        <div class="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity" @click="isStepModalOpen = false"></div>
 
-        <!-- Centering container: guarantees modal never touches edges or clips -->
         <div class="flex min-h-full items-center justify-center p-4 sm:p-6 text-center">
           <div
             class="relative w-full max-w-lg transform overflow-visible rounded-3xl bg-surface border border-border p-6 text-left shadow-2xl transition-all sm:my-8 space-y-4 animate-in fade-in zoom-in-95 duration-150"
             @click.stop
           >
-            <div class="flex items-center justify-between pb-2 border-b border-border">
-              <h3 class="text-base font-bold text-text">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <h3 class="text-sm font-black text-text">
                 {{ isEditingStep ? 'Edit Phase Activity' : 'Add Activity to Phase' }}
               </h3>
               <button
@@ -868,75 +1441,377 @@ function handleDeletePhase(phaseIdx: number) {
               </button>
             </div>
 
-          <!-- Categoria -->
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-text-subtle">Pedagogical Category</label>
-            <select v-model="newStepCategory" @change="handleCategoryChange"
-              class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary cursor-pointer">
-              <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">
-                {{ c.label }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Título com Busca / Autocomplete ao digitar -->
-          <div class="space-y-1.5 relative">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-bold text-text-subtle">Activity Title</label>
-              <span v-if="isSearchingCatalog" class="text-[0.65rem] text-primary flex items-center gap-1">
-                <Loader2 class="w-3 h-3 animate-spin" /> Searching catalog...
-              </span>
+            <!-- Category -->
+            <div class="space-y-1.5">
+              <label class="text-xs font-bold text-text">Activity Category</label>
+              <select
+                v-model="newStepCategory"
+                @change="handleCategoryChange"
+                class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary cursor-pointer"
+              >
+                <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">
+                  {{ c.label }}
+                </option>
+              </select>
             </div>
 
-            <div class="relative">
-              <input v-model="newStepTitle" type="text" @input="handleTitleInput"
-                placeholder="Type activity name (e.g. Adjectives: Old, new...)"
-                class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary" />
-              <button v-if="catalogSuggestions.length > 0" type="button" @click="showSuggestions = !showSuggestions"
-                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text cursor-pointer">
-                <ChevronDown class="w-4 h-4" />
+            <!-- Title with Catalog Search Autocomplete -->
+            <div class="space-y-1.5 relative">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-bold text-text">Activity Title</label>
+                <span v-if="isSearchingCatalog" class="text-[0.65rem] text-primary flex items-center gap-1">
+                  <Loader2 class="w-3 h-3 animate-spin" /> Searching catalog...
+                </span>
+              </div>
+
+              <div class="relative">
+                <input
+                  v-model="newStepTitle"
+                  type="text"
+                  @input="handleTitleInput"
+                  placeholder="Type activity title to search catalog or enter custom..."
+                  class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary"
+                />
+                <button
+                  v-if="catalogSuggestions.length > 0"
+                  type="button"
+                  @click="showSuggestions = !showSuggestions"
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text cursor-pointer"
+                >
+                  <ChevronDown class="w-4 h-4" />
+                </button>
+              </div>
+
+              <!-- Autocomplete Suggestions Dropdown -->
+              <div
+                v-if="showSuggestions && catalogSuggestions.length > 0"
+                class="absolute left-0 right-0 top-full mt-1 bg-surface border border-border rounded-xl shadow-2xl max-h-52 overflow-y-auto z-[10000] divide-y divide-border/50"
+              >
+                <button
+                  v-for="sug in catalogSuggestions"
+                  :key="sug.id || sug.title"
+                  type="button"
+                  @click="handleSelectSuggestion(sug)"
+                  class="w-full px-3 py-2.5 text-left hover:bg-surface-hover flex items-center justify-between gap-3 text-xs transition-colors cursor-pointer"
+                >
+                  <div class="min-w-0">
+                    <span class="font-semibold text-text block truncate">{{ sug.title }}</span>
+                    <span class="text-[0.65rem] text-text-muted uppercase">{{ sug.category }}</span>
+                  </div>
+                  <span class="px-1.5 py-0.5 rounded text-[0.6rem] font-bold bg-primary/10 text-primary shrink-0">
+                    {{ sug.level }}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Teacher Instructions (Optional) -->
+            <div class="space-y-1.5">
+              <label class="text-xs font-bold text-text">Teacher Instructions (Optional)</label>
+              <textarea
+                v-model="newStepDescription"
+                rows="2"
+                placeholder="e.g. Complete the exercises and practice the target vocabulary..."
+                class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs text-text focus:outline-none focus:border-primary resize-none"
+              ></textarea>
+            </div>
+
+            <!-- Modal Actions -->
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <button
+                type="button"
+                @click="isStepModalOpen = false"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold text-text-muted hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                @click="handleSaveStep"
+                class="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all cursor-pointer"
+              >
+                {{ isEditingStep ? 'Save Changes' : 'Add Activity' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- MODAL 2: Clone / Copy Learning Trail (Select Phases, Activities & Target Students) -->
+    <Teleport to="body">
+      <div v-if="isCloneModalOpen" class="fixed inset-0 z-[99999] overflow-y-auto" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity" @click="isCloneModalOpen = false"></div>
+
+        <div class="flex min-h-full items-center justify-center p-4 sm:p-6">
+          <div
+            class="relative w-full max-w-2xl rounded-3xl bg-surface border border-border p-6 text-left shadow-2xl space-y-5 max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-150"
+            @click.stop
+          >
+            <!-- Modal Header -->
+            <div class="flex items-center justify-between pb-3 border-b border-border shrink-0">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <Copy class="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 class="text-sm font-black text-text">
+                    {{
+                      cloneDirection === 'to_others'
+                        ? `Clone @${selectedUsername}'s Trail to Other Students`
+                        : `Copy Trail from Another Student to @${selectedUsername}`
+                    }}
+                  </h3>
+                  <p class="text-[0.68rem] text-text-muted">
+                    Select exactly which phases and activities you want to copy, then edit freely per student.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="isCloneModalOpen = false"
+                class="p-1.5 rounded-xl text-text-muted hover:text-text hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                <X class="w-4 h-4" />
               </button>
             </div>
 
-            <!-- Dropdown Autocomplete de Sugestões Reais da Categoria -->
-            <div v-if="showSuggestions && catalogSuggestions.length > 0"
-              class="absolute left-0 right-0 top-full mt-1 bg-surface border border-border rounded-xl shadow-2xl max-h-52 overflow-y-auto z-[10000] divide-y divide-border/50">
-              <button v-for="sug in catalogSuggestions" :key="sug.id || sug.title" type="button"
-                @click="handleSelectSuggestion(sug)"
-                class="w-full px-3 py-2.5 text-left hover:bg-surface-hover flex items-center justify-between gap-3 text-xs transition-colors cursor-pointer">
-                <div class="min-w-0">
-                  <span class="font-semibold text-text block truncate">{{ sug.title }}</span>
-                  <span class="text-[0.65rem] text-text-muted uppercase">{{ sug.category }}</span>
+            <!-- Mode Switcher -->
+            <div class="flex items-center justify-between gap-3 bg-bg-secondary/50 p-2.5 rounded-xl border border-border shrink-0">
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  @click="openCloneModal('to_others')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                  :class="
+                    cloneDirection === 'to_others'
+                      ? 'bg-primary text-white shadow-2xs'
+                      : 'text-text-muted hover:text-text'
+                  "
+                >
+                  Clone Current to Others
+                </button>
+                <button
+                  type="button"
+                  @click="openCloneModal('from_student')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                  :class="
+                    cloneDirection === 'from_student'
+                      ? 'bg-primary text-white shadow-2xs'
+                      : 'text-text-muted hover:text-text'
+                  "
+                >
+                  Copy from Another Student
+                </button>
+              </div>
+
+              <!-- Replace vs Append -->
+              <div class="flex items-center gap-1.5 text-xs">
+                <span class="text-text-muted font-semibold">Mode:</span>
+                <select
+                  v-model="cloneMode"
+                  class="px-2.5 py-1 bg-surface border border-border rounded-lg text-xs font-bold text-text focus:outline-none focus:border-primary cursor-pointer"
+                >
+                  <option value="replace">Replace target trail</option>
+                  <option value="append">Append to target trail</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Scrollable Body -->
+            <div class="flex-1 min-h-0 overflow-y-auto space-y-5 pr-1 custom-scrollbar">
+              <!-- Source Student Selector (when copying from another student) -->
+              <div v-if="cloneDirection === 'from_student'" class="space-y-1.5">
+                <label class="text-xs font-bold text-text">Select Source Student</label>
+                <select
+                  v-model="selectedSourceUsername"
+                  class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary cursor-pointer"
+                >
+                  <option v-for="s in otherStudents" :key="s.username" :value="s.username">
+                    {{ s.name || s.username }} (@{{ s.username }} — Level {{ s.level || 'A1' }})
+                  </option>
+                </select>
+              </div>
+
+              <!-- 1. Select Phases & Activities to Copy -->
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-bold uppercase tracking-wider text-text-muted">
+                    1. Choose Phases &amp; Activities to Copy
+                  </label>
+                  <button
+                    v-if="activeCloneSourceTrail?.phases?.length"
+                    type="button"
+                    @click="selectAllPhasesAndStepsFrom(activeCloneSourceTrail)"
+                    class="text-[0.68rem] font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    Select All
+                  </button>
                 </div>
-                <span class="px-1.5 py-0.5 rounded text-[0.6rem] font-bold bg-primary/10 text-primary shrink-0">
-                  {{ sug.level }}
+
+                <div v-if="isLoadingSourcePreview" class="p-6 text-center text-xs text-text-muted bg-bg-secondary/30 rounded-xl border border-border">
+                  Loading source student trail...
+                </div>
+
+                <div
+                  v-else-if="!activeCloneSourceTrail?.phases?.length"
+                  class="p-6 text-center text-xs text-text-muted bg-bg-secondary/30 rounded-xl border border-border"
+                >
+                  This source student does not have any phases configured yet.
+                </div>
+
+                <div v-else class="space-y-2.5">
+                  <div
+                    v-for="ph in activeCloneSourceTrail.phases"
+                    :key="ph.id"
+                    class="rounded-xl border border-border bg-bg-secondary/20 p-3.5 space-y-2.5"
+                  >
+                    <label class="flex items-center justify-between gap-2 cursor-pointer select-none">
+                      <div class="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          :checked="selectedClonePhaseIds.includes(ph.id)"
+                          @change="togglePhaseInClone(ph)"
+                          class="rounded text-primary focus:ring-primary"
+                        />
+                        <span class="text-xs font-bold text-text">
+                          Phase {{ ph.number }}: {{ ph.title }}
+                        </span>
+                      </div>
+                      <span class="text-[0.65rem] text-text-muted font-semibold">
+                        {{ ph.steps?.length || 0 }} activities
+                      </span>
+                    </label>
+
+                    <!-- Individual Activities Checkboxes -->
+                    <div v-if="ph.steps && ph.steps.length > 0" class="pl-6 space-y-1.5 border-l border-border ml-2">
+                      <label
+                        v-for="st in ph.steps"
+                        :key="st.id"
+                        class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg hover:bg-surface cursor-pointer select-none"
+                      >
+                        <div class="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            :checked="selectedCloneStepIds.includes(st.id)"
+                            @change="toggleStepInClone(ph, st.id)"
+                            class="rounded text-primary focus:ring-primary"
+                          />
+                          <span class="truncate text-text">{{ st.title }}</span>
+                        </div>
+                        <span class="text-[0.6rem] uppercase font-bold px-1.5 py-0.2 rounded bg-surface border border-border text-text-muted shrink-0">
+                          {{ getCategoryMeta(st.category).label }}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. Select Target Students (when cloning current trail to others) -->
+              <div v-if="cloneDirection === 'to_others'" class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-bold uppercase tracking-wider text-text-muted">
+                    2. Select Target Students ({{ selectedTargetUsernames.length }} selected)
+                  </label>
+                  <button
+                    type="button"
+                    @click="toggleAllCloneTargets"
+                    class="text-[0.68rem] font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    Toggle All Visible
+                  </button>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <div class="relative flex-1">
+                    <Search class="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      v-model="cloneTargetSearch"
+                      type="text"
+                      placeholder="Filter target students..."
+                      class="w-full pl-8 pr-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button
+                      v-for="lvl in ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1']"
+                      :key="lvl"
+                      type="button"
+                      @click="cloneTargetLevel = lvl"
+                      class="px-2 py-1 rounded-lg text-[0.65rem] font-bold border cursor-pointer"
+                      :class="
+                        cloneTargetLevel === lvl
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-surface border-border text-text-muted hover:text-text'
+                      "
+                    >
+                      {{ lvl === 'ALL' ? 'All' : lvl }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto p-1 custom-scrollbar">
+                  <label
+                    v-for="stu in filteredCloneTargetStudents"
+                    :key="stu.username"
+                    class="flex items-center justify-between p-2 rounded-xl border cursor-pointer select-none transition-colors"
+                    :class="
+                      selectedTargetUsernames.includes(stu.username)
+                        ? 'bg-primary/10 border-primary text-text'
+                        : 'bg-surface border-border hover:bg-surface-hover text-text'
+                    "
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        :value="stu.username"
+                        v-model="selectedTargetUsernames"
+                        class="rounded text-primary focus:ring-primary"
+                      />
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold truncate">{{ stu.name || stu.username }}</div>
+                        <div class="text-[0.62rem] text-text-muted truncate">@{{ stu.username }}</div>
+                      </div>
+                    </div>
+                    <span class="text-[0.6rem] font-bold px-1.5 py-0.5 rounded bg-bg-secondary border border-border text-text-muted shrink-0">
+                      {{ stu.level || 'A1' }}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-border shrink-0">
+              <button
+                type="button"
+                @click="isCloneModalOpen = false"
+                class="px-4 py-2 rounded-xl text-xs font-bold text-text-muted hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                @click="handleExecuteClone"
+                :disabled="isCloning || selectedClonePhaseIds.length === 0 || (cloneDirection === 'to_others' && selectedTargetUsernames.length === 0)"
+                class="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <Copy class="w-3.5 h-3.5" />
+                <span>
+                  {{
+                    isCloning
+                      ? 'Copying...'
+                      : cloneDirection === 'to_others'
+                      ? `Clone to ${selectedTargetUsernames.length} Student(s)`
+                      : `Copy Selected to @${selectedUsername}`
+                  }}
                 </span>
               </button>
             </div>
           </div>
-
-          <!-- Instruções da Professora (Opcional) -->
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-text-subtle">Teacher Instructions (Optional)</label>
-            <textarea v-model="newStepDescription" rows="2"
-              placeholder="e.g. Complete exercises and record your pronunciation of the final 3 sentences..."
-              class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs text-text focus:outline-none focus:border-primary resize-none"></textarea>
-          </div>
-
-          <!-- Modal Actions -->
-          <div class="flex items-center justify-end gap-2 pt-2 border-t border-border">
-            <button type="button" @click="isStepModalOpen = false"
-              class="px-3.5 py-2 rounded-xl text-xs font-bold text-text-muted hover:bg-surface-hover transition-colors cursor-pointer">
-              Cancel
-            </button>
-            <button type="button" @click="handleSaveStep"
-              class="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all cursor-pointer">
-              {{ isEditingStep ? 'Save Changes' : 'Add Activity' }}
-            </button>
-          </div>
         </div>
       </div>
-    </div>
     </Teleport>
   </div>
 </template>

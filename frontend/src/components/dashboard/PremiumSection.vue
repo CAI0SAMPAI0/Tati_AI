@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import {
   Plus,
   PenLine,
@@ -155,8 +155,22 @@ async function handleToggleActive(item: PremiumContent) {
   }
 }
 
+function handlePremiumWs(event?: any) {
+  const sec = event?.detail?.section;
+  if (!sec || sec === 'premium') {
+    loadContents();
+  }
+}
+
 onMounted(() => {
   loadContents();
+  window.addEventListener('dashboard-updated', handlePremiumWs);
+  window.addEventListener('content-updated', handlePremiumWs);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('dashboard-updated', handlePremiumWs);
+  window.removeEventListener('content-updated', handlePremiumWs);
 });
 </script>
 

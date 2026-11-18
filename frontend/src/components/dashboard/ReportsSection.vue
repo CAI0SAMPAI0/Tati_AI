@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import {
   Users,
   Activity,
@@ -186,8 +186,27 @@ function handleSliceClick(name: string | null) {
   selectedLevel.value = name;
 }
 
+let reportsWsTimer: any = null;
+function handleReportsWs(event?: any) {
+  const sec = event?.detail?.section;
+  if (!sec || sec === 'reports' || sec === 'overview' || sec === 'exams' || sec === 'students') {
+    clearTimeout(reportsWsTimer);
+    reportsWsTimer = setTimeout(() => {
+      loadReports();
+    }, 600);
+  }
+}
+
 onMounted(() => {
   loadReports();
+  window.addEventListener('dashboard-updated', handleReportsWs);
+  window.addEventListener('exam-updated', handleReportsWs);
+});
+
+onUnmounted(() => {
+  clearTimeout(reportsWsTimer);
+  window.removeEventListener('dashboard-updated', handleReportsWs);
+  window.removeEventListener('exam-updated', handleReportsWs);
 });
 </script>
 

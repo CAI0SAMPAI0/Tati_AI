@@ -60,6 +60,23 @@ class AdminExamReviewService:
     """
 
     @staticmethod
+    def _broadcast_exam_event(username: str, action: str, exam_id: Optional[str] = None) -> None:
+        try:
+            from apps.notifications.websocket import notify_teacher, notify_user
+
+            payload = {
+                "student_username": username,
+                "action": action,
+                "exam_id": str(exam_id) if exam_id else None,
+            }
+            notify_teacher("exam_updated", payload)
+            notify_teacher("dashboard_updated", {"section": "exams", "action": action, "student_username": username})
+            if username:
+                notify_user(username, "exam_updated", payload)
+        except Exception as exc:
+            logger.debug(f"[AdminExamReviewService] Warning broadcasting exam WS event: {exc}")
+
+    @staticmethod
     def is_admin_or_teacher_account(user: User) -> bool:
         """Identifica contas administrativas (programador e professora Tatiana)."""
         uname = str(getattr(user, "username", "") or "").strip().lower()
@@ -318,10 +335,31 @@ class AdminExamReviewService:
             if u_lvl not in VALID_CEFR_LEVELS:
                 u_lvl = "A1"
 
-            # Conta atividades concluídas estritamente de Grammar..Reading no nível atual do aluno
+            # Count activities from the student's Learning Trail + completed at their current level
             seen_act = set()
             cat_counts = {"grammar": 0, "vocabulary": 0, "listening": 0, "reading": 0}
             scraped_cnt = 0
+            trail_steps_cnt = 0
+
+            if isinstance(getattr(u, "weekly_plan", None), dict):
+                t_data = u.weekly_plan.get("learning_trail") or {}
+                if isinstance(t_data, dict):
+                    for ph in t_data.get("phases") or []:
+                        for st in ph.get("steps") or []:
+                            trail_steps_cnt += 1
+                            st_cat = str(st.get("category") or "").strip().lower()
+                            raw_r = str(st.get("route") or "").strip()
+                            n_url = ActivityPlaywrightScraper.normalize_url(raw_r) if raw_r.startswith("http") else ""
+                            c_cl = ActivityPlaywrightScraper.classify_category(st_cat, {"category": st_cat}, n_url) or (
+                                st_cat if st_cat in ALLOWED_EXAM_CATEGORIES else None
+                            )
+                            if c_cl in cat_counts:
+                                dedup = n_url or f"{c_cl}:{st.get('title', '').lower()}"
+                                if dedup not in seen_act:
+                                    seen_act.add(dedup)
+                                    cat_counts[c_cl] += 1
+                                    if n_url and n_url in scraped_urls:
+                                        scraped_cnt += 1
 
             for sub in subs_by_user.get(uname_low, []):
                 meta = sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
@@ -418,7 +456,7 @@ class AdminExamReviewService:
         ensure_scraped_activity_table()
         user = User.objects.filter(username__iexact=username).first()
         if not user:
-            raise ValueError(f"Aluno '{username}' não encontrado.")
+            raise ValueError(f"Student '{username}' not found.")
 
         u_lvl = str(getattr(user, "level", "") or "A1").strip().upper()
         if u_lvl not in VALID_CEFR_LEVELS:
@@ -470,10 +508,10 @@ class AdminExamReviewService:
 
     @classmethod
     def sync_student_activities(cls, username: str, force_refresh: bool = False) -> Dict[str, Any]:
-        """Verifica com Playwright as atividades concluídas pelo aluno no nível atual e salva no banco."""
+        """Verifies and scrapes activities from the student's trail and current level."""
         user = User.objects.filter(username__iexact=username).first()
         if not user:
-            raise ValueError(f"Aluno '{username}' não encontrado.")
+            raise ValueError(f"Student '{username}' not found.")
         u_lvl = str(getattr(user, "level", "") or "A1").strip().upper()
         if u_lvl not in VALID_CEFR_LEVELS:
             u_lvl = "A1"
@@ -493,20 +531,24 @@ class AdminExamReviewService:
         return detail
 
     @classmethod
-    def generate_student_exam(cls, username: str, num_questions: int = 10) -> Dict[str, Any]:
+    def generate_student_exam(
+        cls,
+        username: str,
+        num_questions: int = 10,
+        phase_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
-        Sincroniza via Playwright as atividades concluídas pelo aluno no nível atual (Grammar..Reading)
-        e gera um novo exame personalizado pronto para revisão/aprovação no Dashboard.
+        Synchronizes activities from the student's Learning Trail and completed level activities,
+        and generates a personalized exam ready for teacher review in the Exams tab.
         """
         user = User.objects.filter(username__iexact=username).first()
         if not user:
-            raise ValueError(f"Aluno '{username}' não encontrado.")
+            raise ValueError(f"Student '{username}' not found.")
 
         u_lvl = str(getattr(user, "level", "") or "A1").strip().upper()
         if u_lvl not in VALID_CEFR_LEVELS:
             u_lvl = "A1"
 
-        # Expira exames abertos anteriores não concluídos
         TrimestralExam.objects.filter(
             username__iexact=user.username,
             status__in=["ready", "in_progress"],
@@ -529,12 +571,38 @@ class AdminExamReviewService:
             feedback={
                 "review_meta": {
                     "generated_from_student_level": u_lvl,
+                    "phase_id": phase_id,
                     "generated_at": django_timezone.now().isoformat(),
                 }
             },
             started_at=django_timezone.now(),
         )
-        logger.info(f"[AdminExamReviewService] Novo exame {new_exam.id} gerado para {user.username} ({u_lvl}).")
+
+        # Also update the student's Learning Trail phase boss_fight to mark exam_generated = True
+        try:
+            if isinstance(user.weekly_plan, dict) and isinstance(user.weekly_plan.get("learning_trail"), dict):
+                t_data = user.weekly_plan["learning_trail"]
+                phases = t_data.get("phases") or []
+                t_phase = None
+                if phase_id:
+                    t_phase = next((p for p in phases if p.get("id") == phase_id), None)
+                if not t_phase and phases:
+                    t_phase = next((p for p in phases if p.get("status") == "active"), phases[0])
+                if t_phase:
+                    boss = t_phase.get("boss_fight") or {}
+                    boss["exam_generated"] = True
+                    boss["exam_id"] = str(new_exam.id)
+                    boss["generated_at"] = django_timezone.now().isoformat()
+                    t_phase["boss_fight"] = boss
+                    user.weekly_plan["learning_trail"] = t_data
+                    user.save(update_fields=["weekly_plan"])
+                    from django.core.cache import cache
+                    cache.delete(f"user_trail_{user.username}")
+        except Exception as trail_sync_err:
+            logger.warning(f"[AdminExamReviewService] Warning syncing trail exam_generated: {trail_sync_err}")
+
+        logger.info(f"[AdminExamReviewService] New exam {new_exam.id} generated for {user.username} ({u_lvl}).")
+        cls._broadcast_exam_event(user.username, "generated", str(new_exam.id))
         return cls.get_student_exam_detail(user.username)
 
     @classmethod
@@ -546,15 +614,11 @@ class AdminExamReviewService:
         reviewer: str = "",
     ) -> Dict[str, Any]:
         """
-        Reseta o exame de um aluno caso a professora queira liberar nova tentativa:
-        - mode="reopen": reabre o exame selecionado/último mantendo as questões aprovadas,
-          limpando respostas e liberando imediatamente para o aluno refazer sem bloqueio de 90 dias.
-        - mode="delete_one": remove apenas uma tentativa específica (exam_id).
-        - mode="clear_all": apaga os exames do aluno e reseta por completo o ciclo trimestral.
+        Resets a student's exam (reopen current questions, delete a single attempt, or clear all).
         """
         user = User.objects.filter(username__iexact=username).first()
         if not user:
-            raise ValueError(f"Aluno '{username}' não encontrado.")
+            raise ValueError(f"Student '{username}' not found.")
 
         clean_mode = (mode or "clear_all").strip().lower()
         affected_count = 0
@@ -576,7 +640,7 @@ class AdminExamReviewService:
                     .first()
                 )
             if not target_exam:
-                raise ValueError("Este aluno ainda não possui exame para reabrir.")
+                raise ValueError("This student does not have an exam to reopen yet.")
 
             # Expira quaisquer outros exames abertos do aluno para evitar conflito
             TrimestralExam.objects.filter(
@@ -631,8 +695,23 @@ class AdminExamReviewService:
                 activity_type="trimestral_exam",
             ).delete()
             affected_count = deleted
+            try:
+                if isinstance(user.weekly_plan, dict) and isinstance(user.weekly_plan.get("learning_trail"), dict):
+                    t_data = user.weekly_plan["learning_trail"]
+                    for ph in t_data.get("phases") or []:
+                        if isinstance(ph.get("boss_fight"), dict):
+                            ph["boss_fight"]["exam_generated"] = False
+                            ph["boss_fight"]["exam_id"] = None
+                            ph["boss_fight"]["is_unlocked"] = False
+                            ph["boss_fight"]["is_completed"] = False
+                    user.weekly_plan["learning_trail"] = t_data
+                    user.save(update_fields=["weekly_plan"])
+                    from django.core.cache import cache
+                    cache.delete(f"user_trail_{user.username}")
+            except Exception:
+                pass
             logger.info(
-                f"[AdminExamReviewService] Ciclo completo de exames de {user.username} resetado ({deleted} registros) por {reviewer}."
+                f"[AdminExamReviewService] Exam cycle for {user.username} reset ({deleted} records) by {reviewer}."
             )
 
         detail = cls.get_student_exam_detail(user.username)
@@ -640,6 +719,7 @@ class AdminExamReviewService:
             "mode": clean_mode,
             "affected_count": affected_count,
         }
+        cls._broadcast_exam_event(user.username, f"reset_{clean_mode}", exam_id)
         return detail
 
     @classmethod
@@ -651,14 +731,14 @@ class AdminExamReviewService:
         admin_notes: Optional[str] = None,
         reviewer: str = "",
     ) -> Dict[str, Any]:
-        """Aprova ou reprova uma questão específica de um exame."""
+        """Approves or flags a specific exam question."""
         status_clean = str(approval_status or "").strip().lower()
         if status_clean not in ("approved", "rejected", "pending"):
-            raise ValueError("Status inválido. Use 'approved', 'rejected' ou 'pending'.")
+            raise ValueError("Invalid status. Use 'approved', 'rejected', or 'pending'.")
 
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
-            raise ValueError("Exame não encontrado.")
+            raise ValueError("Exam not found.")
 
         qs = list(exam.questions or [])
         updated_q = None
@@ -673,7 +753,7 @@ class AdminExamReviewService:
                 break
 
         if not updated_q:
-            raise ValueError(f"Questão '{question_id}' não encontrada no exame.")
+            raise ValueError(f"Question '{question_id}' not found in the exam.")
 
         fb = dict(exam.feedback) if isinstance(exam.feedback, dict) else {}
         rm = dict(fb.get("review_meta") or {})
@@ -685,6 +765,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,
@@ -702,18 +783,17 @@ class AdminExamReviewService:
         clear_score: bool = False,
     ) -> Dict[str, Any]:
         """
-        Permite à professora Tatiana lançar, editar ou apagar nota manual, parecer geral
-        e comentários pontuais por questão do exame, de forma 100% modular e opcional.
+        Allows the teacher to set, edit, or clear custom scores, general feedback,
+        and per-question comments on a student's exam.
         """
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
-            raise ValueError("Exame não encontrado.")
+            raise ValueError("Exam not found.")
 
         fb = dict(exam.feedback) if isinstance(exam.feedback, dict) else {}
         if "ai_score" not in fb:
             fb["ai_score"] = exam.score
 
-        # Ajuste de Nota Oficial (opcional ou resetável para a nota original da IA)
         if clear_score:
             fb.pop("teacher_score", None)
             exam.score = int(fb.get("ai_score", exam.score))
@@ -726,7 +806,6 @@ class AdminExamReviewService:
         elif passed is not None:
             exam.passed = bool(passed)
 
-        # Parecer geral da professora (opcional, editável e apagável com texto vazio)
         if teacher_feedback is not None:
             clean_fb = str(teacher_feedback).strip()
             if clean_fb:
@@ -734,7 +813,6 @@ class AdminExamReviewService:
             else:
                 fb.pop("teacher_feedback", None)
 
-        # Comentários pontuais por questão (opcional, editável e apagável por questão)
         if question_comments is not None:
             existing_qc = dict(fb.get("teacher_question_comments") or {})
             for q_id, q_comment in question_comments.items():
@@ -757,15 +835,15 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["score", "passed", "feedback", "updated_at"])
 
-        # Sincroniza com ActivitySubmission para refletir no histórico e analytics
         try:
             ActivitySubmission.objects.filter(
                 username=exam.username,
                 activity_type="trimestral_exam",
             ).update(score=exam.score)
         except Exception as e:
-            logger.warning(f"Erro ao sincronizar submissão do exame com nota da professora: {e}")
+            logger.warning(f"Error syncing exam submission with teacher score: {e}")
 
+        cls._broadcast_exam_event(exam.username, "teacher_graded", str(exam.id))
         return {
             "success": True,
             "exam": cls.format_admin_exam(exam),
@@ -781,14 +859,14 @@ class AdminExamReviewService:
         approval_status: str = "approved",
         reviewer: str = "",
     ) -> Dict[str, Any]:
-        """Aprova (ou reseta) todas as questões de um exame de uma só vez."""
+        """Approves (or resets) all questions of an exam in bulk."""
         status_clean = str(approval_status or "approved").strip().lower()
         if status_clean not in ("approved", "rejected", "pending"):
             status_clean = "approved"
 
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
-            raise ValueError("Exame não encontrado.")
+            raise ValueError("Exam not found.")
 
         qs = []
         for q in (exam.questions or []):
@@ -807,6 +885,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        cls._broadcast_exam_event(exam.username, "approved_all", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
         }
@@ -820,15 +899,15 @@ class AdminExamReviewService:
         reviewer: str = "",
     ) -> Dict[str, Any]:
         """
-        Recebe a sugestão de melhoria / alteração do admin, aciona a IA na hora para alterar a questão,
-        persiste no banco e devolve imediatamente a questão atualizada para exibição em tela.
+        Receives the teacher's AI improvement instruction, rewrites the question in real time,
+        and persists it in the database.
         """
         if not suggestion or not suggestion.strip():
-            raise ValueError("Informe o que deseja melhorar ou alterar na questão.")
+            raise ValueError("Please enter an instruction for how the AI should improve this question.")
 
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
-            raise ValueError("Exame não encontrado.")
+            raise ValueError("Exam not found.")
 
         qs = list(exam.questions or [])
         target_idx = None
@@ -840,7 +919,7 @@ class AdminExamReviewService:
                 break
 
         if target_idx is None or target_q is None:
-            raise ValueError(f"Questão '{question_id}' não encontrada no exame.")
+            raise ValueError(f"Question '{question_id}' not found in the exam.")
 
         updated_q = ExamGeneratorService.improve_single_question_with_ai(
             level=exam.level or "A1",
@@ -860,6 +939,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,
@@ -873,10 +953,10 @@ class AdminExamReviewService:
         updates: Dict[str, Any],
         reviewer: str = "",
     ) -> Dict[str, Any]:
-        """Permite ajuste manual direto nos textos/alternativas/gabarito de uma questão pelo admin."""
+        """Allows direct manual editing of a question's stem, passage, options, or answer key."""
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
-            raise ValueError("Exame não encontrado.")
+            raise ValueError("Exam not found.")
 
         qs = list(exam.questions or [])
         updated_q = None
@@ -893,7 +973,7 @@ class AdminExamReviewService:
                 break
 
         if not updated_q:
-            raise ValueError(f"Questão '{question_id}' não encontrada no exame.")
+            raise ValueError(f"Question '{question_id}' not found in the exam.")
 
         fb = dict(exam.feedback) if isinstance(exam.feedback, dict) else {}
         rm = dict(fb.get("review_meta") or {})
@@ -905,6 +985,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,

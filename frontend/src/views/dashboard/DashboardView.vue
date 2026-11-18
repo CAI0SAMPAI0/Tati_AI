@@ -83,11 +83,19 @@ function getInitialSection(): DashSection {
 
 const activeSection = ref<DashSection>(getInitialSection());
 const isSidebarOpen = ref(true);
+const examTargetStudent = ref<string | null>((route.query.student as string) || null);
 
 function handleSetSection(section: DashSection) {
   activeSection.value = section;
   localStorage.setItem('tati_last_dashboard_tab', section);
   router.replace({ query: { ...route.query, tab: section } });
+}
+
+function handleOpenStudentExam(username: string) {
+  examTargetStudent.value = username;
+  activeSection.value = 'exams';
+  localStorage.setItem('tati_last_dashboard_tab', 'exams');
+  router.replace({ query: { ...route.query, tab: 'exams', student: username } });
 }
 
 watch(
@@ -595,7 +603,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
         <CefrSection v-else-if="activeSection === 'cefr'" />
 
         <!-- 8.5 EXAMS VERIFICATION & STUDENT ANSWERS SECTION -->
-        <ExamSection v-else-if="activeSection === 'exams'" />
+        <ExamSection v-else-if="activeSection === 'exams'" :initial-student="examTargetStudent" />
 
         <!-- 9. PREMIUM MATERIALS SECTION -->
         <PremiumSection v-else-if="activeSection === 'premium'" />
@@ -607,7 +615,10 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
         <WhatsappSection v-else-if="activeSection === 'whatsapp'" />
 
         <!-- 12. LEARNING TRAILS & GOALS SECTION -->
-        <LearningTrailsSection v-else-if="activeSection === 'learning_trails'" />
+        <LearningTrailsSection
+          v-else-if="activeSection === 'learning_trails'"
+          @open-student-exam="handleOpenStudentExam"
+        />
       </main>
     </div>
 

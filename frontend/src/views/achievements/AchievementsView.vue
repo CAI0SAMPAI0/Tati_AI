@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import {
   Trophy,
   Flame,
@@ -102,8 +102,21 @@ const totalCount = computed(() => medals.value.length);
 const totalXp = computed(() => stats.value?.total_xp ?? stats.value?.xp ?? 280);
 const currentStreakDays = computed(() => streak.value?.current_streak ?? 3);
 
+function handleAchievementsWsUpdate() {
+  loadAchievements();
+}
+
 onMounted(() => {
   loadAchievements();
+  window.addEventListener('tati_streak_updated', handleAchievementsWsUpdate);
+  window.addEventListener('learning-trail-step-updated', handleAchievementsWsUpdate);
+  window.addEventListener('exam-updated', handleAchievementsWsUpdate);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('tati_streak_updated', handleAchievementsWsUpdate);
+  window.removeEventListener('learning-trail-step-updated', handleAchievementsWsUpdate);
+  window.removeEventListener('exam-updated', handleAchievementsWsUpdate);
 });
 </script>
 

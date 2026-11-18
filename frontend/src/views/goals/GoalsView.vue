@@ -46,6 +46,7 @@ interface TrailStep {
   route?: string;
   target_count?: number;
   progress?: number;
+  status?: 'pending' | 'doing' | 'completed';
   is_completed?: boolean;
   completed_at?: string | null;
 }
@@ -590,8 +591,17 @@ function handleChestClick(phase: TrailPhase, isUnlocked: boolean) {
   selectedChest.value = { phase, isUnlocked };
 }
 
-// Abre a atividade diretamente em nova aba sem redirecionamento para filtros vazios
-function handleStartActivity(step: TrailStep) {
+// Opens the activity directly and reports 'doing' status live via WebSocket
+function handleStartActivity(step: TrailStep, phase?: TrailPhase | null) {
+  if (!step.is_completed && step.status !== 'doing') {
+    step.status = 'doing';
+    apiPost('/users/trail/step/status', {
+      phase_id: phase?.id || '',
+      step_id: step.id,
+      status: 'doing',
+    }).catch(() => {});
+  }
+
   let targetRoute = (step.route || '').trim();
 
   if (step.category === 'simulations') {
@@ -620,16 +630,19 @@ async function handleToggleStepCompletion(phase: TrailPhase, step: TrailStep) {
   if (isTogglingStep.value) return;
   isTogglingStep.value = true;
   const previousStatus = step.is_completed;
+  const previousStepState = step.status;
   const previousProgress = step.progress;
   const newStatus = !previousStatus;
   step.is_completed = newStatus;
+  step.status = newStatus ? 'completed' : 'pending';
   step.progress = newStatus ? (step.target_count || 1) : 0;
 
   try {
-    await apiPost('/users/trail/step/toggle', {
+    await apiPost('/users/trail/step/status', {
       phase_id: phase.id,
       step_id: step.id,
       is_completed: newStatus,
+      status: newStatus ? 'completed' : 'pending',
     });
     toast.success(
       newStatus
@@ -640,8 +653,9 @@ async function handleToggleStepCompletion(phase: TrailPhase, step: TrailStep) {
     await loadGoals();
   } catch (err) {
     step.is_completed = previousStatus;
+    step.status = previousStepState;
     step.progress = previousProgress;
-    console.error('Erro ao atualizar atividade da trilha:', err);
+    console.error('Error updating learning trail activity:', err);
     toast.error('Could not update activity status. Please try again.');
   } finally {
     isTogglingStep.value = false;
@@ -668,8 +682,11 @@ function handleLearningTrailUpdate(event: any) {
       if (!data.phase_id || phase.id === data.phase_id) {
         const step = phase.steps?.find((s) => s.id === data.step_id);
         if (step) {
-          step.is_completed = data.is_completed;
-          step.progress = data.is_completed ? (step.target_count || 1) : 0;
+          if (data.status) {
+            step.status = data.status;
+          }
+          step.is_completed = data.status === 'completed' || Boolean(data.is_completed);
+          step.progress = step.is_completed ? (step.target_count || 1) : 0;
         }
         if (data.boss_unlocked !== undefined && phase.boss_fight) {
           phase.boss_fight.is_unlocked = data.boss_unlocked;
@@ -680,15 +697,15 @@ function handleLearningTrailUpdate(event: any) {
   }
 }
 
-// Ouvinte de atualização em tempo real de trilha completa
+// Ouvinte de atualização em tempo real de trilha completa (ex: professora liberou a trilha ou adicionou atividades)
 function handleFullTrailUpdate(event: any) {
   const data = event?.detail || event;
   if (!data) return;
-  if (data.trail) {
-    trail.value = data.trail;
-  } else {
-    loadTrail();
-  }
+  loadTrail();
+}
+
+function handleGoalsWsRefresh() {
+  loadGoals();
 }
 
 onMounted(() => {
@@ -696,11 +713,15 @@ onMounted(() => {
   loadGoals();
   window.addEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.addEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.addEventListener('exam-updated', handleFullTrailUpdate);
+  window.addEventListener('tati_streak_updated', handleGoalsWsRefresh);
 });
 
 onUnmounted(() => {
   window.removeEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.removeEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.removeEventListener('exam-updated', handleFullTrailUpdate);
+  window.removeEventListener('tati_streak_updated', handleGoalsWsRefresh);
 });
 </script>
 
@@ -777,13 +798,13 @@ onUnmounted(() => {
         <div class="space-y-2 max-w-md mx-auto">
           <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-black uppercase tracking-wider">
             <Compass class="w-3.5 h-3.5" />
-            Recurso em Fase de Testes
+            Custom Learning Trail
           </div>
           <h2 class="text-xl sm:text-2xl font-display font-black text-text">
-            Trilha de Aprendizagem em Teste
+            Your Personalized Trail is Being Prepared
           </h2>
           <p class="text-xs sm:text-sm text-text-muted leading-relaxed">
-            A nova trilha gamificada com missões diárias e exames está sendo calibrada pedagogicamente pela Teacher Tatiana e administradores. Em breve estará liberada para todos os alunos!
+            Teacher Tatiana is preparing your personalized learning phases, activities, and evaluations. As soon as your custom trail is ready, it will appear right here!
           </p>
         </div>
 
@@ -792,9 +813,9 @@ onUnmounted(() => {
             <Target class="w-4 h-4" />
           </div>
           <div class="min-w-0">
-            <h4 class="text-xs font-bold text-text">Pratique nas Metas Semanais</h4>
+            <h4 class="text-xs font-bold text-text">Practice with Weekly Goals</h4>
             <p class="text-[0.7rem] text-text-muted mt-0.5">
-              Seu progresso de atividades, flashcards e conversações continua ativo e pontuando normalmente.
+              Your daily activities, flashcards, and conversations remain active and continue awarding XP and streak progress.
             </p>
           </div>
         </div>
@@ -806,7 +827,7 @@ onUnmounted(() => {
             class="px-6 py-3 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-wider shadow-md hover:bg-primary-hover active:scale-95 transition-all cursor-pointer inline-flex items-center gap-2"
           >
             <Target class="w-4 h-4" />
-            Ver Minhas Metas Semanais
+            View My Weekly Goals
           </button>
         </div>
       </div>
@@ -1337,7 +1358,7 @@ onUnmounted(() => {
               <div class="space-y-2 pt-1">
                 <button
                   type="button"
-                  @click="handleStartActivity(selectedStep)"
+                  @click="handleStartActivity(selectedStep, selectedPhase)"
                   class="w-full py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all transform active:translate-y-1 cursor-pointer flex items-center justify-center gap-1.5 bg-primary hover:bg-primary-hover text-white"
                 >
                   <ExternalLink class="w-4 h-4" />

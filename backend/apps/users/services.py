@@ -129,6 +129,25 @@ class StreakService:
         user.streak_data = streak_data
         user.save(update_fields=["streak_data"])
 
+        try:
+            from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
+
+            notify_user(
+                user.username,
+                "streak_updated",
+                {"username": user.username, "current_streak": current_streak, "longest_streak": longest_streak},
+            )
+            notify_all_users(
+                "competition_updated",
+                {"username": user.username, "current_streak": current_streak},
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "overview", "action": "student_activity", "username": user.username},
+            )
+        except Exception:
+            pass
+
         return StreakRecordOut(
             success=True,
             current_streak=current_streak,
@@ -214,6 +233,25 @@ class XPService:
         user.xp_data = xp_data
         user.save(update_fields=["xp_data"])
 
+        try:
+            from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
+
+            notify_user(
+                user.username,
+                "user_stats_updated",
+                {"username": user.username, "total_xp": current, "xp_delta": amount, "reason": reason},
+            )
+            notify_all_users(
+                "competition_updated",
+                {"username": user.username, "total_xp": current},
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "reports", "action": "xp_awarded", "username": user.username},
+            )
+        except Exception:
+            pass
+
         return cls.get_xp(user)
 
     @classmethod
@@ -237,6 +275,25 @@ class XPService:
 
         user.xp_data = xp_data
         user.save(update_fields=["xp_data"])
+
+        try:
+            from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
+
+            notify_user(
+                user.username,
+                "user_stats_updated",
+                {"username": user.username, "total_xp": current, "xp_delta": amount, "reason": reason},
+            )
+            notify_all_users(
+                "competition_updated",
+                {"username": user.username, "total_xp": current},
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "reports", "action": "xp_awarded", "username": user.username},
+            )
+        except Exception:
+            pass
 
         return cls.get_xp(user)
 

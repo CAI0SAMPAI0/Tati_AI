@@ -31,30 +31,18 @@ function startNotificationWebSocket() {
           detail: message.data,
         })
       );
-    }
-
-    if (message.type === 'user_presence_changed') {
-      window.dispatchEvent(
-        new CustomEvent('user-presence-changed', {
-          detail: message.data,
-        })
-      );
-    }
-
-    if (message.type === 'presence_sync') {
-      window.dispatchEvent(
-        new CustomEvent('presence-sync', {
-          detail: message.data,
-        })
-      );
+      // Also dispatch kebab-case alias automatically so any component listening to either style receives it
+      const kebab = message.type.replace(/_/g, '-');
+      if (kebab !== message.type) {
+        window.dispatchEvent(
+          new CustomEvent(kebab, {
+            detail: message.data,
+          })
+        );
+      }
     }
 
     if (message.type === 'learning_trail_step_updated') {
-      window.dispatchEvent(
-        new CustomEvent('learning-trail-step-updated', {
-          detail: message.data,
-        })
-      );
       window.dispatchEvent(
         new CustomEvent('tati_streak_updated', {
           detail: message.data,
@@ -62,14 +50,6 @@ function startNotificationWebSocket() {
       );
       window.dispatchEvent(
         new CustomEvent('tati_activity_completed', {
-          detail: message.data,
-        })
-      );
-    }
-
-    if (message.type === 'learning_trail_updated') {
-      window.dispatchEvent(
-        new CustomEvent('learning-trail-updated', {
           detail: message.data,
         })
       );
@@ -83,12 +63,11 @@ function startNotificationWebSocket() {
       );
     }
 
-    if (message.type === 'competition_updated') {
-      window.dispatchEvent(
-        new CustomEvent('competition-updated', {
-          detail: message.data,
-        })
-      );
+    if (message.type === 'user_profile_updated' && message.data) {
+      const updatedLevel = (message.data as any)?.level;
+      if (updatedLevel && authStore.user && authStore.user.username === (message.data as any)?.username) {
+        authStore.user = { ...authStore.user, level: updatedLevel };
+      }
     }
 
     if (message.type === 'in_app_notification' && message.data) {

@@ -3124,6 +3124,41 @@ class SubmissionService:
 
         cache.delete(f"user_trail_{username}")
 
+        # Auto-sync matching Learning Trail step + broadcast live WebSocket updates across the platform
+        try:
+            from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
+
+            if user and isinstance(user, User):
+                from apps.users.learning_trails import LearningTrailService
+                LearningTrailService.sync_activity_completion_to_trail(user, metadata)
+
+            notify_user(
+                username,
+                "user_stats_updated",
+                {
+                    "username": username,
+                    "total_xp": total_xp,
+                    "current_streak": streak_count,
+                    "xp_earned": actual_xp_earned,
+                    "trophies_earned": trophies_earned,
+                },
+            )
+            notify_all_users(
+                "competition_updated",
+                {"username": username, "total_xp": total_xp, "current_streak": streak_count},
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {
+                    "section": "reports",
+                    "action": "activity_submitted",
+                    "username": username,
+                    "activity_type": activity_type,
+                },
+            )
+        except Exception:
+            pass
+
         return {
             "success": True,
             "id": str(submission.id),
@@ -3339,6 +3374,18 @@ class StudentFeedbackService:
             comment=str(data.get("comment", "")).strip(),
             status="pending",
         )
+        try:
+            from apps.notifications.websocket import notify_teacher
+            notify_teacher(
+                "feedback_updated",
+                {"id": str(feedback.id), "action": "created", "student_username": student_username},
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "feedbacks", "action": "created", "id": str(feedback.id)},
+            )
+        except Exception:
+            pass
         return {
             "success": True,
             "id": str(feedback.id),
@@ -3514,6 +3561,21 @@ class StudentFeedbackService:
                             logger.warning(f"[FeedbackReply] Erro ao enviar e-mail via Brevo: {e}")
             except Exception as outer_err:
                 logger.warning(f"[FeedbackReply] Erro geral ao notificar aluno: {outer_err}")
+
+        try:
+            from apps.notifications.websocket import notify_teacher, notify_user
+            payload_ws = {
+                "id": str(fb.id),
+                "action": "updated",
+                "status": fb.status,
+                "student_username": fb.student_username,
+            }
+            notify_teacher("feedback_updated", payload_ws)
+            notify_teacher("dashboard_updated", {"section": "feedbacks", "action": "updated", "id": str(fb.id)})
+            if fb.student_username:
+                notify_user(fb.student_username, "feedback_updated", payload_ws)
+        except Exception:
+            pass
 
         return {
             "success": True,

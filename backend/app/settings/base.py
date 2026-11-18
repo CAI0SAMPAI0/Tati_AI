@@ -133,15 +133,19 @@ def _resolve_postgres_url() -> str | None:
     pg_db = os.getenv("POSTGRES_DB", "tati_ai")
     quoted_pass = __import__("urllib.parse").parse.quote_plus(pg_pass)
 
-    # Fora do Docker (desenvolvimento local no Windows/Mac/Linux), 'db' aponta para o IP da VPS de produção
-    if pg_host == "db" and not os.path.exists("/.dockerenv"):
-        vps_host = os.getenv("VPS_DB_HOST", "216.22.31.110")
+    # Quando 'db' não resolve na rede local (ex: rodando no Windows ou no docker-compose local sem serviço db),
+    # conecta automaticamente ao PostgreSQL de produção na VPS (216.22.31.110)
+    if pg_host == "db":
         import socket
         try:
-            with socket.create_connection((vps_host, pg_port), timeout=2.0):
-                return f"postgresql://{pg_user}:{quoted_pass}@{vps_host}:{pg_port}/{pg_db}"
+            socket.gethostbyname("db")
         except OSError:
-            return None
+            vps_host = os.getenv("VPS_DB_HOST", "216.22.31.110")
+            try:
+                with socket.create_connection((vps_host, pg_port), timeout=2.0):
+                    return f"postgresql://{pg_user}:{quoted_pass}@{vps_host}:{pg_port}/{pg_db}"
+            except OSError:
+                return None
 
     return f"postgresql://{pg_user}:{quoted_pass}@{pg_host}:{pg_port}/{pg_db}"
 
@@ -219,7 +223,7 @@ def _validate_redis_url(url: str | None) -> bool:
         port = parsed.port or 6379
         if not parsed.hostname:
             return False
-        if parsed.hostname in ("localhost", "127.0.0.1") and not os.path.exists("/.dockerenv"):
+        if parsed.hostname in ("localhost", "127.0.0.1"):
             import socket
             try:
                 with socket.create_connection((parsed.hostname, port), timeout=0.25):
@@ -278,7 +282,7 @@ def _validate_broker_url(url: str | None) -> bool:
         port = parsed.port or 6379
         if not parsed.hostname:
             return False
-        if parsed.hostname in ("localhost", "127.0.0.1") and not os.path.exists("/.dockerenv"):
+        if parsed.hostname in ("localhost", "127.0.0.1"):
             import socket
             try:
                 with socket.create_connection((parsed.hostname, port), timeout=0.25):

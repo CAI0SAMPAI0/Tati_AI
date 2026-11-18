@@ -7,34 +7,36 @@ from channels.layers import get_channel_layer
 
 logger = logging.getLogger(__name__)
 
+ALL_USERS_GROUP = "all_users"
+TEACHERS_GROUP = "teachers"
+
 
 def get_user_group(user_identifier: Any) -> str:
     """
-    Sanitiza o identificador do usuário para criar um nome de grupo compatível
-    com as regras rígidas do Django Channels (somente alfanuméricos ASCII, '-', '_', '.').
+    Sanitizes a user identifier (UUID or username) to create a valid Django Channels group name
+    (ASCII alphanumerics, '-', '_', '.' only). Always lowercased for consistent matching.
     """
-    clean = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(user_identifier))[:90]
+    clean = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(user_identifier).strip().lower())[:90]
     return f"user_{clean}"
 
 
 def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> None:
     """
-    Publica um evento para todos os clientes conectados a determinado grupo WebSocket.
-    Suporta contextos síncronos e assíncronos transparentemente.
+    Publishes a real-time WebSocket event to all clients subscribed to a Channels group.
+    Works transparently from both synchronous (Django views, Celery) and asynchronous contexts.
     """
     channel_layer = get_channel_layer()
     if channel_layer is None:
-        logger.warning(f"[WS] Nenhum channel_layer disponível para enviar evento ao grupo '{group_name}'")
+        logger.warning(f"[WS] No channel_layer available to send '{event_type}' to group '{group_name}'")
         return
 
     payload = {
         "type": "send_notification",
         "event_type": event_type,
-        "data": data,
+        "data": data or {},
     }
 
     try:
-        # Verifica se já estamos rodando dentro de um event loop assíncrono ativo
         loop = None
         try:
             loop = asyncio.get_running_loop()
@@ -42,18 +44,32 @@ def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> Non
             loop = None
 
         if loop and loop.is_running():
-            asyncio.create_task(channel_layer.group_send(group_name, payload))
+            loop.create_task(channel_layer.group_send(group_name, payload))
         else:
             async_to_sync(channel_layer.group_send)(group_name, payload)
     except Exception as exc:
-        logger.warning(f"[WS] Falha ao enviar para grupo '{group_name}' ({event_type}): {exc}")
+        logger.warning(f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}")
 
 
 def notify_user(user_id: Any, event_type: str, data: Dict[str, Any]) -> None:
-    """Envia um evento para as conexões de um usuário específico."""
+    """Sends a WebSocket event to a specific user (accepts either user UUID or username)."""
+    if not user_id:
+        return
     send_to_group(get_user_group(user_id), event_type, data)
 
 
 def notify_teacher(event_type: str, data: Dict[str, Any]) -> None:
-    """Envia um evento para o grupo 'teachers' (todos os professores e administradores)."""
-    send_to_group("teachers", event_type, data)
+    """Sends a WebSocket event to the 'teachers' group (all teachers and admins)."""
+    send_to_group(TEACHERS_GROUP, event_type, data)
+
+
+def notify_all_users(event_type: str, data: Dict[str, Any]) -> None:
+    """Broadcasts a WebSocket event to every connected user across the platform."""
+    send_to_group(ALL_USERS_GROUP, event_type, data)
+
+
+def notify_user_and_teachers(user_identifier: Any, event_type: str, data: Dict[str, Any]) -> None:
+    """Sends a WebSocket event to both a specific user and all teachers/admins."""
+    if user_identifier:
+        notify_user(user_identifier, event_type, data)
+    notify_teacher(event_type, data)
