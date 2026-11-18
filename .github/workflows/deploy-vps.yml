@@ -25,8 +25,10 @@ jobs:
           script_stop: true
           script: |
             cd /home/deploy/Tati_AI
-            echo ">>> [GitHub Actions] Baixando commits recentes da main..."
-            git pull origin main
+            echo ">>> [GitHub Actions] Sincronizando commits recentes da main..."
+            git config core.fileMode false || true
+            git fetch origin main
+            git reset --hard origin/main
             
             echo ">>> [GitHub Actions] Executando atualizacao dos servicos..."
             bash scripts/deploy_vps_autocommit.sh

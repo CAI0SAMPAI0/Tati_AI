@@ -8,12 +8,7 @@ cd "$REPO_DIR"
 # 1. Garante permissão de execução nos scripts
 chmod +x scripts/*.sh backend/*.sh 2>/dev/null || true
 
-# 2. Reconcilia o Docker Stack para aplicar novas labels do Traefik e limites
-echo "Sincronizando definição da Stack no Docker Swarm..."
-./scripts/deploy.sh --skip-build || true
-sleep 5
-
-# 3. Localiza os contêineres ativos do serviço app e celery
+# 2. Localiza os contêineres ativos do serviço app e celery
 APP_CONTAINERS="$(docker ps --filter "name=tati_ai_app" --filter "status=running" -q || true)"
 
 if [ -z "$APP_CONTAINERS" ]; then
