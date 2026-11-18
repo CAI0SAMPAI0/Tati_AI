@@ -178,6 +178,7 @@ services:
       - tati_ai_pg_data:/var/lib/postgresql
     networks:
       - tati_ai_internal
+      - tati_ai_egress
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-tati_user} -d $${POSTGRES_DB:-tati_ai}"]
       interval: 10s

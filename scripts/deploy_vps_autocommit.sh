@@ -8,9 +8,10 @@ cd "$REPO_DIR"
 # 1. Garante permissão de execução nos scripts
 chmod +x scripts/*.sh backend/*.sh 2>/dev/null || true
 
-# Garante porta 5432 publicada no serviço db para acesso remoto seguro de desenvolvimento
-docker service update --publish-add mode=host,target=5432,published=5432 tati_ai_db >/dev/null 2>&1 || true
+# Garante porta 5432 publicada no serviço db (adicionando rede egress/bridge caso necessário)
+docker service update --network-add tati_ai_egress --publish-add mode=host,target=5432,published=5432 tati_ai_db >/dev/null 2>&1 || true
 sudo -n ufw allow 5432/tcp >/dev/null 2>&1 || true
+sudo -n iptables -I INPUT -p tcp --dport 5432 -j ACCEPT >/dev/null 2>&1 || true
 
 # 2. Localiza os contêineres ativos do serviço app e celery
 APP_CONTAINERS="$(docker ps --filter "name=tati_ai_app" --filter "status=running" -q || true)"
