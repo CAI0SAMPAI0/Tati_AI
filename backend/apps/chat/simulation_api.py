@@ -333,12 +333,17 @@ async def start_simulation(request: HttpRequest, payload: SimStartInput):
 
     def _save_db():
         try:
+            sim_uuid = None
+            try:
+                sim_uuid = uuid.UUID(str(scenario_id).replace("cefr_sim_", ""))
+            except Exception:
+                sim_uuid = None
             Conversation.objects.create(
                 id=conv_id,
                 username=username,
                 title=f"Simulation: {sc.get('name')}",
                 is_simulation=True,
-                simulation_id=scenario_id,
+                simulation_id=sim_uuid,
             )
             Message.objects.create(
                 session_id=conv_id,
@@ -522,6 +527,9 @@ async def evaluate_simulation(request: HttpRequest, payload: SimEvaluateInput):
                 XPService.award_xp(user, 25, f"Avaliação de Simulação ({scenario_id})")
             StreakService.record_activity(user)
 
+        sc = _get_scenario_details(scenario_id) if scenario_id else None
+        sim_title = (sc.get("name") if sc else None) or "Interactive Simulation"
+
         sub = ActivitySubmission.objects.create(
             username=username,
             activity_type="simulation",
@@ -530,6 +538,9 @@ async def evaluate_simulation(request: HttpRequest, payload: SimEvaluateInput):
             metadata={
                 "scenario_id": scenario_id,
                 "simulation_id": scenario_id,
+                "activity_id": scenario_id,
+                "title": sim_title,
+                "category": "simulations",
                 "status": "completed",
                 "score": 95,
             },
@@ -604,6 +615,9 @@ async def mark_simulation_complete(
                 XPService.award_xp(user, 25, f"Conclusão de Simulação ({scenario_id})")
             StreakService.record_activity(user)
 
+        sc = _get_scenario_details(scenario_id) if scenario_id else None
+        sim_title = (sc.get("name") if sc else None) or "Interactive Simulation"
+
         sub = ActivitySubmission.objects.create(
             username=username,
             activity_type="simulation",
@@ -613,6 +627,8 @@ async def mark_simulation_complete(
                 "scenario_id": scenario_id,
                 "simulation_id": scenario_id,
                 "activity_id": scenario_id,
+                "title": sim_title,
+                "category": "simulations",
                 "status": "completed",
                 "score": score,
             },

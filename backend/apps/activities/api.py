@@ -179,6 +179,38 @@ def get_podcast_detail(request: HttpRequest, podcast_id: str):
     return PodcastService.get_podcast(podcast_id)
 
 
+@activities_router.post("/podcasts/{podcast_id}/complete", auth=auth_optional)
+def complete_podcast(request: HttpRequest, podcast_id: str):
+    """
+    Registra a conclusão de um episódio de podcast / listening pelo aluno.
+    """
+    user = request.auth if isinstance(request.auth, User) else None
+    title = "Listening Podcast"
+    try:
+        pod = PodcastService.get_podcast(podcast_id)
+        if pod and getattr(pod, "title", None):
+            title = pod.title
+    except Exception:
+        pass
+    return SubmissionService.submit_activity(
+        user,
+        {
+            "activity_id": podcast_id,
+            "activity_type": "listening",
+            "score": 100,
+            "status": "completed",
+            "metadata": {
+                "id": podcast_id,
+                "activity_id": podcast_id,
+                "title": title,
+                "category": "listening",
+                "status": "completed",
+                "url": f"/listenings/{podcast_id}",
+            },
+        },
+    )
+
+
 #    RANKING & COMPETIÇÕES                                              
 
 
@@ -553,12 +585,15 @@ async def verify_pronunciation(request: HttpRequest, payload: PronunciationVerif
             user_accent = prof.get("preferred_accent") or prof.get("accent")
         user_accent = user_accent or "en-US"
 
+        effective_target = payload.target_phrase or payload.target_text or payload.reference_text
+        effective_audio = payload.audio or payload.audio_b64
+
         res = await SpeechService.verify_pronunciation_async(
-            target=payload.target_phrase,
+            target=effective_target,
             spoken=payload.spoken_phrase,
             threshold=payload.accuracy_threshold or 70.0,
-            audio_b64=payload.audio,
-            reference_text=payload.reference_text,
+            audio_b64=effective_audio,
+            reference_text=payload.reference_text or payload.target_text,
             accent=user_accent,
             mode=payload.mode,
         )
@@ -570,7 +605,7 @@ async def verify_pronunciation(request: HttpRequest, payload: PronunciationVerif
         if user and hasattr(user, "username"):
             try:
                 from apps.activities.models import PronunciationHistory
-                target = payload.target_phrase or payload.reference_text or ""
+                target = effective_target or ""
                 spoken = res.transcription or payload.spoken_phrase or ""
                 resolved_mode = payload.mode or ("preset" if target else "free")
                 display_target = target or spoken
@@ -591,7 +626,7 @@ async def verify_pronunciation(request: HttpRequest, payload: PronunciationVerif
                     feedback=res.feedback or "",
                     accent=user_accent,
                     mode=resolved_mode,
-                    user_audio_b64=payload.audio or "",
+                    user_audio_b64=effective_audio or "",
                 )
             except Exception as save_err:
                 logger.warning(f"Erro ao salvar historico de pronuncia: {save_err}")

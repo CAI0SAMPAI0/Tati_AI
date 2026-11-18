@@ -403,13 +403,19 @@ class ConversationService:
     ) -> ConversationOut:
         now_str = datetime.now(timezone.utc).isoformat()
         new_id = str(uuid.uuid4())
+        sim_uuid = None
+        if data.simulation_id:
+            try:
+                sim_uuid = uuid.UUID(str(data.simulation_id).replace("cefr_sim_", ""))
+            except Exception:
+                sim_uuid = None
         conv = Conversation.objects.create(
             id=new_id,
             username=user.username,
             title=data.title or "Nova Conversa com a Teacher Tati",
             model=data.model or "groq/openai/gpt-oss-20b",
             is_simulation=data.is_simulation,
-            simulation_id=data.simulation_id,
+            simulation_id=sim_uuid,
             created_at=now_str,
             updated_at=now_str,
         )
@@ -746,17 +752,24 @@ class AIService:
 
         # Verifica se esta conversa é uma simulação de cenário (Activities / Simulations / Voice)
         is_simulation = False
-        sim_scenario = None
+        sim_scenario_details = None
         try:
-            from .models import SimulationScenario
+            from apps.chat.simulation_api import _get_scenario_details
             conv = Conversation.objects.filter(id=conversation_id).first()
             if conv and (conv.is_simulation or conv.simulation_id):
                 is_simulation = True
                 if conv.simulation_id:
-                    sim_scenario = SimulationScenario.objects.filter(id=conv.simulation_id).first()
+                    sim_scenario_details = (
+                        _get_scenario_details(str(conv.simulation_id))
+                        or _get_scenario_details(f"cefr_sim_{conv.simulation_id}")
+                    )
             elif str(conversation_id).startswith("sim_"):
                 is_simulation = True
-                sim_scenario = SimulationScenario.objects.filter(id=str(conversation_id).replace("sim_", "")).first()
+                raw_sim_id = str(conversation_id).replace("sim_", "")
+                sim_scenario_details = (
+                    _get_scenario_details(raw_sim_id)
+                    or _get_scenario_details(f"cefr_sim_{raw_sim_id}")
+                )
         except Exception as sim_check_err:
             logger.debug(f"[Simulation Check] {sim_check_err}")
 
@@ -780,11 +793,11 @@ class AIService:
         except Exception:
             pass
 
-        if is_simulation and sim_scenario:
-            student_level = difficulty or getattr(user, "level", None) or sim_scenario.difficulty or "A2"
+        if is_simulation and sim_scenario_details:
+            student_level = difficulty or getattr(user, "level", None) or sim_scenario_details.get("difficulty") or "A2"
             from apps.chat.simulation_api import _get_level_prompt_rules
             level_rules = _get_level_prompt_rules(student_level)
-            scenario_prompt = sim_scenario.system_prompt or f"You are roleplaying in the scenario: {sim_scenario.name}."
+            scenario_prompt = sim_scenario_details.get("system_prompt") or f"You are roleplaying in the scenario: {sim_scenario_details.get('name')}."
             sys_prompt = (
                 f"{scenario_prompt}\n\n"
                 f"{level_rules}\n\n"

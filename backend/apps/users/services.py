@@ -288,11 +288,14 @@ class GoalService:
         cat_counts = defaultdict(int)
         week_start = cls.get_week_start(getattr(user, "timezone", "America/Sao_Paulo"))
 
-        user_subs = ActivitySubmission.objects.filter(
-            username=user.username,
-            status="completed",
-            created_at__gte=week_start,
-        ).only("metadata", "activity_type")
+        user_subs = (
+            ActivitySubmission.objects.filter(
+                username=user.username,
+                created_at__gte=week_start,
+            )
+            .exclude(status="pending")
+            .only("metadata", "activity_type")
+        )
 
         for s in user_subs:
             meta = s.metadata if isinstance(s.metadata, dict) else {}
@@ -330,6 +333,35 @@ class GoalService:
             cat_counts["flashcards"] = max(cat_counts["flashcards"], fc_prog)
         except Exception:
             pass
+
+        # Simulações praticadas em conversas (Voice Mode / Chat) na semana
+        if cat_counts["simulations"] == 0:
+            try:
+                from apps.chat.models import Conversation, Message
+                sim_msgs = Message.objects.filter(
+                    username=user.username,
+                    role="user",
+                    created_at__gte=week_start,
+                    session_id__startswith="sim_",
+                ).count()
+                if sim_msgs > 0:
+                    cat_counts["simulations"] = max(cat_counts["simulations"], 1)
+                else:
+                    sim_conv_ids = list(
+                        Conversation.objects.filter(
+                            username=user.username,
+                            is_simulation=True,
+                        ).values_list("id", flat=True)[:20]
+                    )
+                    if sim_conv_ids and Message.objects.filter(
+                        username=user.username,
+                        role="user",
+                        created_at__gte=week_start,
+                        session_id__in=sim_conv_ids,
+                    ).exists():
+                        cat_counts["simulations"] = max(cat_counts["simulations"], 1)
+            except Exception:
+                pass
 
         return {cat: cat_counts.get(cat, 0) for cat in cls.WEEKLY_CATEGORIES}
 
@@ -596,72 +628,78 @@ class AccessControlService:
 class ProgressReportService:
     @staticmethod
     def get_weekly_report(user: User) -> dict:
-        now = datetime.now(timezone.utc)
-        week_ago = now - timedelta(days=7)
-        week_ago_date = week_ago.date()
+        from .progress_report import ProgressReportGenerator, SP_TZ, _to_sp_dt
 
-        try:
-            from apps.chat.models import PronunciationHistory
-            pronunciation_history = list(
-                PronunciationHistory.objects.filter(
-                    username=user.username, created_at__gte=week_ago
-                ).only("id", "score", "created_at")
-            )
-        except Exception as e:
-            logger.warning(f"Erro ao buscar PronunciationHistory: {e}")
-            pronunciation_history = []
+        report_data = ProgressReportGenerator.collect_student_report_data(user.username)
+        now_brt = report_data["now_brt"]
+        seven_days_ago = report_data["seven_days_ago"]
+        week_ago_date = (now_brt.date() - timedelta(days=6))
 
-        try:
-            from apps.activities.models import ActivitySubmission
-            weekly_submissions = list(
-                ActivitySubmission.objects.filter(
-                    username=user.username,
-                    status="completed",
-                    created_at__gte=week_ago,
-                ).only("id", "created_at", "activity_type", "score")
-            )
-        except Exception as e:
-            logger.warning(f"Erro ao buscar ActivitySubmission: {e}")
-            weekly_submissions = []
+        unified_7d = report_data["unified_7d"]
+        msgs_7d = report_data["msgs_7d"]
+        pron_30d = report_data["pron_30d"]
+        pron_7d = [
+            p
+            for p in pron_30d
+            if _to_sp_dt(getattr(p, "created_at", None))
+            and _to_sp_dt(getattr(p, "created_at", None)) >= seven_days_ago
+        ]
 
-        try:
-            from apps.chat.models import Message
-            msgs = list(
-                Message.objects.filter(
-                    username=user.username, role="user", created_at__gte=week_ago
-                ).only("id", "session_id", "created_at")
-            )
-        except Exception as e:
-            logger.warning(f"Erro ao buscar Message: {e}")
-            msgs = []
-
-        days = [(now - timedelta(days=i)).strftime("%a") for i in range(6, -1, -1)]
+        days = [(now_brt - timedelta(days=i)).strftime("%a") for i in range(6, -1, -1)]
         msg_counts = [0] * 7
         session_ids = set()
         study_days = set()
+        words_set = set()
 
-        # Itera todos os eventos unificados em um único laço
-        all_events = pronunciation_history + weekly_submissions + msgs
-        for item in all_events:
-            dt = getattr(item, "created_at", None)
+        for m in msgs_7d:
+            dt = _to_sp_dt(getattr(m, "created_at", None))
+            if dt:
+                d = dt.date()
+                delta = (d - week_ago_date).days
+                if 0 <= delta < 7:
+                    msg_counts[delta] += 1
+                elif delta < 0:
+                    msg_counts[0] += 1
+                study_days.add(d)
+            sid = getattr(m, "session_id", None) or getattr(m, "id", None)
+            if sid:
+                session_ids.add(str(sid))
+            content = getattr(m, "content", "") or ""
+            for w in content.split():
+                if len(w) > 2:
+                    words_set.add(w.lower().strip(".,!?;:\"'()[]"))
+
+        for act in unified_7d:
+            dt = act.get("created_at")
             if dt:
                 d = dt.date() if hasattr(dt, "date") else dt
                 delta = (d - week_ago_date).days
                 if 0 <= delta < 7:
                     msg_counts[delta] += 1
-                elif delta == 7:
-                    msg_counts[6] += 1
+                elif delta < 0:
+                    msg_counts[0] += 1
                 study_days.add(d)
+                session_ids.add(f"{act.get('category')}_{d}_{act.get('title')}")
 
-            # Coleta session_id (Mensagens) ou id (Atividades e Pronúncia)
-            sid = getattr(item, "session_id", None) or getattr(item, "id", None)
-            if sid:
-                session_ids.add(sid)
+        for p in pron_7d:
+            phrase = getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            for w in phrase.split():
+                if len(w) > 2:
+                    words_set.add(w.lower().strip(".,!?;:\"'()[]"))
 
-        exercises_completed = len(weekly_submissions) + len(pronunciation_history)
-        study_time_minutes = (len(pronunciation_history) * 2) + (len(weekly_submissions) * 4)
+        exercises_completed = report_data["total_weekly_activities"]
+        total_messages = report_data["msgs_count_7d"]
+        study_time_minutes = (
+            (len(msgs_7d) * 2)
+            + (len(pron_7d) * 3)
+            + (exercises_completed * 5)
+        )
 
-        scores = [p.score for p in pronunciation_history if getattr(p, "score", None) is not None]
+        scores = [
+            act["score"]
+            for act in unified_7d
+            if act.get("score") is not None
+        ]
         accuracy_rate = round(sum(scores) / len(scores), 1) if scores else 90.0
 
         streak = user.streak_count or 0
@@ -670,42 +708,41 @@ class ProgressReportService:
             "period": "weekly",
             "username": user.username,
             "total_conversations": len(session_ids),
-            "total_messages": len(pronunciation_history),
+            "total_messages": total_messages,
             "study_days": len(study_days) or (1 if streak > 0 else 0),
             "study_time_minutes": study_time_minutes,
             "exercises_completed": exercises_completed,
-            "words_learned": 0,
+            "words_learned": len(words_set),
             "accuracy_rate": accuracy_rate,
-            "unique_words_used": 0,
+            "unique_words_used": len(words_set),
             "current_streak": streak,
             "streak_count": streak,
             "total_xp": user.total_xp,
             "level": user.level or "A1",
             "messages_by_day": msg_counts,
             "days_of_week": days,
+            "category_counts": report_data["category_counts_weekly"],
         }
 
     @staticmethod
     def get_monthly_report(user: Optional[User] = None) -> dict:
+        from .progress_report import ProgressReportGenerator, _to_sp_dt
+
         username = user.username if user and isinstance(user, User) else "aluno"
         total_xp = user.total_xp if user and isinstance(user, User) else 0
         level = (user.level if user and isinstance(user, User) else "A1") or "A1"
-        now = datetime.now(timezone.utc)
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-        from apps.chat.models import Message
+        report_data = ProgressReportGenerator.collect_student_report_data(username)
+        now_brt = report_data["now_brt"]
+        unified_30d = report_data["unified_30d"]
+        msgs = report_data["user_msgs_30d"]
+        pron_30d = report_data["pron_30d"]
 
-        msgs = list(
-            Message.objects.filter(
-                username=username, role="user", created_at__gte=month_start
-            ).only("id", "created_at", "content")
-        )
-
-        # Mensagens agrupadas por semana do mês (Semana 1: dias 1-7, Semana 2: 8-14, Semana 3: 15-21, Semana 4: 22-28, Semana 5: 29+)
+        # Eventos agrupados por semana do mês (Semana 1: dias 1-7, Semana 2: 8-14, Semana 3: 15-21, Semana 4: 22-28, Semana 5: 29+)
         messages_by_week = [0, 0, 0, 0]
         import calendar
 
-        _, last_day = calendar.monthrange(now.year, now.month)
+        _, last_day = calendar.monthrange(now_brt.year, now_brt.month)
         if last_day > 28:
             messages_by_week.append(0)
 
@@ -713,7 +750,8 @@ class ProgressReportService:
         words_set = set()
 
         for m in msgs:
-            d = m.created_at.day if m.created_at else 1
+            dt = _to_sp_dt(m.created_at)
+            d = dt.day if dt else 1
             if d <= 7:
                 messages_by_week[0] += 1
             elif d <= 14:
@@ -726,29 +764,43 @@ class ProgressReportService:
                 if len(messages_by_week) >= 5:
                     messages_by_week[4] += 1
 
-            if m.created_at:
-                study_dates.add(m.created_at.date())
+            if dt:
+                study_dates.add(dt.date())
 
             if m.content:
                 for w in m.content.split():
                     if len(w) > 2:
-                        words_set.add(w.lower())
+                        words_set.add(w.lower().strip(".,!?;:\"'()[]"))
 
-        from apps.activities.models import ActivitySubmission
+        for act in unified_30d:
+            dt = act.get("created_at")
+            if dt:
+                d = dt.day
+                if d <= 7:
+                    messages_by_week[0] += 1
+                elif d <= 14:
+                    messages_by_week[1] += 1
+                elif d <= 21:
+                    messages_by_week[2] += 1
+                elif d <= 28:
+                    messages_by_week[3] += 1
+                else:
+                    if len(messages_by_week) >= 5:
+                        messages_by_week[4] += 1
+                study_dates.add(dt.date())
 
-        subs = list(
-            ActivitySubmission.objects.filter(
-                username=username, created_at__gte=month_start, status="completed"
-            ).only("id", "created_at")
+        for p in pron_30d:
+            phrase = getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            for w in phrase.split():
+                if len(w) > 2:
+                    words_set.add(w.lower().strip(".,!?;:\"'()[]"))
+
+        total_conversations = (
+            len(set(m.session_id for m in msgs if getattr(m, "session_id", None)))
+            + len(unified_30d)
         )
-        for s in subs:
-            if s.created_at:
-                study_dates.add(s.created_at.date())
-
-        total_conversations = len(
-            set(m.session_id for m in msgs if getattr(m, "session_id", None))
-        ) or max(1, len(msgs) // 4)
         unique_words_count = len(words_set) or (len(msgs) * 4)
+        total_msgs_and_prons = len(msgs) + len(pron_30d)
 
         return {
             "period": "monthly",
@@ -756,14 +808,15 @@ class ProgressReportService:
             "total_xp": total_xp,
             "score": total_xp,
             "level": level,
-            "total_messages": len(msgs),
+            "total_messages": total_msgs_and_prons,
             "messages_by_week": messages_by_week,
             "study_days": len(study_dates),
             "unique_words_used": unique_words_count,
             "total_conversations": total_conversations,
-            "study_time_hours": round((len(msgs) * 3) / 60, 1),
-            "total_exercises": len(subs) or (len(msgs) // 2),
+            "study_time_hours": round(((total_msgs_and_prons * 3) + (len(unified_30d) * 5)) / 60, 1),
+            "total_exercises": len(unified_30d),
             "fluency_score": 85,
+            "category_counts": report_data["category_counts_monthly"],
         }
 
     @staticmethod

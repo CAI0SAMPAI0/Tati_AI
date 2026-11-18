@@ -99,7 +99,7 @@ services:
       DEBUG: "False"
       ENABLE_DEBUG_TOOLBAR: "false"
       SERVERLESS: "false"
-      ENABLE_NOTIFICATION_SCHEDULER: "false"
+      ENABLE_NOTIFICATION_SCHEDULER: "true"
       USE_REDIS_CHANNELS: "true"
       USE_LOCAL_DB: "true"
       DB_CONN_MAX_AGE: "0"
@@ -274,10 +274,10 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          memory: 1024M
         reservations:
           cpus: "0.2"
-          memory: 128M
+          memory: 256M
 
   celery_beat:
     image: ghcr.io/cai0sampai0/tati_ai:${APP_IMAGE_TAG:-latest}

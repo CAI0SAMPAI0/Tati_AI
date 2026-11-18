@@ -130,8 +130,10 @@ class WordResultOut(BaseModel):
 
 class PronunciationVerifyInput(BaseModel):
     audio: Optional[str] = None
+    audio_b64: Optional[str] = None
     reference_text: Optional[str] = None
     target_phrase: Optional[str] = None
+    target_text: Optional[str] = None
     spoken_phrase: Optional[str] = None
     accuracy_threshold: Optional[float] = 70.0
     accent: Optional[str] = "en-US"
