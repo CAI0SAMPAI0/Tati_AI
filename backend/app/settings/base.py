@@ -123,20 +123,40 @@ def _clean_db_url(url: str | None) -> str | None:
         return None
     return cleaned
 
+def _resolve_postgres_url() -> str | None:
+    pg_host = (os.getenv("POSTGRES_HOST") or "").strip()
+    pg_pass = (os.getenv("POSTGRES_PASSWORD") or "").strip()
+    if not pg_host or not pg_pass:
+        return None
+    pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
+    pg_user = os.getenv("POSTGRES_USER", "tati_user")
+    pg_db = os.getenv("POSTGRES_DB", "tati_ai")
+    quoted_pass = __import__("urllib.parse").parse.quote_plus(pg_pass)
+
+    # Fora do Docker (desenvolvimento local no Windows/Mac/Linux), 'db' aponta para o IP da VPS de produção
+    if pg_host == "db" and not os.path.exists("/.dockerenv"):
+        vps_host = os.getenv("VPS_DB_HOST", "216.22.31.110")
+        import socket
+        try:
+            with socket.create_connection((vps_host, pg_port), timeout=2.0):
+                return f"postgresql://{pg_user}:{quoted_pass}@{vps_host}:{pg_port}/{pg_db}"
+        except OSError:
+            return None
+
+    return f"postgresql://{pg_user}:{quoted_pass}@{pg_host}:{pg_port}/{pg_db}"
+
+_RESOLVED_PG_URL = _resolve_postgres_url()
+
 DATABASE_URL = (
     _clean_db_url(os.getenv("DATABASE_URL"))
     or _clean_db_url(os.getenv("DATABASE_PUBLIC_URL"))
+    or _RESOLVED_PG_URL
     or _clean_db_url(os.getenv("SUPABASE_DB_URL"))
     or _clean_db_url(os.getenv("WHATSAPP_SESSIONS_POSTGRESQL_URL"))
     or _clean_db_url(os.getenv("POSTGRES_URL"))
-    or (
-        f"postgresql://{os.getenv('POSTGRES_USER', 'tati_user')}:{__import__('urllib.parse').parse.quote_plus(os.getenv('POSTGRES_PASSWORD', ''))}@{os.getenv('POSTGRES_HOST')}:{os.getenv('POSTGRES_PORT', '5432')}/{os.getenv('POSTGRES_DB', 'tati_ai')}"
-        if os.getenv("POSTGRES_HOST") and os.getenv("POSTGRES_PASSWORD")
-        else None
-    )
 )
-if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and os.getenv("POSTGRES_HOST") and os.getenv("POSTGRES_PASSWORD"):
-    DATABASE_URL = f"postgresql://{os.getenv('POSTGRES_USER', 'tati_user')}:{__import__('urllib.parse').parse.quote_plus(os.getenv('POSTGRES_PASSWORD', ''))}@{os.getenv('POSTGRES_HOST')}:{os.getenv('POSTGRES_PORT', '5432')}/{os.getenv('POSTGRES_DB', 'tati_ai')}"
+if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and _RESOLVED_PG_URL:
+    DATABASE_URL = _RESOLVED_PG_URL
 
 if DATABASE_URL:
     os.environ["DATABASE_URL"] = DATABASE_URL
@@ -196,9 +216,16 @@ def _validate_redis_url(url: str | None) -> bool:
         return False
     try:
         parsed = urlparse(clean_url)
-        _ = parsed.port  # Levanta ValueError se o port não puder ser convertido para int (ex: '}')
+        port = parsed.port or 6379
         if not parsed.hostname:
             return False
+        if parsed.hostname in ("localhost", "127.0.0.1") and not os.path.exists("/.dockerenv"):
+            import socket
+            try:
+                with socket.create_connection((parsed.hostname, port), timeout=0.25):
+                    return True
+            except OSError:
+                return False
         return True
     except Exception:
         return False
@@ -248,9 +275,16 @@ def _validate_broker_url(url: str | None) -> bool:
         return False
     try:
         parsed = urlparse(clean_url)
-        _ = parsed.port
+        port = parsed.port or 6379
         if not parsed.hostname:
             return False
+        if parsed.hostname in ("localhost", "127.0.0.1") and not os.path.exists("/.dockerenv"):
+            import socket
+            try:
+                with socket.create_connection((parsed.hostname, port), timeout=0.25):
+                    return True
+            except OSError:
+                return False
         return True
     except Exception:
         return False
@@ -265,7 +299,9 @@ if _validate_broker_url(_RAW_CELERY_BROKER):
 elif IS_VALID_REDIS_URL:
     CELERY_BROKER_URL = REDIS_URL
 else:
-    CELERY_BROKER_URL = "redis://localhost:6379/0"
+    CELERY_BROKER_URL = "memory://"
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_RESULT_BACKEND = "django-db"
 CELERY_CACHE_BACKEND = "django-cache"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"

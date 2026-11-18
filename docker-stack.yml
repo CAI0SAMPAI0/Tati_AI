@@ -165,6 +165,11 @@ services:
 
   db:
     image: pgvector/pgvector:pg18
+    ports:
+      - target: 5432
+        published: 5432
+        protocol: tcp
+        mode: host
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-tati_ai}"
       POSTGRES_USER: "${POSTGRES_USER:-tati_user}"
