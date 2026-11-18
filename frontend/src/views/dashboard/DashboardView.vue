@@ -227,11 +227,15 @@ function handlePresenceSync(event: any) {
   }
 }
 
+let dashboardWsTimer: any = null;
 function handleDashboardUpdated(event: any) {
   const data = event?.detail || event;
   const section = data?.section;
-  if (!section || section === 'students' || section === 'overview') {
-    loadDashboardData(true);
+  if (!section || section === 'students' || section === 'overview' || section === 'learning_trails') {
+    clearTimeout(dashboardWsTimer);
+    dashboardWsTimer = setTimeout(() => {
+      loadDashboardData(true);
+    }, 350);
   }
 }
 
@@ -251,13 +255,10 @@ onMounted(() => {
     loadDashboardData(true);
   }, 5 * 60 * 1000);
 
-  // Escuta presença e conexões em tempo real via WebSocket
+  // Escuta presença e conexões em tempo real via WebSocket (um listener por evento evita chamadas duplicadas)
   window.addEventListener('user_presence_changed', handlePresenceChanged);
-  window.addEventListener('user-presence-changed', handlePresenceChanged);
   window.addEventListener('presence_sync', handlePresenceSync);
-  window.addEventListener('presence-sync', handlePresenceSync);
   window.addEventListener('dashboard_updated', handleDashboardUpdated);
-  window.addEventListener('dashboard-updated', handleDashboardUpdated);
 
   // Revalida imediatamente ao focar / reconectar / aba visível
   window.addEventListener('focus', handleRevalidate);
@@ -270,16 +271,14 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(dashboardWsTimer);
   if (pollInterval) clearInterval(pollInterval);
   if (clockInterval) clearInterval(clockInterval);
   window.removeEventListener('focus', handleRevalidate);
   window.removeEventListener('online', handleRevalidate);
   window.removeEventListener('user_presence_changed', handlePresenceChanged);
-  window.removeEventListener('user-presence-changed', handlePresenceChanged);
   window.removeEventListener('presence_sync', handlePresenceSync);
-  window.removeEventListener('presence-sync', handlePresenceSync);
   window.removeEventListener('dashboard_updated', handleDashboardUpdated);
-  window.removeEventListener('dashboard-updated', handleDashboardUpdated);
 });
 
 const filteredStudents = computed(() => {

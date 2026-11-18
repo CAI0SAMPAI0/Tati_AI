@@ -1,7 +1,8 @@
 import asyncio
 import logging
 import re
-from typing import Any, Dict
+import threading
+from typing import Any, Dict, Optional
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
@@ -9,6 +10,20 @@ logger = logging.getLogger(__name__)
 
 ALL_USERS_GROUP = "all_users"
 TEACHERS_GROUP = "teachers"
+
+# Captures the ASGI server's main event loop (e.g. Uvicorn) when consumers connect,
+# guaranteeing thread-safe WebSocket delivery from synchronous Django views/threads.
+_MAIN_EVENT_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+def register_main_event_loop(loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+    global _MAIN_EVENT_LOOP
+    try:
+        active = loop or asyncio.get_running_loop()
+        if active and active.is_running():
+            _MAIN_EVENT_LOOP = active
+    except RuntimeError:
+        pass
 
 
 def get_user_group(user_identifier: Any) -> str:
@@ -23,7 +38,7 @@ def get_user_group(user_identifier: Any) -> str:
 def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> None:
     """
     Publishes a real-time WebSocket event to all clients subscribed to a Channels group.
-    Works transparently from both synchronous (Django views, Celery) and asynchronous contexts.
+    Works reliably from async consumers, sync Django Ninja views (Uvicorn threads), and Celery workers.
     """
     channel_layer = get_channel_layer()
     if channel_layer is None:
@@ -37,16 +52,28 @@ def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> Non
     }
 
     try:
-        loop = None
+        # 1. If already inside an active async event loop (e.g. async consumer / async view)
+        running_loop = None
         try:
-            loop = asyncio.get_running_loop()
+            running_loop = asyncio.get_running_loop()
         except RuntimeError:
-            loop = None
+            running_loop = None
 
-        if loop and loop.is_running():
-            loop.create_task(channel_layer.group_send(group_name, payload))
-        else:
-            async_to_sync(channel_layer.group_send)(group_name, payload)
+        if running_loop and running_loop.is_running():
+            running_loop.create_task(channel_layer.group_send(group_name, payload))
+            return
+
+        # 2. If running in a sync thread inside Uvicorn ASGI, dispatch directly onto Uvicorn's main event loop!
+        if _MAIN_EVENT_LOOP and _MAIN_EVENT_LOOP.is_running():
+            fut = asyncio.run_coroutine_threadsafe(
+                channel_layer.group_send(group_name, payload),
+                _MAIN_EVENT_LOOP,
+            )
+            fut.result(timeout=5)
+            return
+
+        # 3. Fallback for standalone sync processes (e.g. Celery workers / management commands)
+        async_to_sync(channel_layer.group_send)(group_name, payload)
     except Exception as exc:
         logger.warning(f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}")
 

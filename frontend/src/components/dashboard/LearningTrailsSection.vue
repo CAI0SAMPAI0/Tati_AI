@@ -106,6 +106,10 @@ const selectedLevelFilter = ref<string>('ALL');
 const isLoadingStudents = ref(false);
 const isLoadingTrail = ref(false);
 const isSaving = ref(false);
+const autoSaveState = ref<'idle' | 'saving' | 'saved'>('idle');
+let autoSaveTimer: any = null;
+let lastLocalSaveAt = 0;
+let pendingResave = false;
 const isTogglingAccess = ref(false);
 const generatingPhaseId = ref<string | null>(null);
 const unlockingPhaseId = ref<string | null>(null);
@@ -175,6 +179,34 @@ function getStepStatus(step: Step): 'pending' | 'doing' | 'completed' {
   return 'pending';
 }
 
+function mergeServerTrailInPlace(incoming: LearningTrail) {
+  if (!trail.value || trail.value.trail_id !== incoming.trail_id) {
+    trail.value = incoming;
+    return;
+  }
+  trail.value.is_unlocked_for_student = incoming.is_unlocked_for_student;
+  trail.value.updated_at = incoming.updated_at;
+  trail.value.updated_by = incoming.updated_by;
+
+  // Update live student statuses and boss_fight in-place without clobbering active typing inputs
+  const incomingPhasesById = new Map((incoming.phases || []).map((p) => [p.id, p]));
+  for (const ph of trail.value.phases || []) {
+    const incPh = incomingPhasesById.get(ph.id);
+    if (!incPh) continue;
+    ph.status = incPh.status;
+    ph.boss_fight = { ...ph.boss_fight, ...incPh.boss_fight };
+    const incStepsById = new Map((incPh.steps || []).map((s) => [s.id, s]));
+    for (const st of ph.steps || []) {
+      const incSt = incStepsById.get(st.id);
+      if (!incSt) continue;
+      st.status = incSt.status;
+      st.is_completed = incSt.is_completed;
+      st.progress = incSt.progress;
+      st.completed_at = incSt.completed_at;
+    }
+  }
+}
+
 function handleLearningTrailUpdate(event?: any) {
   const data = event?.detail || event;
   if (!data) return;
@@ -202,10 +234,9 @@ function handleLearningTrailUpdate(event?: any) {
         }
       }
     }
-    trail.value = { ...trail.value };
 
     if (!stepFound) {
-      loadTrail(selectedUsername.value);
+      loadTrail(selectedUsername.value, true);
     }
   }
 
@@ -227,10 +258,16 @@ function handleFullTrailUpdate(event?: any) {
   }
 
   if (selectedUsername.value && data.student_username === selectedUsername.value) {
+    // If this WebSocket echo came from our own local auto-save within the last 3s, merge in-place silently (no focus loss / no reload)
+    const isSelfEcho = Date.now() - lastLocalSaveAt < 3000;
     if (data.trail) {
-      trail.value = data.trail;
-    } else {
-      loadTrail(selectedUsername.value);
+      if (isSelfEcho) {
+        mergeServerTrailInPlace(data.trail);
+      } else {
+        trail.value = data.trail;
+      }
+    } else if (!isSelfEcho) {
+      loadTrail(selectedUsername.value, true);
     }
   }
 }
@@ -238,7 +275,7 @@ function handleFullTrailUpdate(event?: any) {
 function handleExamWsUpdate(event?: any) {
   const data = event?.detail || event;
   if (selectedUsername.value && (!data?.student_username || data.student_username === selectedUsername.value)) {
-    loadTrail(selectedUsername.value);
+    loadTrail(selectedUsername.value, true);
   }
 }
 
@@ -250,6 +287,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(autoSaveTimer);
   window.removeEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.removeEventListener('learning-trail-updated', handleFullTrailUpdate);
   window.removeEventListener('exam-updated', handleExamWsUpdate);
@@ -315,22 +353,34 @@ async function loadStudents() {
   }
 }
 
-async function loadTrail(username: string) {
+async function loadTrail(username: string, silent = false) {
   if (!username) return;
-  isLoadingTrail.value = true;
+  if (!silent) {
+    isLoadingTrail.value = true;
+  }
   try {
     const res = await apiGet<LearningTrail>(`/dashboard/students/${username}/trail`);
-    trail.value = res;
+    if (silent && trail.value) {
+      mergeServerTrailInPlace(res);
+    } else {
+      trail.value = res;
+    }
   } catch {
-    toast.error('Failed to load student learning trail.');
+    if (!silent) {
+      toast.error('Failed to load student learning trail.');
+    }
   } finally {
-    isLoadingTrail.value = false;
+    if (!silent) {
+      isLoadingTrail.value = false;
+    }
   }
 }
 
 watch(selectedUsername, (newVal) => {
+  clearTimeout(autoSaveTimer);
+  autoSaveState.value = 'idle';
   if (newVal) {
-    loadTrail(newVal);
+    loadTrail(newVal, false);
   }
 });
 
@@ -462,7 +512,6 @@ function handleSaveStep() {
       existing.title = newStepTitle.value.trim();
       existing.description = newStepDescription.value.trim();
       existing.route = resolvedRoute;
-      toast.success('Activity updated. Remember to save the trail.');
     }
   } else {
     const newStep: Step = {
@@ -478,34 +527,59 @@ function handleSaveStep() {
       completed_at: null,
     };
     phase.steps.push(newStep);
-    toast.success('Activity added to phase. Remember to save the trail.');
   }
 
   isStepModalOpen.value = false;
+  scheduleAutoSave(0);
 }
 
 function handleDeleteStep(phase: Phase, stepIdx: number) {
   phase.steps.splice(stepIdx, 1);
-  toast.success('Activity removed from phase.');
+  scheduleAutoSave(0);
+}
+
+function scheduleAutoSave(delayMs = 600) {
+  clearTimeout(autoSaveTimer);
+  autoSaveState.value = 'saving';
+  autoSaveTimer = setTimeout(() => {
+    handleSaveTrail(true);
+  }, delayMs);
 }
 
 async function handleSaveTrail(silent = false): Promise<boolean> {
   if (!trail.value || !selectedUsername.value) return false;
+  if (isSaving.value) {
+    pendingResave = true;
+    return true;
+  }
+  const targetUser = selectedUsername.value;
   isSaving.value = true;
+  autoSaveState.value = 'saving';
+  lastLocalSaveAt = Date.now();
   try {
-    const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail`, {
+    const res = await apiPost<LearningTrail>(`/dashboard/students/${targetUser}/trail`, {
       trail: trail.value,
     });
-    trail.value = res;
+    lastLocalSaveAt = Date.now();
+    if (selectedUsername.value === targetUser) {
+      // Merge server fields in-place so active text inputs never reload or lose focus
+      mergeServerTrailInPlace(res);
+    }
+    autoSaveState.value = 'saved';
     if (!silent) {
-      toast.success('Learning trail saved successfully!');
+      toast.success('Learning trail saved!');
     }
     return true;
   } catch (err: any) {
+    autoSaveState.value = 'idle';
     toast.error(err?.message || 'Failed to save learning trail.');
     return false;
   } finally {
     isSaving.value = false;
+    if (pendingResave) {
+      pendingResave = false;
+      scheduleAutoSave(250);
+    }
   }
 }
 
@@ -642,7 +716,7 @@ function handleAddPhase() {
     },
   };
   trail.value.phases.push(newPhase);
-  toast.success(`Phase ${num} created. Add activities and save the trail.`);
+  scheduleAutoSave(0);
 }
 
 function handleDeletePhase(phaseIdx: number) {
@@ -652,7 +726,7 @@ function handleDeletePhase(phaseIdx: number) {
   trail.value.phases.forEach((p, idx) => {
     p.number = idx + 1;
   });
-  toast.success('Phase removed.');
+  scheduleAutoSave(0);
 }
 
 // Clone Modal Logic
@@ -868,6 +942,21 @@ async function handleExecuteClone() {
           <RotateCcw class="w-3.5 h-3.5" />
         </button>
 
+        <span
+          v-if="autoSaveState === 'saving' || isSaving"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary/10 text-primary border border-primary/20"
+        >
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          <span>Auto-saving...</span>
+        </span>
+        <span
+          v-else-if="autoSaveState === 'saved'"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-success/10 text-success border border-success/25"
+        >
+          <Check class="w-3.5 h-3.5" />
+          <span>Saved</span>
+        </span>
+
         <button
           type="button"
           @click="handleSaveTrail(false)"
@@ -1051,16 +1140,18 @@ async function handleExecuteClone() {
             </div>
           </div>
 
-          <!-- Editable Trail Title & Teacher Notes -->
+          <!-- Editable Trail Title & Teacher Notes (Auto-saved silently) -->
           <div v-if="trail" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-border/60">
             <input
               v-model="trail.title"
+              @input="scheduleAutoSave(650)"
               type="text"
               placeholder="Trail Title (e.g. Custom B1 Fluency Path)"
               class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary"
             />
             <input
               v-model="trail.teacher_notes"
+              @input="scheduleAutoSave(650)"
               type="text"
               placeholder="Teacher guidance or notes for the student..."
               class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text-muted focus:outline-none focus:border-primary"
@@ -1094,6 +1185,7 @@ async function handleExecuteClone() {
                   </span>
                   <input
                     v-model="phase.title"
+                    @input="scheduleAutoSave(650)"
                     type="text"
                     placeholder="Phase title..."
                     class="font-display font-extrabold text-sm md:text-base text-text bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 min-w-[220px] flex-1"
@@ -1111,6 +1203,7 @@ async function handleExecuteClone() {
                 </div>
                 <input
                   v-model="phase.description"
+                  @input="scheduleAutoSave(650)"
                   type="text"
                   placeholder="Phase description or learning objectives..."
                   class="w-full text-xs text-text-muted bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1"

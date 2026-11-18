@@ -4,7 +4,12 @@ from django.utils import timezone
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from apps.authentication.security import decode_token
 from apps.notifications.presence import PresenceService
-from apps.notifications.websocket import ALL_USERS_GROUP, TEACHERS_GROUP, get_user_group
+from apps.notifications.websocket import (
+    ALL_USERS_GROUP,
+    TEACHERS_GROUP,
+    get_user_group,
+    register_main_event_loop,
+)
 from shared.async_db import aget_user_by_username
 
 logger = logging.getLogger(__name__)
@@ -64,6 +69,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             return
 
         await self.accept(subprotocol=subprotocol)
+        register_main_event_loop()
 
         self.user_group = get_user_group(self.user.id)
         self.username_group = get_user_group(self.username)

@@ -356,11 +356,16 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 # Django Channels e camada de WebSockets
-# Em containers autônomos (HF Spaces), InMemoryChannelLayer garante latência zero e 0 falhas de conexão de rede
-if (
-    os.getenv("USE_REDIS_CHANNELS", "false").lower() in ("true", "1")
-    and IS_VALID_REDIS_URL
-):
+# Usa RedisChannelLayer automaticamente sempre que houver um Redis valido (multi-worker & Celery safe),
+# exceto no HF Spaces ou quando USE_REDIS_CHANNELS=false for definido explicitamente.
+_USE_REDIS_CHANNELS_ENV = os.getenv("USE_REDIS_CHANNELS")
+_IS_HF_SPACE = bool(os.getenv("SPACE_ID"))
+if _USE_REDIS_CHANNELS_ENV is not None:
+    _ENABLE_REDIS_CHANNELS = _USE_REDIS_CHANNELS_ENV.lower() in ("true", "1", "yes")
+else:
+    _ENABLE_REDIS_CHANNELS = IS_VALID_REDIS_URL and not _IS_HF_SPACE
+
+if _ENABLE_REDIS_CHANNELS and IS_VALID_REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",

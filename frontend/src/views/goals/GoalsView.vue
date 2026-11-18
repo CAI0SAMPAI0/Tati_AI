@@ -519,28 +519,35 @@ const fullTrailLayout = computed(() => {
 });
 
 // Carregamento dos dados da trilha
-async function loadTrail() {
-  isLoadingTrail.value = true;
+async function loadTrail(silent = false) {
+  if (!silent) {
+    isLoadingTrail.value = true;
+  }
   try {
     const res = await apiGet<LearningTrail>('/users/trail');
     trail.value = res;
   } catch (err: any) {
-    console.error('Erro ao carregar trilha de aprendizagem:', err);
-    // Ativa a tela de testes caso a trilha ainda esteja em calibração para o usuário
-    trail.value = {
-      title: 'Learning Trail (Under Testing)',
-      level: 'B1',
-      is_in_testing: true,
-      phases: [],
-    };
+    console.error('Error loading learning trail:', err);
+    if (!silent) {
+      trail.value = {
+        title: 'Learning Trail',
+        level: 'B1',
+        is_in_testing: true,
+        phases: [],
+      };
+    }
   } finally {
-    isLoadingTrail.value = false;
+    if (!silent) {
+      isLoadingTrail.value = false;
+    }
   }
 }
 
 // Carregamento das metas de estudo e sequência de dias
-async function loadGoals() {
-  isLoadingGoals.value = true;
+async function loadGoals(silent = false) {
+  if (!silent) {
+    isLoadingGoals.value = true;
+  }
   try {
     const [goalsRes, streakRes] = await Promise.allSettled([
       apiGet<any>('/users/goals'),
@@ -558,9 +565,11 @@ async function loadGoals() {
       streakData.value = streakRes.value;
     }
   } catch (err) {
-    console.error('Erro ao carregar metas de estudo:', err);
+    console.error('Error loading study goals:', err);
   } finally {
-    isLoadingGoals.value = false;
+    if (!silent) {
+      isLoadingGoals.value = false;
+    }
   }
 }
 
@@ -701,11 +710,24 @@ function handleLearningTrailUpdate(event: any) {
 function handleFullTrailUpdate(event: any) {
   const data = event?.detail || event;
   if (!data) return;
-  loadTrail();
+  if (data.is_unlocked_for_student === false) {
+    trail.value = {
+      title: 'Learning Trail',
+      level: trail.value?.level || 'A1',
+      is_in_testing: true,
+      phases: [],
+    };
+    return;
+  }
+  if (data.trail && data.is_unlocked_for_student !== false) {
+    trail.value = { ...data.trail, is_in_testing: false };
+    return;
+  }
+  loadTrail(true);
 }
 
 function handleGoalsWsRefresh() {
-  loadGoals();
+  loadGoals(true);
 }
 
 onMounted(() => {

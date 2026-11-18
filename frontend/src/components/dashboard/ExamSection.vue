@@ -213,8 +213,10 @@ function getModalityBadge(type?: string) {
   return { label: type || 'Question', icon: FileText };
 }
 
-async function loadOverview(preserveSelection = true) {
-  isLoadingOverview.value = true;
+async function loadOverview(preserveSelection = true, silent = false) {
+  if (!silent) {
+    isLoadingOverview.value = true;
+  }
   try {
     const params = new URLSearchParams();
     if (selectedLevel.value !== 'ALL') {
@@ -228,9 +230,9 @@ async function loadOverview(preserveSelection = true) {
     studentsList.value = res.students || [];
 
     if (studentsList.value.length > 0) {
-      const targetInitial = props.initialStudent;
+      const targetInitial = !preserveSelection ? props.initialStudent : null;
       if (targetInitial && studentsList.value.some((s: any) => s.username === targetInitial)) {
-        await selectStudent(targetInitial, 'questions');
+        await selectStudent(targetInitial, 'questions', silent);
         return;
       }
 
@@ -239,38 +241,50 @@ async function loadOverview(preserveSelection = true) {
         selectedUsername.value &&
         studentsList.value.some((s: any) => s.username === selectedUsername.value);
       const nextUser = stillExists ? selectedUsername.value! : studentsList.value[0].username;
-      await selectStudent(nextUser);
+      await selectStudent(nextUser, silent ? activeTab.value : undefined, silent);
     } else {
       selectedUsername.value = null;
       studentDetail.value = null;
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to load exams overview.');
+    if (!silent) {
+      toast.error(err?.message || 'Failed to load exams overview.');
+    }
   } finally {
-    isLoadingOverview.value = false;
+    if (!silent) {
+      isLoadingOverview.value = false;
+    }
   }
 }
 
-async function selectStudent(username: string, preferredTab?: WorkspaceTab) {
+async function selectStudent(username: string, preferredTab?: WorkspaceTab, silent = false) {
   selectedUsername.value = username;
-  isLoadingStudent.value = true;
-  selectedCompletedExamIdx.value = 0;
+  if (!silent) {
+    isLoadingStudent.value = true;
+    selectedCompletedExamIdx.value = 0;
+  }
   try {
     const detail = await apiGet<any>(ENDPOINTS.DASHBOARD_EXAMS_STUDENT(username));
     studentDetail.value = detail;
     if (preferredTab) {
       activeTab.value = preferredTab;
-    } else if (detail.active_exam) {
-      activeTab.value = 'questions';
-    } else if (detail.completed_exams && detail.completed_exams.length > 0) {
-      activeTab.value = 'answers';
-    } else {
-      activeTab.value = 'questions';
+    } else if (!silent) {
+      if (detail.active_exam) {
+        activeTab.value = 'questions';
+      } else if (detail.completed_exams && detail.completed_exams.length > 0) {
+        activeTab.value = 'answers';
+      } else {
+        activeTab.value = 'questions';
+      }
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to load student exam details.');
+    if (!silent) {
+      toast.error(err?.message || 'Failed to load student exam details.');
+    }
   } finally {
-    isLoadingStudent.value = false;
+    if (!silent) {
+      isLoadingStudent.value = false;
+    }
   }
 }
 
@@ -601,9 +615,9 @@ function handleExamWsEvent(event?: any) {
   examWsDebounce = setTimeout(() => {
     const currentUname = selectedUsername.value;
     if (currentUname && data?.student_username === currentUname) {
-      selectStudent(currentUname, activeTab.value);
+      selectStudent(currentUname, activeTab.value, true);
     } else {
-      loadOverview(true);
+      loadOverview(true, true);
     }
   }, 300);
 }
