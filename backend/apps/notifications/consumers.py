@@ -12,26 +12,58 @@ logger = logging.getLogger(__name__)
 
 class NotificationConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
+        headers = dict(self.scope.get("headers", []))
         query_string = self.scope.get("query_string", b"").decode("utf-8")
         query_params = urllib.parse.parse_qs(query_string)
         token = query_params.get("token", [None])[0]
+        subprotocol = None
+
+        subprotocols = self.scope.get("subprotocols", [])
+        if subprotocols:
+            if "access_token" in subprotocols:
+                subprotocol = "access_token"
+            elif len(subprotocols) > 0:
+                subprotocol = subprotocols[0]
+
+        if not token and subprotocols:
+            for p in subprotocols:
+                if p != "access_token":
+                    token = p
+                    break
+
+        if not token:
+            raw_proto = headers.get(b"sec-websocket-protocol", b"").decode("utf-8")
+            if raw_proto:
+                parts = [x.strip() for x in raw_proto.split(",")]
+                for p in parts:
+                    if p != "access_token":
+                        token = p
+                        if not subprotocol:
+                            subprotocol = "access_token"
+                        break
+
         payload = decode_token(token) if token else None
 
         if not payload or not payload.get("sub"):
-            await self.close(code=4001)  # Código de fechamento personalizado para token inválido
+            await self.accept(subprotocol=subprotocol)
+            await self.close(code=4001)
             return
 
         # tokens de escopo restrito não podem se conectar a este WebSocket
         if payload.get("token_type") == "hub_page_view":
-            await self.close(code=4003)  # Código de fechamento personalizado para token restrito
+            await self.accept(subprotocol=subprotocol)
+            await self.close(code=4003)
             return
 
         self.username = payload["sub"]
         self.user = await aget_user_by_username(self.username)
 
         if not self.user:
+            await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
+
+        await self.accept(subprotocol=subprotocol)
 
         self.user_group = get_user_group(self.user.id)
 
@@ -51,8 +83,6 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 "teachers",
                 self.channel_name
             )
-
-        await self.accept()
 
         logger.info(
             "[NotificationsWS] Conexão aceita para %s (is_teacher=%s)",

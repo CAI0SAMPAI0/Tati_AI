@@ -56,6 +56,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         payload = decode_token(token) if token else None
         if not payload or not payload.get("sub"):
             logger.warning("[ChatWS] Conexão rejeitada: Token inválido ou expirado.")
+            await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
 

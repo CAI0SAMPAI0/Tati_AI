@@ -33,7 +33,7 @@ export class NotificationWebSocket {
     }
 
     const base = WS_BASE.replace(/\/+$/, '');
-    const url = `${base}/notifications/ws/?token=${encodeURIComponent(token)}`;
+    const url = `${base}/notifications/ws/`;
 
     this.shouldReconnect = true;
 
@@ -53,7 +53,7 @@ export class NotificationWebSocket {
     }
 
     try {
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, ['access_token', token]);
       this.socket = socket;
 
       socket.onopen = () => {
@@ -78,8 +78,13 @@ export class NotificationWebSocket {
           this.socket = null;
         }
 
-        // Se o fechamento foi normal (ex: logout ou unload), não reconecta
-        if (event.code === 1000 || !this.shouldReconnect) {
+        // Se o fechamento foi normal (ex: logout ou unload) ou token inválido/restrito, não reconecta
+        if (
+          event.code === 1000 ||
+          event.code === 4001 ||
+          event.code === 4003 ||
+          !this.shouldReconnect
+        ) {
           return;
         }
 

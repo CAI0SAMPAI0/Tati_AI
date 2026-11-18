@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tati-ai-v2.4.1';
+const CACHE_NAME = 'tati-ai-v2.4.2';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192x192.png', '/icons/icon-512x512.png', '/icons/badge-96x96.png'];
 
 self.addEventListener('install', (event) => {
@@ -49,16 +49,28 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
+  // Nunca interceptar requisições cross-origin (API na VPS, fontes externas, CDNs)
+  if (url.origin !== self.location.origin) return;
+
   // Nunca cachear requests autenticadas/sensíveis.
   if (request.headers.has('authorization')) return;
   if (request.method !== 'GET') return;
 
-  // Ignora chamadas de API, auth, chat, HMR/webpack dev e requisições dinâmicas RSC do Next.js App Router
+  // Ignora chamadas de API, auth, chat, HMR/webpack dev e requisições dinâmicas
   const isLocalDev = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   if (
     url.pathname.startsWith('/api') ||
     url.pathname.startsWith('/auth') ||
     url.pathname.startsWith('/chat') ||
+    url.pathname.startsWith('/users') ||
+    url.pathname.startsWith('/activities') ||
+    url.pathname.startsWith('/dashboard') ||
+    url.pathname.startsWith('/notifications') ||
+    url.pathname.startsWith('/speech') ||
+    url.pathname.startsWith('/simulation') ||
+    url.pathname.startsWith('/cefr') ||
+    url.pathname.startsWith('/catalog') ||
+    url.pathname.startsWith('/grammar') ||
     url.pathname.startsWith('/_next/webpack-hmr') ||
     url.pathname.includes('.hot-update.') ||
     (isLocalDev && url.pathname.startsWith('/_next/')) ||
@@ -190,12 +202,11 @@ self.addEventListener('fetch', (event) => {
         const copy = response.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         return response;
-      }).catch((err) => {
-        // Retorna um fallback de erro válido em vez de undefined
-        return new Response('Network error occurred', { status: 480, statusText: 'Network Error' });
+      }).catch(() => {
+        return new Response('', { status: 204, statusText: 'Offline' });
       });
     }).catch(() => {
-      return new Response('Cache lookup failed', { status: 480, statusText: 'Cache Error' });
+      return new Response('', { status: 204, statusText: 'Offline' });
     })
   );
 });

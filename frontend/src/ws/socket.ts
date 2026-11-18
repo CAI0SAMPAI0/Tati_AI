@@ -27,15 +27,14 @@ export class TatiWebSocket {
       : '');
     const wsUrl = `${base}${path}`;
 
-    let finalUrl = `${wsUrl}?token=${token}`;
+    let finalUrl = wsUrl;
     if (this.config.simulationId) {
-      finalUrl += `&simulation_id=${this.config.simulationId}`;
+      finalUrl += `?simulation_id=${encodeURIComponent(this.config.simulationId)}`;
     }
 
     try {
-      this.ws = new WebSocket(finalUrl);
-    } catch (e) {
-      console.error('Failed to create WebSocket:', e);
+      this.ws = new WebSocket(finalUrl, ['access_token', token]);
+    } catch {
       return;
     }
 
@@ -48,22 +47,20 @@ export class TatiWebSocket {
       try {
         const msg: WsIncomingMessage = JSON.parse(event.data as string);
         this.config.onMessage(msg);
-      } catch (e) {
-        console.error('WS Parse Error:', e, event.data);
+      } catch {
+        // Ignore parse error
       }
     };
 
     this.ws.onclose = (event) => {
-      console.log('WS Closed:', event.code, event.reason);
       this.stopPing();
       this.config.onClose?.();
-      if (!this.destroyed) {
+      if (!this.destroyed && event.code !== 1000 && event.code !== 4001) {
         this.reconnectTimer = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
       }
     };
 
     this.ws.onerror = (error) => {
-      console.error('WS Error:', error);
       this.config.onError?.(error);
     };
   }
