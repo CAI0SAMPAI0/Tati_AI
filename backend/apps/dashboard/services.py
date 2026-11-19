@@ -19,6 +19,17 @@ from apps.activities.models import (
 )
 from apps.authentication.models import User
 from apps.chat.models import CEFRSimulation, Conversation, Message, SimulationScenario
+from shared.cache import (
+    get_cache_version,
+    invalidate_dashboard_content_caches,
+    invalidate_dashboard_reports_caches,
+    invalidate_exam_caches,
+    invalidate_whatsapp_students_caches,
+    make_cache_segment,
+    sync_cache_delete_many,
+    sync_cache_get,
+    sync_cache_set,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +81,13 @@ def _notify_dashboard_section(
     section: str, action: str = "updated", extra: Optional[dict] = None
 ) -> None:
     try:
-        cache.delete("cefr_admin_all_v2")
+        invalidate_dashboard_content_caches(section)
+        if section in ("students", "reports", "overview"):
+            uname = (extra or {}).get("username") if isinstance(extra, dict) else None
+            invalidate_dashboard_reports_caches(uname)
+            if section == "students":
+                invalidate_whatsapp_students_caches()
+                invalidate_exam_caches(uname)
     except Exception:
         pass
     try:
@@ -120,6 +137,11 @@ class DashboardService:
 
     @staticmethod
     def get_my_stats(username: str) -> dict:
+        cache_key = f"dashboard_my_stats_{str(username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         msgs = Message.objects.filter(username=username, role="user").count()
         subs = ActivitySubmission.objects.filter(username=username).count()
         u = (
@@ -130,7 +152,7 @@ class DashboardService:
         streak = u.streak_count if u else 0
         xp = u.total_xp if u else 0
 
-        return {
+        res = {
             "total_messages": msgs,
             "messages_sent": msgs,
             "total_exercises": subs,
@@ -139,9 +161,16 @@ class DashboardService:
             "total_xp": xp,
             "study_time_hours": round((msgs * 3) / 60, 1),
         }
+        sync_cache_set(cache_key, res, ttl=45)
+        return res
 
     @staticmethod
     def get_reports_overview() -> dict:
+        cache_key = "dashboard_reports_overview_v1"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         base_users = User.objects.exclude(username__in=EXCLUDED_USERS).exclude(
             role="buyer"
         )
@@ -189,7 +218,7 @@ class DashboardService:
             counts_by_day.get(today - timedelta(days=i), 0) for i in range(6, -1, -1)
         ]
 
-        return {
+        res = {
             "total_students": total_students,
             "active_students_this_week": len(active_users),
             "average_streak_days": avg_streak,
@@ -199,12 +228,18 @@ class DashboardService:
             "level_distribution": counts,
             "weekly_activity": weekly_counts,
         }
+        sync_cache_set(cache_key, res, ttl=60)
+        return res
 
     @staticmethod
     def get_students_list(search: str = None, level: str = None) -> list[dict]:
-        ver = cache.get("dashboard_students_list_ver", 1)
-        cache_key = f"dashboard_students_list_v{ver}_{search or 'all'}_{level or 'all'}"
-        cached = cache.get(cache_key)
+        ver = get_cache_version("dashboard_students_list_ver")
+        cache_key = (
+            f"dashboard_students_list_v{ver}_"
+            f"{make_cache_segment(search)}_"
+            f"{make_cache_segment(level)}"
+        )
+        cached = sync_cache_get(cache_key)
         if cached is not None:
             return cached
 
@@ -379,7 +414,7 @@ class DashboardService:
         results.sort(key=lambda x: x["_sort_dt"], reverse=True)
         for r in results:
             del r["_sort_dt"]
-        cache.set(cache_key, results, 45)
+        sync_cache_set(cache_key, results, ttl=45)
         return results
 
     @staticmethod
@@ -403,6 +438,11 @@ class DashboardService:
 
     @staticmethod
     def get_flashcards_admin() -> list[dict]:
+        cache_key = "dashboard_flashcards_admin_v1"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         import re
         from collections import defaultdict
 
@@ -476,6 +516,7 @@ class DashboardService:
             logger.warning(f"[DashboardService] Erro ao agrupar CEFR flashcards: {e}")
 
         decks.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+        sync_cache_set(cache_key, decks, ttl=300)
         return decks
 
     @staticmethod
@@ -740,6 +781,12 @@ class DashboardService:
 
     @staticmethod
     def get_all_simulations(limit: int = 200, offset: int = 0) -> list[dict]:
+        ver = get_cache_version("dashboard_simulations_admin_ver")
+        cache_key = f"dashboard_simulations_admin_v{ver}_{limit}_{offset}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         sims = []
         for s in SimulationScenario.objects.all():
             sims.append(
@@ -790,7 +837,9 @@ class DashboardService:
             )
 
         sims.sort(key=lambda x: x.get("created_at") or "", reverse=True)
-        return sims[offset : offset + limit]
+        sliced = sims[offset : offset + limit]
+        sync_cache_set(cache_key, sliced, ttl=300)
+        return sliced
 
     @staticmethod
     def get_simulation_detail(sim_id: str) -> dict:
@@ -963,8 +1012,13 @@ class DashboardService:
 
     @staticmethod
     def get_games_admin() -> list[dict]:
+        cache_key = "dashboard_games_admin_v1"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         games = Game.objects.all().order_by("-created_at")
-        return [
+        res = [
             {
                 "id": str(g.id),
                 "title": g.title,
@@ -976,6 +1030,8 @@ class DashboardService:
             }
             for g in games
         ]
+        sync_cache_set(cache_key, res, ttl=300)
+        return res
 
     @staticmethod
     def create_game(data: dict) -> dict:
@@ -1059,8 +1115,13 @@ class DashboardService:
 
     @staticmethod
     def get_news_admin() -> list[dict]:
+        cache_key = "dashboard_news_admin_v1"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         news = NewsItem.objects.all().order_by("-created_at")
-        return [
+        res = [
             {
                 "id": str(n.id),
                 "title": n.title,
@@ -1073,6 +1134,8 @@ class DashboardService:
             }
             for n in news
         ]
+        sync_cache_set(cache_key, res, ttl=300)
+        return res
 
     @staticmethod
     def create_news(data: dict) -> dict:
@@ -1163,6 +1226,11 @@ class DashboardService:
 
     @staticmethod
     def get_student_detail(username: str) -> dict:
+        cache_key = f"dashboard_student_detail_{str(username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         u = User.objects.filter(username=username).first()
         if not u:
             raise HttpError(404, "Estudante não encontrado.")
@@ -1173,7 +1241,7 @@ class DashboardService:
         st = u.streak_data if isinstance(u.streak_data, dict) else {}
         freeze_count = st.get("freeze_count", 0) or 0
 
-        return {
+        res = {
             "username": u.username,
             "name": u.name or u.username,
             "email": u.email or "",
@@ -1194,9 +1262,16 @@ class DashboardService:
             if isinstance(u.profile, dict)
             else "",
         }
+        sync_cache_set(cache_key, res, ttl=60)
+        return res
 
     @staticmethod
     def get_student_detail_analytics(username: str) -> dict:
+        cache_key = f"dashboard_student_analytics_{str(username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         u = User.objects.filter(username=username).first()
         if not u:
             u = User.objects.filter(username__iexact=username).first()
@@ -1347,7 +1422,7 @@ class DashboardService:
         st = u.streak_data if isinstance(u.streak_data, dict) else {}
         freeze_count = st.get("freeze_count", 0) or 0
 
-        return {
+        res = {
             "summary": summary,
             "study_time_chart": study_time_chart,
             "module_progress": module_progress,
@@ -1361,9 +1436,16 @@ class DashboardService:
             "messages_count": total_msgs,
             "exercises_completed": total_exercises + total_prons_all,
         }
+        sync_cache_set(cache_key, res, ttl=60)
+        return res
 
     @staticmethod
     def get_student_activity_progress(username: str) -> dict:
+        cache_key = f"dashboard_student_progress_{str(username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         user = User.objects.filter(username=username).first()
         usernames = [username]
         if user:
@@ -1592,7 +1674,7 @@ class DashboardService:
             key=lambda x: x.get("created_at") or "", reverse=True
         )
 
-        return {
+        res = {
             "summary": counts,
             "submissions": mapped_submissions,
             "total": len(mapped_submissions),
@@ -1617,6 +1699,8 @@ class DashboardService:
             ],
             "pronunciation": [],
         }
+        sync_cache_set(cache_key, res, ttl=60)
+        return res
 
     @staticmethod
     def get_student_insight(
@@ -1759,8 +1843,9 @@ class DashboardService:
     @staticmethod
     def get_weekly_activity(week_offset: int = 0) -> dict:
         week_offset = max(0, min(52, int(week_offset or 0)))
-        cache_key = f"dashboard_weekly_activity_v2_{week_offset}"
-        cached = cache.get(cache_key)
+        ver = get_cache_version("dashboard_weekly_activity_ver")
+        cache_key = f"dashboard_weekly_activity_v{ver}_{week_offset}"
+        cached = sync_cache_get(cache_key)
         if cached is not None:
             return cached
 
@@ -1975,7 +2060,7 @@ class DashboardService:
             "comparison": comparison,
             "weekly_activity": current_data["weekly_activity"],
         }
-        cache.set(cache_key, result, 60)
+        sync_cache_set(cache_key, result, ttl=120)
         return result
         
     
@@ -2015,20 +2100,13 @@ class DashboardService:
         u.profile = prof
         u.save()
 
-        # Invalida imediatamente os caches de listagem de alunos, estatísticas de nível e trilhas
-        try:
-            ver = int(cache.get("dashboard_students_list_ver", 1) or 1) + 1
-            cache.set("dashboard_students_list_ver", ver, 86400)
-            cache.delete_many(
-                [
-                    "dashboard_students_list_all_all",
-                    "dashboard_difficulties_stats",
-                    f"user_trail_{u.username}",
-                    f"user_goals_{u.username}",
-                ]
-            )
-        except Exception:
-            pass
+        # Invalida imediatamente os caches de trilha e metas do aluno (demais caches são invalidados em _notify_dashboard_section)
+        sync_cache_delete_many(
+            [
+                f"user_trail_{u.username}",
+                f"user_goals_{u.username}",
+            ]
+        )
 
         from apps.notifications.services import WahaWhatsAppService
 
@@ -2065,6 +2143,16 @@ class DashboardService:
         """
         Retorna a lista de alunos com status do WhatsApp para o painel administrativo.
         """
+        ver = get_cache_version("dashboard_whatsapp_students_ver")
+        cache_key = (
+            f"dashboard_whatsapp_students_v{ver}_"
+            f"{make_cache_segment(search, 'none')}_"
+            f"{make_cache_segment(status_filter)}"
+        )
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         from apps.notifications.services import WahaWhatsAppService
 
         users = (
@@ -2131,13 +2219,15 @@ class DashboardService:
                 }
             )
 
-        return {
+        res = {
             "students": students_list,
             "total_students": total_students,
             "active_count": active_count,
             "missing_count": missing_count,
             "disabled_count": disabled_count,
         }
+        sync_cache_set(cache_key, res, ttl=120)
+        return res
 
     @staticmethod
     def send_test_whatsapp_to_student(
@@ -2196,6 +2286,7 @@ class DashboardService:
         Conversation.objects.filter(username=username).delete()
         ActivitySubmission.objects.filter(username=username).delete()
         u.delete()
+        sync_cache_delete_many([f"user_trail_{username}", f"user_goals_{username}"])
         _notify_dashboard_section("students", "deleted", {"username": username})
         return {"success": True, "deleted": username}
 

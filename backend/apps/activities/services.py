@@ -3019,6 +3019,10 @@ class SubmissionService:
 
             cache.delete(f"user_goals_{username}")
             cache.delete(f"user_trail_{username}")
+            from shared.cache import invalidate_dashboard_reports_caches, invalidate_exam_caches
+
+            invalidate_dashboard_reports_caches(username)
+            invalidate_exam_caches(username)
 
             total_xp = user.total_xp if user and isinstance(user, User) else 0
             streak_count = user.streak_count if user and isinstance(user, User) else 0
@@ -3123,6 +3127,10 @@ class SubmissionService:
                 pass
 
         cache.delete(f"user_trail_{username}")
+        from shared.cache import invalidate_dashboard_reports_caches, invalidate_exam_caches
+
+        invalidate_dashboard_reports_caches(username)
+        invalidate_exam_caches(username)
 
         # Auto-sync matching Learning Trail step + broadcast live WebSocket updates across the platform
         try:
@@ -3374,6 +3382,9 @@ class StudentFeedbackService:
             comment=str(data.get("comment", "")).strip(),
             status="pending",
         )
+        from shared.cache import invalidate_feedback_caches
+
+        invalidate_feedback_caches(student_username)
         try:
             from apps.notifications.websocket import notify_teacher
             notify_teacher(
@@ -3396,6 +3407,19 @@ class StudentFeedbackService:
     def list_feedbacks(level: str = None, area: str = None, student: str = None, status: str = None) -> list[dict]:
         from .models import StudentFeedback
         from django.db.models import Q
+        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+
+        ver = get_cache_version("dashboard_feedbacks_ver")
+        cache_key = (
+            f"dashboard_feedbacks_v{ver}_"
+            f"{make_cache_segment(level)}_"
+            f"{make_cache_segment(area)}_"
+            f"{make_cache_segment(student, 'none')}_"
+            f"{make_cache_segment(status)}"
+        )
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
 
         qs = StudentFeedback.objects.all().order_by("-created_at")
 
@@ -3440,11 +3464,19 @@ class StudentFeedbackService:
                 "is_resolved": f.status == "resolved",
                 "created_at": f.created_at.isoformat() if f.created_at else None,
             })
+        sync_cache_set(cache_key, results, ttl=120)
         return results
 
     @staticmethod
     def list_student_feedbacks(student_username: str) -> list[dict]:
         from .models import StudentFeedback
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        cache_key = f"student_feedbacks_{str(student_username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         qs = StudentFeedback.objects.filter(student_username=student_username).order_by("-created_at")
         results = []
         for f in qs:
@@ -3463,6 +3495,7 @@ class StudentFeedbackService:
                 "created_at": f.created_at.isoformat() if f.created_at else None,
                 "updated_at": f.updated_at.isoformat() if hasattr(f, "updated_at") and f.updated_at else None,
             })
+        sync_cache_set(cache_key, results, ttl=120)
         return results
 
     @staticmethod
@@ -3485,6 +3518,9 @@ class StudentFeedbackService:
                 fb.status = "reviewed"
 
         fb.save()
+        from shared.cache import invalidate_feedback_caches
+
+        invalidate_feedback_caches(fb.student_username)
 
         # Se uma resposta foi fornecida ou atualizada, notifica o aluno via Notificação Interna, E-mail e Push
         if reply_added and fb.student_username:

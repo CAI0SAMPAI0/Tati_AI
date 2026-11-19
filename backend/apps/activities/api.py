@@ -628,6 +628,9 @@ async def verify_pronunciation(request: HttpRequest, payload: PronunciationVerif
                     mode=resolved_mode,
                     user_audio_b64=effective_audio or "",
                 )
+                from shared.cache import invalidate_dashboard_reports_caches
+
+                await sync_to_async(invalidate_dashboard_reports_caches)(user.username)
             except Exception as save_err:
                 logger.warning(f"Erro ao salvar historico de pronuncia: {save_err}")
 
@@ -1373,12 +1376,14 @@ cefr_admin_router = Router(tags=["CEFR & Scheduler Admin"])
 
 def _invalidate_cefr_admin_caches(reference_id: Optional[str] = None) -> None:
     from django.core.cache import cache
+    from shared.cache import invalidate_dashboard_content_caches
 
     try:
         cache.delete("cefr_admin_references_v2")
         cache.delete("cefr_admin_all_v2")
         if reference_id:
             cache.delete(f"cefr_ref_topics_v3_{reference_id}")
+        invalidate_dashboard_content_caches("cefr")
     except Exception:
         pass
 

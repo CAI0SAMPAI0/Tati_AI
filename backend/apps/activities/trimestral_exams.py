@@ -14,6 +14,7 @@ from django.utils import timezone as django_timezone
 
 from apps.authentication.models import User, UserRole
 from apps.users.services import XPService, StreakService
+from shared.cache import invalidate_dashboard_reports_caches, invalidate_exam_caches, sync_cache_delete_many
 from shared.prompt_manager import PromptManager
 from .models import TrimestralExam, CEFRReference, ActivitySubmission
 
@@ -2101,6 +2102,7 @@ class TrimestralExamService:
         if ready_exam and ready_exam.level != level:
             ready_exam.status = "expired"
             ready_exam.save(update_fields=["status"])
+            invalidate_exam_caches(username)
             ready_exam = None
 
         if ready_exam and not force:
@@ -2128,6 +2130,7 @@ class TrimestralExamService:
             ready_exam.status = "in_progress"
             ready_exam.started_at = django_timezone.now()
             ready_exam.save(update_fields=["status", "started_at"])
+            invalidate_exam_caches(username)
             logger.info(f"[TrimestralExamService] Exame pré-gerado {ready_exam.id} ativado para {username}.")
             return cls._format_exam_start_payload(ready_exam)
 
@@ -2141,6 +2144,7 @@ class TrimestralExamService:
         if active_exam and active_exam.level != level:
             active_exam.status = "expired"
             active_exam.save(update_fields=["status"])
+            invalidate_exam_caches(username)
             active_exam = None
 
         if active_exam and not force:
@@ -2178,6 +2182,7 @@ class TrimestralExamService:
             started_at=django_timezone.now(),
         )
 
+        invalidate_exam_caches(username)
         logger.info(f"[TrimestralExamService] Novo exame {new_exam.id} iniciado para {username} ({level}).")
         return cls._format_exam_start_payload(new_exam)
 
@@ -2201,6 +2206,7 @@ class TrimestralExamService:
         if active_exam.level != level:
             active_exam.status = "expired"
             active_exam.save(update_fields=["status"])
+            invalidate_exam_caches(username)
             return None
 
         active_exam = cls._ensure_exam_has_writing(active_exam)
@@ -2468,6 +2474,11 @@ class TrimestralExamService:
         logger.info(
             f"[TrimestralExamService] Exame {exam.id} submetido por {username}: Score={score}%, Passed={passed}."
         )
+
+        # Invalidate exam, report, trail, and weekly caches BEFORE broadcasting WebSocket updates
+        invalidate_exam_caches(username)
+        invalidate_dashboard_reports_caches(username)
+        sync_cache_delete_many([f"user_trail_{username}", f"user_goals_{username}"])
 
         # Broadcast live WebSocket updates to teachers, student, and leaderboard
         try:

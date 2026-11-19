@@ -254,7 +254,7 @@ def update_student(request: HttpRequest, username: str, payload: StudentUpdateIn
 @dashboard_router.post("/students/{username}/nudge", auth=auth_required)
 def nudge_student(request: HttpRequest, username: str, payload: StudentNudgeInput):
     """
-    Envia aviso de engajamento para o estudante (chat, email, whatsapp e in-app).
+    Envia aviso de engajamento para o estudante (chat, email, WhatsApp e in-app).
     """
     require_staff_user(request)
     return DashboardService.nudge_student(username, payload.message, sender_user=request.auth)
@@ -318,11 +318,23 @@ def search_activities_catalog(request: HttpRequest, category: str = "grammar", q
     from apps.activities.services import ExternalContentService
     from apps.activities.models import Game
     from apps.chat.models import CEFRSimulation
+    from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
     import urllib.parse
 
     cat = (category or "grammar").lower().strip()
     q = (query or "").lower().strip()
     lvl = (level or "all").strip().upper()
+
+    ver = get_cache_version("dashboard_activities_catalog_ver")
+    cache_key = (
+        f"dashboard_activities_catalog_v{ver}_"
+        f"{make_cache_segment(cat)}_"
+        f"{make_cache_segment(lvl)}_"
+        f"{make_cache_segment(q, 'empty')}"
+    )
+    cached = sync_cache_get(cache_key)
+    if cached is not None:
+        return cached
 
     results = []
 
@@ -392,7 +404,9 @@ def search_activities_catalog(request: HttpRequest, category: str = "grammar", q
                     "route": it.get("url") or f"/activities?tab=musics&search={urllib.parse.quote(clean_title)}",
                 })
 
-    return {"success": True, "category": cat, "count": len(results), "items": results[:50]}
+    payload = {"success": True, "category": cat, "count": len(results), "items": results[:50]}
+    sync_cache_set(cache_key, payload, ttl=600)
+    return payload
 
 
 @dashboard_router.get("/trails/templates", auth=auth_required)
@@ -411,13 +425,22 @@ def get_student_trail_admin(request: HttpRequest, username: str):
     Retorna a trilha de aprendizagem do aluno para visualização e edição da professora.
     """
     require_staff_user(request)
+    from django.core.cache import cache
     from apps.users.learning_trails import LearningTrailService
     from apps.authentication.models import User
+    
+    cache_key = f'user_trail_{username}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
 
     student = User.objects.filter(username=username).first()
     if not student:
         raise HttpError(404, f"Aluno {username} não encontrado.")
-    return LearningTrailService.get_student_trail(student)
+
+    trail = LearningTrailService.get_student_trail(student)
+    cache.set(cache_key, trail, timeout=300)
+    return trail
 
 
 @dashboard_router.post("/students/{username}/trail", auth=auth_required)

@@ -317,6 +317,15 @@ class AuthService:
         )
 
         logger.info(f"[Auth] Novo usuário registrado com sucesso: {username} ({role})")
+        from shared.cache import (
+            invalidate_dashboard_reports_caches,
+            invalidate_exam_caches,
+            invalidate_whatsapp_students_caches,
+        )
+
+        invalidate_dashboard_reports_caches(user.username)
+        invalidate_exam_caches(user.username)
+        invalidate_whatsapp_students_caches()
         return cls.build_token_response(user)
 
     @classmethod
@@ -458,6 +467,15 @@ class AuthService:
             user.set_unusable_password()
             user.save()
             logger.info(f"[Auth] Novo usuário Google criado: {user.username}")
+            from shared.cache import (
+                invalidate_dashboard_reports_caches,
+                invalidate_exam_caches,
+                invalidate_whatsapp_students_caches,
+            )
+
+            invalidate_dashboard_reports_caches(user.username)
+            invalidate_exam_caches(user.username)
+            invalidate_whatsapp_students_caches()
         else:
             # Atualiza avatar se não tiver foto e garante consentimento LGPD
             user_prof = user.profile if isinstance(user.profile, dict) else {}

@@ -6,6 +6,14 @@ from typing import Any, Dict, List, Optional
 from django.utils import timezone as django_timezone
 
 from apps.authentication.models import User
+from shared.cache import (
+    get_cache_version,
+    invalidate_dashboard_reports_caches,
+    invalidate_exam_caches,
+    make_cache_segment,
+    sync_cache_get,
+    sync_cache_set,
+)
 from .activity_scraper import (
     ALLOWED_EXAM_CATEGORIES,
     ActivityPlaywrightScraper,
@@ -260,6 +268,14 @@ class AdminExamReviewService:
         - Resumo de atividades concluídas do nível atual (Grammar..Reading) + status Playwright
         - Exame ativo/pré-gerado para aprovação e resumo de exames respondidos pelo aluno
         """
+        ver = get_cache_version("dashboard_exams_overview_ver")
+        lvl_seg = make_cache_segment(level, "all")
+        search_seg = make_cache_segment(search, "none")
+        cache_key = f"dashboard_exams_overview_v{ver}_{lvl_seg}_{search_seg}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         ensure_scraped_activity_table()
 
         exclude_admins = cls.should_exclude_admins()
@@ -438,7 +454,7 @@ class AdminExamReviewService:
             reverse=True,
         )
 
-        return {
+        result = {
             "level_counts": level_counts,
             "admins_excluded": exclude_admins,
             "summary": {
@@ -449,10 +465,18 @@ class AdminExamReviewService:
             },
             "students": students_payload,
         }
+        sync_cache_set(cache_key, result, ttl=120)
+        return result
 
     @classmethod
-    def get_student_exam_detail(cls, username: str) -> Dict[str, Any]:
+    def get_student_exam_detail(cls, username: str, use_cache: bool = True) -> Dict[str, Any]:
         """Retorna todos os dados de exames, respostas e atividades verificadas de um aluno."""
+        cache_key = f"exam_student_detail_{str(username or '').strip().lower()}"
+        if use_cache:
+            cached = sync_cache_get(cache_key)
+            if cached is not None:
+                return cached
+
         ensure_scraped_activity_table()
         user = User.objects.filter(username__iexact=username).first()
         if not user:
@@ -486,7 +510,7 @@ class AdminExamReviewService:
             if c in cat_counts:
                 cat_counts[c] += 1
 
-        return {
+        result = {
             "student": {
                 "username": user.username,
                 "name": getattr(user, "name", "") or user.username,
@@ -505,6 +529,8 @@ class AdminExamReviewService:
             "active_exam": cls.format_admin_exam(active_ex) if active_ex else None,
             "completed_exams": completed_exams,
         }
+        sync_cache_set(cache_key, result, ttl=120)
+        return result
 
     @classmethod
     def sync_student_activities(cls, username: str, force_refresh: bool = False) -> Dict[str, Any]:
@@ -522,7 +548,8 @@ class AdminExamReviewService:
             max_to_scrape=8,
             force_refresh=force_refresh,
         )
-        detail = cls.get_student_exam_detail(user.username)
+        invalidate_exam_caches(user.username)
+        detail = dict(cls.get_student_exam_detail(user.username, use_cache=False))
         detail["sync_result"] = {
             "newly_scraped": sync_info["newly_scraped"],
             "total_scraped": sync_info["total_scraped"],
@@ -602,8 +629,10 @@ class AdminExamReviewService:
             logger.warning(f"[AdminExamReviewService] Warning syncing trail exam_generated: {trail_sync_err}")
 
         logger.info(f"[AdminExamReviewService] New exam {new_exam.id} generated for {user.username} ({u_lvl}).")
+        invalidate_exam_caches(user.username)
+        detail = cls.get_student_exam_detail(user.username, use_cache=False)
         cls._broadcast_exam_event(user.username, "generated", str(new_exam.id))
-        return cls.get_student_exam_detail(user.username)
+        return detail
 
     @classmethod
     def reset_student_exams(
@@ -714,7 +743,9 @@ class AdminExamReviewService:
                 f"[AdminExamReviewService] Exam cycle for {user.username} reset ({deleted} records) by {reviewer}."
             )
 
-        detail = cls.get_student_exam_detail(user.username)
+        invalidate_exam_caches(user.username)
+        invalidate_dashboard_reports_caches(user.username)
+        detail = dict(cls.get_student_exam_detail(user.username, use_cache=False))
         detail["reset_result"] = {
             "mode": clean_mode,
             "affected_count": affected_count,
@@ -765,6 +796,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        invalidate_exam_caches(exam.username)
         cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
@@ -843,6 +875,8 @@ class AdminExamReviewService:
         except Exception as e:
             logger.warning(f"Error syncing exam submission with teacher score: {e}")
 
+        invalidate_exam_caches(exam.username)
+        invalidate_dashboard_reports_caches(exam.username)
         cls._broadcast_exam_event(exam.username, "teacher_graded", str(exam.id))
         return {
             "success": True,
@@ -885,6 +919,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        invalidate_exam_caches(exam.username)
         cls._broadcast_exam_event(exam.username, "approved_all", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
@@ -939,6 +974,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        invalidate_exam_caches(exam.username)
         cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),
@@ -985,6 +1021,7 @@ class AdminExamReviewService:
         exam.feedback = fb
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
+        invalidate_exam_caches(exam.username)
         cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
         return {
             "exam": cls.format_admin_exam(exam),

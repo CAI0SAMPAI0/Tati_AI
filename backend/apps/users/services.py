@@ -657,6 +657,15 @@ class OnboardingService:
         ]:
             user.level = initial_level.upper()
             user.save(update_fields=["level"])
+            from shared.cache import (
+                invalidate_dashboard_reports_caches,
+                invalidate_exam_caches,
+                invalidate_whatsapp_students_caches,
+            )
+
+            invalidate_dashboard_reports_caches(user.username)
+            invalidate_exam_caches(user.username)
+            invalidate_whatsapp_students_caches()
 
         return {"ok": True, "has_seen_onboarding": has_seen}
 

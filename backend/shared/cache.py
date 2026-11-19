@@ -1,9 +1,197 @@
-import logging
 import asyncio
+import hashlib
+import logging
+import re
+from typing import Any, Iterable, Optional
+
 from django.core.cache import cache
-from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
+
+_SAFE_SEGMENT_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def make_cache_segment(value: Any, default: str = "all") -> str:
+    """
+    Normaliza um parâmetro de filtro para uso seguro em chaves Redis/Django cache.
+    Mantém strings simples legíveis e aplica hash curto para textos longos ou com espaços/símbolos.
+    """
+    if value is None:
+        return default
+    cleaned = str(value).strip().lower()
+    if not cleaned:
+        return default
+    if _SAFE_SEGMENT_RE.match(cleaned):
+        return cleaned
+    return f"h_{hashlib.md5(cleaned.encode('utf-8')).hexdigest()[:12]}"
+
+
+def sync_cache_get(key: str) -> Optional[Any]:
+    """Obtém valor do cache de forma síncrona e resiliente a falhas de Redis."""
+    try:
+        return cache.get(key)
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao buscar chave {key}: {e}")
+        return None
+
+
+def sync_cache_set(key: str, value: Any, ttl: int = 120) -> bool:
+    """Salva valor no cache de forma síncrona e resiliente a falhas de Redis."""
+    try:
+        cache.set(key, value, ttl)
+        return True
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao salvar chave {key}: {e}")
+        return False
+
+
+def sync_cache_delete(key: str) -> bool:
+    """Remove uma chave do cache de forma síncrona e resiliente."""
+    try:
+        cache.delete(key)
+        return True
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao deletar chave {key}: {e}")
+        return False
+
+
+def sync_cache_delete_many(keys: Iterable[str]) -> bool:
+    """Remove múltiplas chaves do cache em lote de forma resiliente."""
+    key_list = [k for k in keys if k]
+    if not key_list:
+        return True
+    try:
+        cache.delete_many(key_list)
+        return True
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao deletar chaves em lote ({len(key_list)}): {e}")
+        return False
+
+
+def get_cache_version(ver_key: str) -> int:
+    """Lê o contador de versão de um grupo de chaves cacheadas (default=1)."""
+    try:
+        val = cache.get(ver_key)
+        return int(val) if val is not None else 1
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao ler versão {ver_key}: {e}")
+        return 1
+
+
+def bump_cache_version(ver_key: str, ttl: int = 86400 * 7) -> int:
+    """
+    Incrementa atomicamente um contador de versão no Redis (pattern Versioned Cache Key),
+    invalidando instantaneamente todas as combinações de filtros de um endpoint sem KEYS/SCAN.
+    """
+    try:
+        try:
+            new_ver = int(cache.incr(ver_key))
+            try:
+                cache.touch(ver_key, ttl)
+            except Exception:
+                pass
+            return new_ver
+        except ValueError:
+            cache.set(ver_key, 2, ttl)
+            return 2
+    except Exception as e:
+        logger.warning(f"[Cache] Erro ao incrementar versão {ver_key}: {e}")
+        return 1
+
+
+def invalidate_exam_caches(username: Optional[str] = None) -> None:
+    """
+    Invalida os caches da aba Exams no Dashboard (visão geral filtrada + detalhe do aluno).
+    Deve ser chamado ANTES de qualquer broadcast WebSocket ou recarga interna.
+    """
+    bump_cache_version("dashboard_exams_overview_ver")
+    if username:
+        clean_low = str(username).strip().lower()
+        if clean_low:
+            sync_cache_delete(f"exam_student_detail_{clean_low}")
+
+
+def invalidate_feedback_caches(student_username: Optional[str] = None) -> None:
+    """
+    Invalida os caches de feedbacks (lista filtrada do Dashboard + lista do aluno).
+    """
+    bump_cache_version("dashboard_feedbacks_ver")
+    if student_username:
+        clean_low = str(student_username).strip().lower()
+        if clean_low:
+            sync_cache_delete(f"student_feedbacks_{clean_low}")
+
+
+def invalidate_catalog_caches() -> None:
+    """
+    Invalida os caches do catálogo pedagógico usado no editor de Learning Trails.
+    """
+    bump_cache_version("dashboard_activities_catalog_ver")
+
+
+def invalidate_whatsapp_students_caches() -> None:
+    """
+    Invalida os caches da listagem de alunos do WhatsApp no Dashboard.
+    """
+    bump_cache_version("dashboard_whatsapp_students_ver")
+
+
+def invalidate_dashboard_content_caches(section: Optional[str] = None) -> None:
+    """
+    Invalida os caches das listagens administrativas de conteúdo (Flashcards, Simulações, Games, News, CEFR)
+    e do catálogo de atividades quando relevante.
+    """
+    keys_to_delete = ["cefr_admin_all_v2"]
+    sec = (section or "").strip().lower() or None
+
+    if sec in (None, "flashcards", "cefr"):
+        keys_to_delete.append("dashboard_flashcards_admin_v1")
+        invalidate_catalog_caches()
+    if sec in (None, "simulations", "cefr"):
+        bump_cache_version("dashboard_simulations_admin_ver")
+        invalidate_catalog_caches()
+    if sec in (None, "games"):
+        keys_to_delete.append("dashboard_games_admin_v1")
+        invalidate_catalog_caches()
+    if sec in (None, "news"):
+        keys_to_delete.append("dashboard_news_admin_v1")
+
+    sync_cache_delete_many(keys_to_delete)
+
+
+def invalidate_student_dashboard_caches(username: str) -> None:
+    """
+    Invalida os caches individuais de métricas e analytics de um aluno específico.
+    """
+    clean_low = str(username or "").strip().lower()
+    if not clean_low:
+        return
+    sync_cache_delete_many(
+        [
+            f"dashboard_student_detail_{clean_low}",
+            f"dashboard_student_analytics_{clean_low}",
+            f"dashboard_student_progress_{clean_low}",
+            f"dashboard_my_stats_{clean_low}",
+        ]
+    )
+
+
+def invalidate_dashboard_reports_caches(username: Optional[str] = None) -> None:
+    """
+    Invalida caches agregados de relatórios, estatísticas globais, atividade semanal e listagem de alunos.
+    """
+    sync_cache_delete_many(
+        [
+            "dashboard_reports_overview_v1",
+            "dashboard_global_stats",
+            "dashboard_difficulties_stats",
+            "dashboard_students_list_all_all",
+        ]
+    )
+    bump_cache_version("dashboard_weekly_activity_ver")
+    bump_cache_version("dashboard_students_list_ver")
+    if username:
+        invalidate_student_dashboard_caches(username)
 
 async def cache_get(key: str) -> Optional[Any]:
     """

@@ -481,14 +481,12 @@ class LearningTrailService:
         student.save(update_fields=["weekly_plan"])
 
         from django.core.cache import cache
+        from shared.cache import bump_cache_version, invalidate_exam_caches
 
         cache.delete(f"user_trail_{student.username}")
         cache.delete(f"user_goals_{student.username}")
-        try:
-            ver = int(cache.get("dashboard_students_list_ver", 1) or 1) + 1
-            cache.set("dashboard_students_list_ver", ver, 86400)
-        except Exception:
-            pass
+        bump_cache_version("dashboard_students_list_ver")
+        invalidate_exam_caches(student.username)
 
         logger.info(
             f"[LearningTrail] Student trail for {student.username} saved by {teacher_user.username}."
