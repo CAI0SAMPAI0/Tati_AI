@@ -327,11 +327,11 @@ services:
         window: 120s
       resources:
         limits:
-          cpus: "0.25"
-          memory: 256M
+          cpus: "0.35"
+          memory: 384M
         reservations:
           cpus: "0.05"
-          memory: 96M
+          memory: 128M
 
   waha:
     image: devlikeapro/waha:noweb
