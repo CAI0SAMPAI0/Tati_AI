@@ -2,6 +2,8 @@ import asyncio
 import hashlib
 import logging
 import re
+import threading
+from collections import OrderedDict
 from typing import Any, Iterable, Optional
 
 from django.core.cache import cache
@@ -9,6 +11,77 @@ from django.core.cache import cache
 logger = logging.getLogger(__name__)
 
 _SAFE_SEGMENT_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+class BoundedBytesCache(OrderedDict):
+    """
+    Cache LRU em memória com limite rígido de quantidade de itens E de bytes totais.
+    Drop-in replacement thread-safe para dict[str, bytes] ou dict[str, tuple[bytes, str]],
+    evitando crescimento ilimitado de RAM nos workers Gunicorn/Uvicorn.
+    """
+
+    def __init__(self, max_items: int = 128, max_bytes: int = 24 * 1024 * 1024):
+        super().__init__()
+        self.max_items = max(1, int(max_items))
+        self.max_bytes = max(1024, int(max_bytes))
+        self._current_bytes = 0
+        self._sizes: dict[Any, int] = {}
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _estimate_size(value: Any) -> int:
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return len(value)
+        if isinstance(value, str):
+            return len(value.encode("utf-8", errors="ignore"))
+        if isinstance(value, (tuple, list)):
+            return sum(BoundedBytesCache._estimate_size(v) for v in value)
+        return 128
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        with self._lock:
+            if key not in self:
+                return default
+            self.move_to_end(key)
+            return super().__getitem__(key)
+
+    def __getitem__(self, key: Any) -> Any:
+        with self._lock:
+            self.move_to_end(key)
+            return super().__getitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        with self._lock:
+            return super().__contains__(key)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        item_size = self._estimate_size(value)
+        with self._lock:
+            if key in self:
+                self._current_bytes -= self._sizes.pop(key, 0)
+                super().__delitem__(key)
+            # Evita que um único arquivo gigante expulse todo o cache
+            if item_size > max(1024, self.max_bytes // 2):
+                return
+            super().__setitem__(key, value)
+            self._sizes[key] = item_size
+            self._current_bytes += item_size
+            self.move_to_end(key)
+            while len(self) > self.max_items or self._current_bytes > self.max_bytes:
+                old_key, _ = super().popitem(last=False)
+                self._current_bytes -= self._sizes.pop(old_key, 0)
+
+    def pop(self, key: Any, *args: Any) -> Any:
+        with self._lock:
+            if key in self:
+                self._current_bytes -= self._sizes.pop(key, 0)
+            return super().pop(key, *args)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._sizes.clear()
+            self._current_bytes = 0
+            super().clear()
 
 
 def make_cache_segment(value: Any, default: str = "all") -> str:

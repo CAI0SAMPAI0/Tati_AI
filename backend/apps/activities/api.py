@@ -757,9 +757,10 @@ def list_musics(request: HttpRequest, response: HttpResponse):
 import ipaddress
 import socket
 from urllib.parse import urlparse
+from shared.cache import BoundedBytesCache
 
-# Cache em memória para os proxies de imagem das atividades
-_ACTIVITY_IMAGE_CACHE = {}
+# Cache LRU limitado (24 MB / 200 imagens por worker) para evitar crescimento de RAM no proxy de imagens
+_ACTIVITY_IMAGE_CACHE = BoundedBytesCache(max_items=200, max_bytes=24 * 1024 * 1024)
 _ALLOWED_ACTIVITY_DOMAINS = ("test-english.com", "liveworksheets.com")
 
 
@@ -845,8 +846,6 @@ def proxy_activity_image(request: HttpRequest, url: str):
                     "content-type", "image/webp" if "webp" in url else "image/jpeg"
                 )
                 _ACTIVITY_IMAGE_CACHE[url] = (resp.content, ct)
-                if len(_ACTIVITY_IMAGE_CACHE) > 2000:
-                    _ACTIVITY_IMAGE_CACHE.pop(next(iter(_ACTIVITY_IMAGE_CACHE)))
                 return HttpResponse(
                     resp.content,
                     content_type=ct,

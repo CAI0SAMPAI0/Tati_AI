@@ -84,8 +84,10 @@ services:
     command: >
       gunicorn app.asgi:application
       --bind 0.0.0.0:8000
-      --workers 2
+      --workers 1
       --worker-class uvicorn.workers.UvicornWorker
+      --max-requests 1000
+      --max-requests-jitter 150
       --timeout 120
       --graceful-timeout 30
       --keep-alive 5
@@ -158,10 +160,10 @@ services:
       resources:
         limits:
           cpus: "1.5"
-          memory: 1536M
+          memory: 1024M
         reservations:
-          cpus: "0.25"
-          memory: 384M
+          cpus: "0.2"
+          memory: 256M
 
   db:
     image: pgvector/pgvector:pg18

@@ -27,10 +27,12 @@ import tempfile
 import httpx
 from pdf2image import convert_from_path
 from PIL import Image, ImageDraw, ImageFont
+from shared.cache import BoundedBytesCache
 
 PREVIEW_BUCKET = "hub-previews"
 SECURE_BUCKET = "hub-secure-pages"
-_RAW_IMAGE_CACHE: dict[str, bytes] = {}
+# Limite estrito de 20 MB / 60 páginas em RAM por worker (páginas continuam persistidas em disco)
+_RAW_IMAGE_CACHE = BoundedBytesCache(max_items=60, max_bytes=20 * 1024 * 1024)
 
 
 def safe_download_supabase_storage(
