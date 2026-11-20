@@ -262,6 +262,8 @@ services:
       API_URL: "https://${DOMAIN}"
     volumes:
       - tati_ai_media_data:/app/media
+    healthcheck:
+      disable: true
     networks:
       - tati_ai_internal
       - tati_ai_egress
@@ -311,6 +313,8 @@ services:
       REDIS_URL: "redis://redis:6379/0"
       CELERY_BROKER_URL: "redis://redis:6379/0"
       WAHA_API_URL: "http://waha:3000"
+    healthcheck:
+      disable: true
     networks:
       - tati_ai_internal
       - tati_ai_egress

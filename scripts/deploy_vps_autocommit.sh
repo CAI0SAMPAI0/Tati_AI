@@ -59,10 +59,11 @@ for cid in $APP_CONTAINERS; do
 done
 
 # 5. Persiste o código atualizado na imagem local do Swarm para evitar regressão em restarts
+#    (HEALTHCHECK NONE impede que o healthcheck HTTP :8000 do app seja herdado por celery_worker/celery_beat)
 if [ -n "$FIRST_APP" ]; then
     echo "Persistindo código atualizado na imagem local ($CURRENT_IMG e ghcr.io/cai0sampai0/tati_ai:latest)..."
-    docker commit "$FIRST_APP" "$CURRENT_IMG" >/dev/null 2>&1 || true
-    docker commit "$FIRST_APP" "ghcr.io/cai0sampai0/tati_ai:latest" >/dev/null 2>&1 || true
+    docker commit --change 'HEALTHCHECK NONE' "$FIRST_APP" "$CURRENT_IMG" >/dev/null 2>&1 || true
+    docker commit --change 'HEALTHCHECK NONE' "$FIRST_APP" "ghcr.io/cai0sampai0/tati_ai:latest" >/dev/null 2>&1 || true
 fi
 
 # 6. Executa migrações pendentes dentro do primeiro contêiner já atualizado
