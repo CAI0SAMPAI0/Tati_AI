@@ -30,3 +30,10 @@ scrape_configs:
   - job_name: "redis"
     static_configs:
       - targets: ["redis_exporter:9121"]
+
+  - job_name: "tati_ai_app"
+    metrics_path: "/metrics/prometheus"
+    dns_sd_configs:
+      - names: ["tasks.tati_ai_app"]
+        type: "A"
+        port: 8000

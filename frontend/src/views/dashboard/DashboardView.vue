@@ -29,6 +29,7 @@ import CefrSection from '@/components/dashboard/CefrSection.vue';
 import ExamSection from '@/components/dashboard/ExamSection.vue';
 import LearningTrailsSection from '@/components/dashboard/LearningTrailsSection.vue';
 import PremiumSection from '@/components/dashboard/PremiumSection.vue';
+import SystemHealthCard from '@/components/dashboard/SystemHealthCard.vue';
 import { useToast } from '@/composables/useToast';
 import {
   peekActivityCache,
@@ -416,6 +417,9 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
               </span>
             </div>
           </div>
+
+          <!-- System & Infrastructure Health Panel -->
+          <SystemHealthCard />
 
           <!-- Recent Students Table -->
           <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">

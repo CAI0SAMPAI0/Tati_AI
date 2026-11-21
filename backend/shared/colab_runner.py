@@ -337,6 +337,18 @@ class ColabRunner:
             logger.info(
                 f"[ColabRunner] Job '{job_name}' concluído no Colab ({accelerator_label}) em {duration}s."
             )
+            try:
+                from shared.ai_metrics import record_ai_call
+
+                record_ai_call(
+                    feature=f"colab_{job_name}",
+                    provider="google_colab",
+                    model=accelerator_label,
+                    latency_ms=duration * 1000.0,
+                    ok=True,
+                )
+            except Exception:
+                pass
             return ColabJobResult(
                 session_name=session_name,
                 output_path=local_output_path,
@@ -345,6 +357,18 @@ class ColabRunner:
                 accelerator=accelerator_label,
             )
         except ColabUnavailableError as err:
+            try:
+                from shared.ai_metrics import record_ai_call
+
+                record_ai_call(
+                    feature=f"colab_{job_name}",
+                    provider="google_colab",
+                    model=accelerator_label,
+                    latency_ms=(time.monotonic() - started_at) * 1000.0,
+                    ok=False,
+                )
+            except Exception:
+                pass
             if err.is_auth_or_quota:
                 send_colab_telegram_alert(
                     f"Falha de autenticação/cota no job '{job_name}' ({accelerator_label}): {err}\n"
@@ -359,6 +383,90 @@ class ColabRunner:
             if session_created:
                 cls._stop_session_safely(session_name)
             cls._release_lock(lock_token)
+
+    @classmethod
+    def check_health(cls, *, force_refresh: bool = False) -> Dict[str, object]:
+        """
+        Verifica saúde do Google Colab CLI sem provisionar nenhuma VM (zero compute units).
+        Usa cache Redis de 60s para o comando `colab whoami` (ignorado quando `force_refresh=True`).
+        """
+        enabled = cls.is_enabled()
+        binary = cls.cli_binary()
+        auth_args = cls.auth_args()
+        adc_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        adc_exists = bool(adc_path and os.path.isfile(adc_path))
+        lock_active = False
+        try:
+            lock_active = bool(cache.get(COLAB_LOCK_KEY))
+        except Exception:
+            pass
+
+        result: Dict[str, object] = {
+            "enabled": enabled,
+            "available": bool(enabled and binary),
+            "binary": binary or "",
+            "auth_mode": auth_args[1] if len(auth_args) == 2 else "default",
+            "adc_configured": adc_exists,
+            "lock_active": lock_active,
+            "authenticated": False,
+            "email": "",
+            "has_colaboratory_scope": False,
+            "has_drive_scope": False,
+            "error": "",
+        }
+        if not binary:
+            result["error"] = "Binário 'colab' não instalado neste container."
+            return result
+
+        cache_key = "tati:colab:whoami_health"
+        if not force_refresh:
+            try:
+                cached = cache.get(cache_key)
+                if isinstance(cached, dict):
+                    result.update(cached)
+                    return result
+            except Exception:
+                pass
+
+        try:
+            proc = subprocess.run(
+                [binary, *auth_args, "whoami"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            if proc.returncode == 0:
+                email = ""
+                for line in out.splitlines():
+                    if line.lower().startswith("email:"):
+                        email = line.split(":", 1)[1].strip()
+                        break
+                parsed = {
+                    "authenticated": True,
+                    "email": email,
+                    "has_colaboratory_scope": "colaboratory" in out.lower(),
+                    "has_drive_scope": "drive.file" in out.lower() or "auth/drive" in out.lower(),
+                    "error": "",
+                }
+            else:
+                parsed = {
+                    "authenticated": False,
+                    "email": "",
+                    "has_colaboratory_scope": False,
+                    "has_drive_scope": False,
+                    "error": out.strip()[:240],
+                }
+            result.update(parsed)
+            try:
+                cache.set(cache_key, parsed, timeout=60)
+            except Exception:
+                pass
+        except Exception as exc:
+            result["error"] = str(exc)[:240]
+
+        return result
 
 
 def make_job_config_file(work_dir: str, config: dict, filename: str = "job_config.json") -> str:

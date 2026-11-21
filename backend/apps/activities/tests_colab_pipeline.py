@@ -224,6 +224,52 @@ class ColabRunnerTests(SimpleTestCase):
         self.assertIn("boarding pass", prompt2.lower())
         self.assertIn("strictly no text", prompt2.lower())
 
+    def test_ai_metrics_summary_and_prometheus_format(self):
+        from shared.ai_metrics import (
+            AI_METRICS_INDEX_KEY,
+            get_ai_metrics_summary,
+            record_ai_call,
+            render_prometheus_metrics,
+        )
+
+        cache.delete(AI_METRICS_INDEX_KEY)
+        record_ai_call(
+            feature="chat_quick_reply",
+            provider="groq",
+            model="openai/gpt-oss-120b",
+            latency_ms=320.5,
+            input_tokens=100,
+            output_tokens=50,
+            ok=True,
+        )
+        summary = get_ai_metrics_summary()
+        self.assertGreaterEqual(summary["total_calls"], 1)
+        self.assertGreaterEqual(summary["total_tokens"], 150)
+
+        prom_text = render_prometheus_metrics()
+        self.assertIn("tati_ai_llm_calls_total", prom_text)
+        self.assertIn("tati_ai_colab_available", prom_text)
+        self.assertIn("tati_ai_backup_last_success_timestamp", prom_text)
+
+    def test_backup_status_roundtrip(self):
+        from shared.backup_drive import read_backup_status, write_backup_status
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"MEDIA_ROOT": tmp}, clear=False):
+                with self.settings(MEDIA_ROOT=tmp):
+                    write_backup_status(
+                        {
+                            "status": "ok",
+                            "drive_uploaded": True,
+                            "db_size_bytes": 4096,
+                            "completed_at_ts": 1795200000,
+                        }
+                    )
+                    st = read_backup_status()
+                    self.assertEqual(st["status"], "ok")
+                    self.assertTrue(st["drive_uploaded"])
+                    self.assertEqual(st["db_size_bytes"], 4096)
+
     def test_adc_auth_mode_passes_global_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             script_file = os.path.join(tmp, "job.py")

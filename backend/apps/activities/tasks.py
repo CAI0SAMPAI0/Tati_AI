@@ -468,7 +468,11 @@ def sync_hub_materials_task():
             pass
 
 
-@shared_task(name="apps.activities.tasks.sync_single_material_task")
+@shared_task(
+    name="apps.activities.tasks.sync_single_material_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
 def sync_single_material_task(content_id: str, force: bool = True):
     """
     Task assíncrona Celery para sincronizar e renderizar páginas de um único material do Hub
@@ -518,7 +522,11 @@ def sync_single_material_task(content_id: str, force: bool = True):
             pass
 
 
-@shared_task(name="apps.activities.tasks.process_cefr_reference_task")
+@shared_task(
+    name="apps.activities.tasks.process_cefr_reference_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
 def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
     """
     Task assíncrona Celery para extrair texto/OCR e indexar chunks de apostilas CEFR grandes
@@ -721,7 +729,11 @@ def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
             pass
 
 
-@shared_task(name="apps.activities.tasks.reindex_cefr_embeddings_task")
+@shared_task(
+    name="apps.activities.tasks.reindex_cefr_embeddings_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
 def reindex_cefr_embeddings_task(
     only_missing: bool = False,
     reference_id: str | None = None,
@@ -931,7 +943,11 @@ def _build_didactic_flashcard_prompt(card) -> str:
     )
 
 
-@shared_task(name="apps.activities.tasks.generate_flashcard_images_colab_task")
+@shared_task(
+    name="apps.activities.tasks.generate_flashcard_images_colab_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
 def generate_flashcard_images_colab_task(
     card_ids: list[str],
     overwrite: bool = True,

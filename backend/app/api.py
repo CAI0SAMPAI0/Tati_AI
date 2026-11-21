@@ -122,6 +122,21 @@ def metrics(request):
     return {"status": "healthy", "service": "tati-ai-django", "uptime": "ok"}
 
 
+@api.get("/metrics/prometheus", tags=["System"])
+def metrics_prometheus(request):
+    """
+    Endpoint Prometheus text exposition (latência/tokens de IA, Colab CLI e último backup).
+    Consumido pelo Prometheus interno da VPS para painéis no Grafana.
+    """
+    from django.http import HttpResponse
+    from shared.ai_metrics import render_prometheus_metrics
+
+    return HttpResponse(
+        render_prometheus_metrics(),
+        content_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @api.get("/app/version", tags=["System"])
 def app_version(request):
     """

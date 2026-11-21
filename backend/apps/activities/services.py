@@ -2570,12 +2570,23 @@ class SpeechService:
                 audio_bytes = base64.b64decode(raw_b64, validate=True)
                 mime_type = detect_audio_mime_type(audio_bytes)
 
+                import time as _t
+                from shared.ai_metrics import record_ai_call
+
+                _p_t0 = _t.perf_counter()
                 gemini_res = await cls._evaluate_with_gemini_async(
                     audio_bytes=audio_bytes,
                     mime_type=mime_type,
                     target_phrase=target_phrase,
                     accent=accent,
                     mode=mode,
+                )
+                record_ai_call(
+                    feature="pronunciation",
+                    provider="gemini",
+                    model=os.getenv("GEMINI_AUDIO_MODEL", "gemini-2.5-flash"),
+                    latency_ms=(_t.perf_counter() - _p_t0) * 1000.0,
+                    ok=bool(gemini_res),
                 )
 
                 if gemini_res and isinstance(gemini_res, dict):

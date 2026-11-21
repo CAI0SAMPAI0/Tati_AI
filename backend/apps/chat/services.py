@@ -634,12 +634,26 @@ class AIService:
             for g_model in models_to_try:
                 for key in keys:
                     try:
+                        import time as _t
+                        from shared.ai_metrics import record_ai_call
+
+                        _t0 = _t.perf_counter()
                         client = Groq(api_key=key, timeout=10.0)
                         chat_completion = client.chat.completions.create(
                             messages=messages_payload,
                             model=g_model,
                             temperature=0.7,
                             max_tokens=400,
+                        )
+                        usage = getattr(chat_completion, "usage", None)
+                        record_ai_call(
+                            feature="chat_quick_reply",
+                            provider="groq",
+                            model=g_model,
+                            latency_ms=(_t.perf_counter() - _t0) * 1000.0,
+                            input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                            output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                            ok=True,
                         )
                         ans = chat_completion.choices[0].message.content or ""
                         if ans.strip():

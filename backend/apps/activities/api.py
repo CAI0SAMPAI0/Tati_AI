@@ -2783,6 +2783,136 @@ def reset_trimestral_exam(request: HttpRequest):
     return {"success": True, "message": "Exames trimestrais resetados com sucesso para testes."}
 
 
+@activities_router.get("/daily-review", auth=auth_required)
+def get_smart_daily_review(request: HttpRequest, limit: int = 10):
+    """
+    Revisão Diária Inteligente (5 minutos):
+    Combina automaticamente itens prioritários de 3 fontes indexadas para o aluno:
+    1) Flashcards vencidos/difíceis (`user_flashcard_progress`)
+    2) Frases/palavras com menor pontuação recente em `pronunciation_history` (< 80%)
+    3) Vocabulário salvo pendente de revisão em `user_vocabulary`
+    """
+    from django.db.models import Q
+    from django.utils import timezone
+    from .models import Flashcard, PronunciationHistory, UserFlashcardProgress, UserVocabulary
+
+    user = request.auth
+    username = user.username
+    user_id_str = str(user.id)
+    now = timezone.now()
+    cap = max(3, min(20, int(limit or 10)))
+
+    items: list[dict] = []
+    counts = {"flashcards": 0, "pronunciation": 0, "vocabulary": 0}
+
+    # 1. Flashcards vencidos ou marcados como difíceis/errados (até 4 itens)
+    try:
+        due_prog = list(
+            UserFlashcardProgress.objects.filter(
+                Q(user_id=user_id_str) | Q(user_id=username)
+            )
+            .filter(
+                Q(next_review_date__lte=now)
+                | Q(status__in=["wrong", "hard", "again", "review"])
+            )
+            .order_by("next_review_date", "-reviewed_at")[:4]
+        )
+        fc_ids = [p.flashcard_id for p in due_prog if p.flashcard_id]
+        fc_map = {}
+        if fc_ids:
+            valid_uuids = []
+            for fid in fc_ids:
+                try:
+                    valid_uuids.append(uuid.UUID(str(fid)))
+                except (ValueError, TypeError):
+                    pass
+            if valid_uuids:
+                for fc in Flashcard.objects.filter(id__in=valid_uuids):
+                    fc_map[str(fc.id)] = fc
+        for p in due_prog:
+            fc = fc_map.get(str(p.flashcard_id))
+            if not fc:
+                continue
+            items.append(
+                {
+                    "id": f"fc:{fc.id}",
+                    "source": "flashcard",
+                    "prompt": fc.front,
+                    "answer": fc.back or fc.explanation or "",
+                    "image_url": fc.image_url or "",
+                    "level": fc.level,
+                    "topic": fc.topic or "Vocabulary",
+                    "reason": "Due for spaced repetition" if p.next_review_date and p.next_review_date <= now else "Needs reinforcement",
+                }
+            )
+            counts["flashcards"] += 1
+    except Exception as exc:
+        logger.debug(f"[DailyReview] Falha ao buscar flashcards: {exc}")
+
+    # 2. Pronúncias recentes abaixo de 80% (até 3 itens, sem duplicar frase)
+    try:
+        seen_phrases: set[str] = set()
+        low_pron = (
+            PronunciationHistory.objects.filter(username=username, score__lt=80.0)
+            .only("id", "target_phrase", "score", "feedback", "accent", "created_at")
+            .order_by("score", "-created_at")[:12]
+        )
+        for pr in low_pron:
+            phrase = (pr.target_phrase or "").strip()
+            key = phrase.lower()
+            if not phrase or key in seen_phrases:
+                continue
+            seen_phrases.add(key)
+            items.append(
+                {
+                    "id": f"pron:{pr.id}",
+                    "source": "pronunciation",
+                    "prompt": phrase,
+                    "score": round(float(pr.score or 0.0), 1),
+                    "accent": pr.accent or "en-US",
+                    "tip": (pr.feedback or "")[:200],
+                    "reason": f"Last pronunciation score: {round(float(pr.score or 0.0))}%",
+                }
+            )
+            counts["pronunciation"] += 1
+            if counts["pronunciation"] >= 3:
+                break
+    except Exception as exc:
+        logger.debug(f"[DailyReview] Falha ao buscar pronúncias: {exc}")
+
+    # 3. Vocabulário salvo pelo aluno (completa até `cap`)
+    remaining = max(0, cap - len(items))
+    if remaining > 0:
+        try:
+            vocab_qs = (
+                UserVocabulary.objects.filter(username=username)
+                .filter(Q(next_review__isnull=True) | Q(next_review__lte=now) | Q(last_score__lt=4))
+                .order_by("last_score", "next_review", "-created_at")[:remaining]
+            )
+            for v in vocab_qs:
+                items.append(
+                    {
+                        "id": f"vocab:{v.id}",
+                        "source": "vocabulary",
+                        "prompt": v.word,
+                        "answer": v.definition or "",
+                        "example": v.example_sentence or "",
+                        "last_score": int(v.last_score or 0),
+                        "reason": "Saved vocabulary review",
+                    }
+                )
+                counts["vocabulary"] += 1
+        except Exception as exc:
+            logger.debug(f"[DailyReview] Falha ao buscar vocabulário: {exc}")
+
+    return {
+        "estimated_minutes": 5 if items else 0,
+        "total_items": len(items),
+        "counts_by_source": counts,
+        "items": items[:cap],
+    }
+
+
 @exams_router.get("/trimestral/{exam_id}", auth=auth_required)
 @exams_router.get("/exams/trimestral/{exam_id}", auth=auth_required)
 def get_trimestral_exam_detail(request: HttpRequest, exam_id: str):
