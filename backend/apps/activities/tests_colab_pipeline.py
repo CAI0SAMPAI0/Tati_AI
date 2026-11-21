@@ -168,3 +168,39 @@ class ColabRunnerTests(SimpleTestCase):
     def test_bundled_colab_job_scripts_exist(self):
         self.assertTrue(os.path.isfile(get_colab_script_path("hub_render_job.py")))
         self.assertTrue(os.path.isfile(get_colab_script_path("cefr_extract_job.py")))
+
+    def test_adc_auth_mode_passes_global_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script_file = os.path.join(tmp, "job.py")
+            output_file = os.path.join(tmp, "out.tar.gz")
+            with open(script_file, "w", encoding="utf-8") as f:
+                f.write("print('ok')")
+
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                if "download" in cmd:
+                    with open(output_file, "wb") as out_f:
+                        out_f.write(b"ok")
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+            with patch.dict(
+                os.environ,
+                {"COLAB_CLI_ENABLED": "true", "COLAB_AUTH_MODE": "adc"},
+                clear=False,
+            ):
+                with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
+                    with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
+                        ColabRunner.run_ephemeral_job(
+                            job_name="adc-test",
+                            script_path=script_file,
+                            uploads={},
+                            remote_output_path="/content/out.tar.gz",
+                            local_output_path=output_file,
+                        )
+
+            self.assertEqual(len(calls), 4)  # new, exec, download, stop
+            for cmd in calls:
+                self.assertEqual(cmd[1:3], ["--auth", "adc"])
+            self.assertEqual([c[3] for c in calls], ["new", "exec", "download", "stop"])

@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DJANGO_SETTINGS_MODULE=app.settings.production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
-# Dependencias nativas para PostgreSQL, FFmpeg (audio), LibreOffice/Poppler (Hub WebP)
+# Dependencias nativas para PostgreSQL, FFmpeg (audio), LibreOffice/Poppler (Hub WebP), OpenSSH (Google Colab CLI)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     gcc \
@@ -17,12 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libreoffice \
     poppler-utils \
+    openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Instala dependencias Python aproveitando cache de camadas do Docker
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir google-colab-cli \
     && playwright install --with-deps chromium \
     && chmod -R 755 /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
@@ -33,7 +35,7 @@ COPY backend/ ./
 # Garante quebras de linha LF (Unix) e permissao de execucao nos entrypoints
 RUN sed -i 's/\r$//' /app/entrypoint.sh /app/worker-entrypoint.sh \
     && chmod +x /app/entrypoint.sh /app/worker-entrypoint.sh \
-    && mkdir -p /app/media /app/staticfiles
+    && mkdir -p /app/media /app/staticfiles /root/.config/colab-cli /root/.ssh
 
 EXPOSE 8000
 

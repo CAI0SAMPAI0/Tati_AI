@@ -149,6 +149,21 @@ class ColabRunner:
         combined = f"{stderr}\n{stdout}".lower()
         return any(marker in combined for marker in _AUTH_OR_QUOTA_MARKERS)
 
+    @staticmethod
+    def auth_args() -> List[str]:
+        """
+        Retorna flags globais de autenticação para `colab` (`--auth adc` ou `--auth oauth2`).
+        Em servidores headless (Docker/VPS), `--auth adc` usa `GOOGLE_APPLICATION_CREDENTIALS`
+        sem depender de navegador local ou keyring gráfico.
+        """
+        mode = os.getenv("COLAB_AUTH_MODE", "").strip().lower()
+        if mode in ("adc", "oauth2"):
+            return ["--auth", mode]
+        adc_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        if adc_path and os.path.isfile(adc_path):
+            return ["--auth", "adc"]
+        return []
+
     @classmethod
     def _run_cmd(
         cls,
@@ -161,7 +176,7 @@ class ColabRunner:
         if not cli:
             raise ColabUnavailableError("Binário 'colab' não instalado.")
 
-        cmd = [cli, *args]
+        cmd = [cli, *cls.auth_args(), *args]
         logger.info(f"[ColabRunner] Executando etapa '{step_name}': {' '.join(cmd)}")
         try:
             proc = subprocess.run(
@@ -196,7 +211,7 @@ class ColabRunner:
             return
         try:
             proc = subprocess.run(
-                [cli, "stop", "-s", session_name],
+                [cli, *cls.auth_args(), "stop", "-s", session_name],
                 capture_output=True,
                 text=True,
                 timeout=45,
@@ -333,7 +348,7 @@ class ColabRunner:
             if err.is_auth_or_quota:
                 send_colab_telegram_alert(
                     f"Falha de autenticação/cota no job '{job_name}' ({accelerator_label}): {err}\n"
-                    "Verifique o token OAuth com `colab auth` na VPS ou seu saldo de unidades."
+                    "Verifique as credenciais ADC com `colab --auth adc whoami` na VPS ou seu saldo de unidades."
                 )
             else:
                 send_colab_telegram_alert(
