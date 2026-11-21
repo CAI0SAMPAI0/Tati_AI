@@ -34,10 +34,12 @@ import { useToast } from '@/composables/useToast';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { peekActivityCache, setActivityCache, removeActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import { getSemanticDistractors } from '@/utils/flashcardDistractors';
+import { generateFlashcardImagesViaColab } from '@/utils/colabFlashcardImages';
 
 export interface Flashcard {
   front: string;
   image_url?: string;
+  image_prompt?: string;
   back?: string;
   options?: string[];
   distractors?: [string, string, string];
@@ -79,6 +81,8 @@ const activeStep = ref<1 | 2>(1);
 const isSaving = ref(false);
 const isGenerating = ref(false);
 const showAiGen = ref(false);
+const generatingColabCardMap = ref<Record<number, boolean>>({});
+const isGeneratingAllColabImages = ref(false);
 
 const formData = ref<{
   title: string;
@@ -235,6 +239,7 @@ function handleOpenEdit(deck: FlashcardDeck) {
     flashcards: rawCards.map((c: any) => ({
       front: c.front || '',
       image_url: c.image_url || '',
+      image_prompt: c.image_prompt || '',
       distractors: buildCardDistractors(c, rawCards, deck.title || ''),
       ...(c.back ? { back: c.back } : {}),
     })),
@@ -253,7 +258,79 @@ function handleToggleLevel(code: string) {
 }
 
 function handleAddCard() {
-  formData.value.flashcards.push({ front: '', image_url: '', distractors: ['', '', ''] });
+  formData.value.flashcards.push({ front: '', image_url: '', image_prompt: '', distractors: ['', '', ''] });
+}
+
+async function handleGenerateCardImageColab(index: number) {
+  const card = formData.value.flashcards[index];
+  if (!card) return;
+  const prompt = (card.image_prompt || '').trim();
+  const front = (card.front || '').trim();
+  if (!prompt && !front) {
+    toast.error('Enter the card front word or an image prompt first.');
+    return;
+  }
+  generatingColabCardMap.value[index] = true;
+  toast.info('Generating photo on Colab GPU T4 (~40–60s on cold boot)...');
+  try {
+    const res = await generateFlashcardImagesViaColab([
+      {
+        key: String(index),
+        prompt,
+        front,
+        back: card.back || '',
+        topic: formData.value.title || '',
+      },
+    ]);
+    const url = res.results?.[String(index)];
+    if (url) {
+      card.image_url = url;
+      toast.success(`Photo generated on Colab GPU for "${front || 'card'}"!`);
+    } else {
+      toast.error('Colab GPU finished without returning an image URL.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Failed to generate image on Colab GPU.');
+  } finally {
+    generatingColabCardMap.value[index] = false;
+  }
+}
+
+async function handleGenerateAllDeckImagesColab() {
+  const validItems = formData.value.flashcards
+    .map((card, idx) => ({
+      key: String(idx),
+      prompt: (card.image_prompt || '').trim(),
+      front: (card.front || '').trim(),
+      back: card.back || '',
+      topic: formData.value.title || '',
+    }))
+    .filter((it) => Boolean(it.prompt || it.front));
+
+  if (validItems.length === 0) {
+    toast.error('Add at least one card with a front word or prompt.');
+    return;
+  }
+
+  isGeneratingAllColabImages.value = true;
+  toast.info(`Generating ${validItems.length} photo(s) in batch on Colab GPU T4...`);
+  try {
+    const res = await generateFlashcardImagesViaColab(validItems);
+    const urls = res.results || {};
+    let updated = 0;
+    for (const [k, url] of Object.entries(urls)) {
+      const idx = Number(k);
+      if (!isNaN(idx) && formData.value.flashcards[idx] && url) {
+        formData.value.flashcards[idx].image_url = url;
+        updated++;
+      }
+    }
+    toast.success(`Colab GPU generated ${updated}/${validItems.length} flashcard photo(s)!`);
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Failed to generate deck images on Colab GPU.');
+  } finally {
+    isGeneratingAllColabImages.value = false;
+  }
 }
 
 function handleRemoveCard(index: number) {
@@ -279,6 +356,7 @@ async function handleGenerateAI() {
       formData.value.flashcards = cards.map((c: any) => ({
         front: c.front || '',
         image_url: c.image_url || '',
+        image_prompt: c.image_prompt || '',
         distractors: buildCardDistractors(c, cards, formData.value.ai_theme),
       }));
       if (!formData.value.title) {
@@ -860,16 +938,29 @@ onUnmounted(() => {
 
           <!-- STEP 2: CARDS EDITOR -->
           <div v-else-if="activeStep === 2" class="space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-xs font-bold text-text">Cards in this deck ({{ formData.flashcards.length }})</span>
-              <button
-                type="button"
-                @click="handleAddCard"
-                class="px-3 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                <Plus class="w-3.5 h-3.5" />
-                <span>Add Card</span>
-              </button>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  @click="handleGenerateAllDeckImagesColab"
+                  :disabled="isGeneratingAllColabImages || formData.flashcards.length === 0"
+                  class="px-3 py-1.5 rounded-xl bg-primary text-white hover:bg-primary-hover text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shadow-xs"
+                  title="Generate photos for all cards in 1 single Colab GPU T4 run"
+                >
+                  <RotateCw v-if="isGeneratingAllColabImages" class="w-3.5 h-3.5 animate-spin" />
+                  <Sparkles v-else class="w-3.5 h-3.5" />
+                  <span>{{ isGeneratingAllColabImages ? 'Generating on GPU...' : 'Generate All Photos (Colab GPU)' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="handleAddCard"
+                  class="px-3 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                  <span>Add Card</span>
+                </button>
+              </div>
             </div>
 
             <div class="space-y-3">
@@ -945,9 +1036,9 @@ onUnmounted(() => {
 
                   <div>
                     <label class="block text-[0.65rem] font-bold text-text-muted uppercase mb-1">
-                      Back (Image URL or Upload) (Optional)
+                      Back (Image URL, Upload or Generate via Colab GPU)
                     </label>
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-2">
                       <ImageIcon class="w-4 h-4 text-text-subtle shrink-0" />
                       <input
                         v-model="card.image_url"
@@ -960,6 +1051,25 @@ onUnmounted(() => {
                         <span>Upload</span>
                         <input type="file" accept="image/*" class="hidden" @change="handleUploadCardImage(idx, $event)" />
                       </label>
+                    </div>
+                    <!-- Custom Colab GPU Prompt Row -->
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mt-2">
+                      <input
+                        v-model="card.image_prompt"
+                        type="text"
+                        :placeholder="`Colab GPU prompt (optional — defaults to '${card.front || 'card front'}')`"
+                        class="flex-1 px-3 py-1.5 rounded-xl bg-surface border border-primary/25 text-xs text-text outline-none focus:border-primary"
+                      />
+                      <button
+                        type="button"
+                        @click="handleGenerateCardImageColab(idx)"
+                        :disabled="generatingColabCardMap[idx] || isGeneratingAllColabImages"
+                        class="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        <RotateCw v-if="generatingColabCardMap[idx]" class="w-3.5 h-3.5 animate-spin" />
+                        <Sparkles v-else class="w-3.5 h-3.5" />
+                        <span>{{ generatingColabCardMap[idx] ? 'Generating...' : 'Colab GPU' }}</span>
+                      </button>
                     </div>
                   </div>
                 </div>

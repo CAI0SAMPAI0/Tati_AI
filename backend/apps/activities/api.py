@@ -1131,6 +1131,118 @@ class GenerateAiImagePayload(Schema):
     back: Optional[str] = None
     topic: Optional[str] = None
     explanation: Optional[str] = None
+    card_id: Optional[str] = None
+
+
+class ColabCustomImageItem(Schema):
+    key: Optional[str] = None
+    prompt: Optional[str] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    topic: Optional[str] = None
+    card_id: Optional[str] = None
+
+
+class ColabCustomImagePayload(Schema):
+    prompt: Optional[str] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    topic: Optional[str] = None
+    card_id: Optional[str] = None
+    items: Optional[List[ColabCustomImageItem]] = None
+
+
+@flashcard_assets_router.post("/ai-image/colab", auth=auth_required)
+def enqueue_colab_manual_flashcard_images(
+    request: HttpRequest,
+    payload: ColabCustomImagePayload,
+):
+    """
+    Gera 1 imagem (a partir de um prompt manual) ou um lote inteiro de cards de um deck
+    no Google Colab GPU T4 (SDXL-Turbo) de forma assíncrona via Celery.
+    Retorna `job_id` imediato para polling em `GET /flashcard-assets/ai-image/colab/{job_id}`.
+    """
+    require_teacher(request.auth)
+    from django.core.cache import cache
+    from .tasks import generate_custom_flashcard_images_colab_task
+    from shared.colab_runner import ColabRunner
+
+    if not ColabRunner.is_available():
+        raise HttpError(
+            503,
+            "Google Colab CLI não está ativo no servidor. Ative COLAB_CLI_ENABLED=true na VPS.",
+        )
+
+    items_list: list[dict] = []
+    if payload.items:
+        for idx, it in enumerate(payload.items[:40]):
+            if not (it.prompt or it.front):
+                continue
+            items_list.append(
+                {
+                    "key": str(it.key if it.key is not None else idx),
+                    "prompt": (it.prompt or "").strip(),
+                    "front": (it.front or "").strip(),
+                    "back": (it.back or "").strip(),
+                    "topic": (it.topic or "").strip(),
+                    "card_id": (it.card_id or "").strip(),
+                }
+            )
+    elif payload.prompt or payload.front:
+        items_list.append(
+            {
+                "key": "0",
+                "prompt": (payload.prompt or "").strip(),
+                "front": (payload.front or "").strip(),
+                "back": (payload.back or "").strip(),
+                "topic": (payload.topic or "").strip(),
+                "card_id": (payload.card_id or "").strip(),
+            }
+        )
+
+    if not items_list:
+        raise HttpError(400, "Informe o prompt ou o texto da frente do card.")
+
+    job_id = uuid.uuid4().hex
+    cache.set(
+        f"tati:colab:fc_img_job:{job_id}",
+        {"status": "processing", "total": len(items_list), "results": {}},
+        timeout=1800,
+    )
+
+    dispatched_via = "celery"
+    try:
+        generate_custom_flashcard_images_colab_task.delay(job_id=job_id, items=items_list)
+    except Exception as q_err:
+        logger.warning(f"[Colab Manual Img] Broker Celery indisponível ({q_err}); usando thread local.")
+        import threading
+
+        dispatched_via = "thread"
+        threading.Thread(
+            target=generate_custom_flashcard_images_colab_task,
+            kwargs={"job_id": job_id, "items": items_list},
+            daemon=True,
+        ).start()
+
+    return {
+        "success": True,
+        "job_id": job_id,
+        "status": "processing",
+        "total": len(items_list),
+        "dispatched_via": dispatched_via,
+    }
+
+
+@flashcard_assets_router.get("/ai-image/colab/{job_id}", auth=auth_required)
+def get_colab_manual_flashcard_image_status(request: HttpRequest, job_id: str):
+    """Consulta o status de um job de geração manual de imagens de flashcards no Colab GPU."""
+    require_teacher(request.auth)
+    from django.core.cache import cache
+
+    data = cache.get(f"tati:colab:fc_img_job:{job_id}")
+    if not isinstance(data, dict):
+        raise HttpError(404, "Job de geração de imagem não encontrado ou expirado.")
+    return data
 
 
 @flashcard_assets_router.post("/upload-image-from-url", auth=auth_required)
@@ -1902,6 +2014,13 @@ def generate_cefr_flashcards(
     if sub_items:
         topic_context = {"topic": topic, "items": sub_items}
 
+    use_colab_raw = body_data.get("use_colab_images", True)
+    use_colab_images = (
+        use_colab_raw
+        if isinstance(use_colab_raw, bool)
+        else str(use_colab_raw).strip().lower() not in ("false", "0", "no")
+    )
+
     cards = CEFRGeneratorService.generate_flashcards(
         level=level,
         topic=topic,
@@ -1909,12 +2028,25 @@ def generate_cefr_flashcards(
         title=title,
         reference_ids=reference_ids,
         topic_context=topic_context,
+        use_colab_images=use_colab_images,
     )
-    _broadcast_cefr_content_updated("flashcards_generated", {"cards_generated": len(cards), "level": level, "topic": title or topic})
+    from shared.colab_runner import ColabRunner
+
+    colab_queued = bool(cards and use_colab_images and ColabRunner.is_available())
+    _broadcast_cefr_content_updated(
+        "flashcards_generated",
+        {
+            "cards_generated": len(cards),
+            "level": level,
+            "topic": title or topic,
+            "colab_images_queued": colab_queued,
+        },
+    )
     return {
         "success": True,
         "task_id": str(uuid.uuid4()),
         "cards_generated": len(cards),
+        "colab_images_queued": colab_queued,
     }
 
 

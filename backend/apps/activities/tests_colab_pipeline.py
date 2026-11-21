@@ -270,6 +270,56 @@ class ColabRunnerTests(SimpleTestCase):
                     self.assertTrue(st["drive_uploaded"])
                     self.assertEqual(st["db_size_bytes"], 4096)
 
+    def test_custom_colab_prompt_and_manual_batch_task(self):
+        import io
+        import tarfile
+        from PIL import Image
+        from apps.activities.tasks import (
+            _build_custom_colab_prompt,
+            generate_custom_flashcard_images_colab_task,
+        )
+
+        p_custom = _build_custom_colab_prompt(custom_prompt="A smiling barista handing a cappuccino", front="Barista")
+        self.assertIn("smiling barista", p_custom)
+        self.assertIn("strictly no text", p_custom.lower())
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (100, 180, 220)).save(buf, format="WEBP", quality=75)
+        webp_bytes = buf.getvalue()
+
+        def fake_colab_job(**kwargs):
+            import json as _json
+            prompts_path = next(iter(kwargs["uploads"].keys()))
+            with open(prompts_path, "r", encoding="utf-8") as f:
+                data = _json.load(f)
+            out_tar = kwargs["local_output_path"]
+            with tarfile.open(out_tar, "w:gz") as tar:
+                for it in data["items"]:
+                    info = tarfile.TarInfo(name=f"{it['id']}.webp")
+                    info.size = len(webp_bytes)
+                    tar.addfile(info, io.BytesIO(webp_bytes))
+            return MagicMock()
+
+        job_id = "manualjob12345"
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.settings(MEDIA_ROOT=tmp):
+                with patch("shared.colab_runner.ColabRunner.is_available", return_value=True):
+                    with patch("shared.colab_runner.ColabRunner.run_ephemeral_job", side_effect=fake_colab_job):
+                        with patch.dict(os.environ, {"CLOUDINARY_URL": "", "CLOUDINARY_CLOUD_NAME": "", "API_URL": "https://api.test"}, clear=False):
+                            res = generate_custom_flashcard_images_colab_task(
+                                job_id=job_id,
+                                items=[
+                                    {"key": "0", "prompt": "Red London double-decker bus", "front": "Bus"},
+                                    {"key": "1", "prompt": "", "front": "Airport"},
+                                ],
+                            )
+            self.assertTrue(res["success"])
+            self.assertEqual(res["updated"], 2)
+            cached = cache.get(f"tati:colab:fc_img_job:{job_id}")
+            self.assertEqual(cached["status"], "ready")
+            self.assertTrue(cached["results"]["0"].startswith("https://api.test/media/flashcard_images/"))
+            self.assertTrue(cached["results"]["1"].startswith("https://api.test/media/flashcard_images/"))
+
     def test_adc_auth_mode_passes_global_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             script_file = os.path.join(tmp, "job.py")

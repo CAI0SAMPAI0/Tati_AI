@@ -36,6 +36,7 @@ import { useToast } from '@/composables/useToast';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { peekActivityCache, setActivityCache, removeActivityCache, TTL_30_DAYS_MS } from '@/utils/activityCache';
 import { getSemanticDistractors } from '@/utils/flashcardDistractors';
+import { generateFlashcardImagesViaColab } from '@/utils/colabFlashcardImages';
 
 interface CefrReference {
   id: string;
@@ -117,7 +118,10 @@ const genTopic = ref('');
 const genCardCount = ref(10);
 const simulationCount = ref(1);
 const isGeneratingFlashcards = ref(false);
+const useColabImages = ref(true);
 const isGeneratingSimulations = ref(false);
+const generatingModalColabMap = ref<Record<number, boolean>>({});
+const isGeneratingModalAllColab = ref(false);
 const extractingTopics = ref(false);
 const extractedTopics = ref<any[]>([]);
 const showTopicSelector = ref(false);
@@ -643,6 +647,7 @@ async function handleGenerateFlashcards() {
     level: defaultLevel.value,
     topic: genTopic.value.trim(),
     count: genCardCount.value,
+    use_colab_images: useColabImages.value,
   };
   if (effectiveTitle) payload.title = effectiveTitle;
   if (selectedRefIds.value.length > 0) payload.reference_ids = selectedRefIds.value;
@@ -654,8 +659,12 @@ async function handleGenerateFlashcards() {
       topic: genTopic.value.trim(),
       count: String(genCardCount.value),
     }).toString();
-    await apiPost(`/cefr/admin/generate-flashcards?${query}`, payload, { timeoutMs: 90000 });
-    toast.success('Flashcards generated! Check AI Curator tab.');
+    const res = await apiPost<any>(`/cefr/admin/generate-flashcards?${query}`, payload, { timeoutMs: 90000 });
+    toast.success(
+      res?.colab_images_queued
+        ? 'Flashcards generated! Colab GPU T4 is creating custom photos in background.'
+        : 'Flashcards generated! Check AI Curator tab.'
+    );
     await fetchGeneratedContent(true, true);
     activeMainTab.value = 'curator';
     activeCuratorTab.value = 'flashcards';
@@ -897,6 +906,7 @@ function handleOpenEditFlashcardGroup(group: any, initialStep: 1 | 2 = 1) {
         front: c.front || '',
         back: c.back || '',
         image_url: c.image_url || '',
+        image_prompt: '',
         explanation: c.explanation || '',
         distractors,
         options: [c.front || '', ...distractors],
@@ -922,6 +932,81 @@ function handleAddCardToEditForm() {
 
 function handleRemoveCardFromEditForm(idx: number) {
   editForm.value.cards.splice(idx, 1);
+}
+
+async function handleGenerateCefrCardImageColab(idx: number) {
+  const card = editForm.value?.cards?.[idx];
+  if (!card) return;
+  const prompt = String(card.image_prompt || '').trim();
+  const front = String(card.front || '').trim();
+  if (!prompt && !front) {
+    toast.error('Enter the card front word or a custom image prompt first.');
+    return;
+  }
+  generatingModalColabMap.value[idx] = true;
+  toast.info('Generating photo on Colab GPU T4 (~40–60s on cold boot)...');
+  try {
+    const res = await generateFlashcardImagesViaColab([
+      {
+        key: String(idx),
+        prompt,
+        front,
+        back: card.back || '',
+        topic: editForm.value?.topic || '',
+        card_id: card.id ? String(card.id) : undefined,
+      },
+    ]);
+    const url = res.results?.[String(idx)];
+    if (url) {
+      card.image_url = url;
+      toast.success(`Photo generated on Colab GPU for "${front || 'card'}"!`);
+    } else {
+      toast.error('Colab GPU finished without returning an image URL.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Failed to generate photo on Colab GPU.');
+  } finally {
+    generatingModalColabMap.value[idx] = false;
+  }
+}
+
+async function handleGenerateAllCefrModalImagesColab() {
+  const cards = editForm.value?.cards || [];
+  const validItems = cards
+    .map((card: any, idx: number) => ({
+      key: String(idx),
+      prompt: String(card.image_prompt || '').trim(),
+      front: String(card.front || '').trim(),
+      back: card.back || '',
+      topic: editForm.value?.topic || '',
+      card_id: card.id ? String(card.id) : undefined,
+    }))
+    .filter((it: any) => Boolean(it.prompt || it.front));
+
+  if (validItems.length === 0) {
+    toast.error('Add at least one card with a front word or prompt.');
+    return;
+  }
+
+  isGeneratingModalAllColab.value = true;
+  toast.info(`Generating ${validItems.length} photo(s) in batch on Colab GPU T4...`);
+  try {
+    const res = await generateFlashcardImagesViaColab(validItems);
+    const urls = res.results || {};
+    let updated = 0;
+    for (const [k, url] of Object.entries(urls)) {
+      const idx = Number(k);
+      if (!isNaN(idx) && editForm.value?.cards?.[idx] && url) {
+        editForm.value.cards[idx].image_url = url;
+        updated++;
+      }
+    }
+    toast.success(`Colab GPU generated ${updated}/${validItems.length} flashcard photo(s)!`);
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Failed to generate photos on Colab GPU.');
+  } finally {
+    isGeneratingModalAllColab.value = false;
+  }
 }
 
 function handleOpenEditSimulation(sim: any) {
@@ -1671,6 +1756,11 @@ onUnmounted(() => {
                 {{ Math.min(25, Math.max(5, manualTopicContext.items.length)) }} Cards (Selected Words)
               </option>
             </select>
+
+            <label class="inline-flex items-center gap-2 text-xs font-semibold text-text cursor-pointer select-none ml-1">
+              <input v-model="useColabImages" type="checkbox" class="h-4 w-4 rounded accent-primary cursor-pointer" />
+              <span>Generate photos on Colab GPU</span>
+            </label>
           </div>
 
           <div class="flex items-center gap-3">
@@ -2125,13 +2215,25 @@ onUnmounted(() => {
             </div>
 
             <div v-else class="space-y-4">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-bold text-text">Cards in Deck ({{ (editForm.cards || []).length }})</span>
-                <button type="button" @click="handleAddCardToEditForm"
-                  class="px-3 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold flex items-center gap-1 cursor-pointer">
-                  <Plus class="w-3.5 h-3.5" />
-                  <span>Add Card</span>
-                </button>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    @click="handleGenerateAllCefrModalImagesColab"
+                    :disabled="isGeneratingModalAllColab || !(editForm.cards || []).length"
+                    class="px-3 py-1.5 rounded-xl bg-primary text-white hover:bg-primary-hover text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+                    title="Generate photos for all cards in this deck in 1 single Colab GPU T4 run">
+                    <RotateCw v-if="isGeneratingModalAllColab" class="w-3.5 h-3.5 animate-spin" />
+                    <Sparkles v-else class="w-3.5 h-3.5" />
+                    <span>{{ isGeneratingModalAllColab ? 'Generating on GPU...' : 'Generate All Photos (Colab GPU)' }}</span>
+                  </button>
+                  <button type="button" @click="handleAddCardToEditForm"
+                    class="px-3 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold flex items-center gap-1 cursor-pointer">
+                    <Plus class="w-3.5 h-3.5" />
+                    <span>Add Card</span>
+                  </button>
+                </div>
               </div>
 
               <div v-for="(c, idx) in editForm.cards" :key="idx"
@@ -2156,6 +2258,33 @@ onUnmounted(() => {
                     <input v-model="c.image_url" type="text" placeholder="https://..."
                       class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text outline-none focus:border-primary" />
                   </div>
+                </div>
+
+                <!-- Custom Colab GPU Prompt Row + Preview -->
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    v-model="c.image_prompt"
+                    type="text"
+                    :placeholder="`Colab GPU prompt (optional — defaults to '${c.front || 'card front'}')`"
+                    class="flex-1 px-3 py-1.5 rounded-xl bg-surface border border-primary/25 text-xs text-text outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    @click="handleGenerateCefrCardImageColab(Number(idx))"
+                    :disabled="generatingModalColabMap[Number(idx)] || isGeneratingModalAllColab"
+                    class="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <RotateCw v-if="generatingModalColabMap[Number(idx)]" class="w-3.5 h-3.5 animate-spin" />
+                    <Sparkles v-else class="w-3.5 h-3.5" />
+                    <span>{{ generatingModalColabMap[Number(idx)] ? 'Generating...' : 'Colab GPU' }}</span>
+                  </button>
+                </div>
+
+                <div
+                  v-if="c.image_url"
+                  class="w-24 h-16 rounded-xl overflow-hidden border border-border bg-surface shrink-0"
+                >
+                  <img :src="c.image_url" alt="Card preview" class="w-full h-full object-cover" referrerpolicy="no-referrer" />
                 </div>
 
                 <!-- 3 Incorrect Options (Distractors) -->

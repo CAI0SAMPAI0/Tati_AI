@@ -154,6 +154,7 @@ class CEFRGeneratorService:
         title: Optional[str] = None,
         reference_ids: Optional[str] = None,
         topic_context: Optional[Dict[str, Any]] = None,
+        use_colab_images: Optional[bool] = None,
     ) -> List[Flashcard]:
         """
         Gera flashcards pedagógicos reais utilizando LLM e salva na tabela cefr_flashcards.
@@ -371,6 +372,7 @@ Return ONLY a JSON object:
                 resolved_urls = list(executor.map(_resolve_card_img, selected_cards))
 
         created = []
+        prompts_by_id: Dict[str, str] = {}
         fallback_distractor_pool = [
             "Sunny", "Cloudy", "Airport", "Restaurant", "Kitchen", "Living room",
             "Doctor", "Engineer", "Jacket", "Breakfast", "Coffee", "Mountain",
@@ -407,6 +409,46 @@ Return ONLY a JSON object:
                     },
                 )
                 created.append(fc)
+                visual_prompt = (c.get("image_prompt") or "").strip()
+                if visual_prompt:
+                    prompts_by_id[str(fc.id)] = visual_prompt
+
+        # Dispara automaticamente a geração em lote no Google Colab GPU T4 (SDXL-Turbo)
+        # tanto nos agendamentos (Cron) quanto em "Generate Content from References"
+        if created and use_colab_images is not False:
+            try:
+                from shared.colab_runner import ColabRunner
+
+                if ColabRunner.is_available():
+                    from .tasks import generate_flashcard_images_colab_task
+
+                    card_ids = [str(fc.id) for fc in created]
+                    try:
+                        generate_flashcard_images_colab_task.delay(
+                            card_ids=card_ids,
+                            overwrite=True,
+                            prompts_by_id=prompts_by_id,
+                        )
+                        logger.info(
+                            f"[CEFR Generator] Enfileiradas {len(card_ids)} fotos de flashcards no Colab GPU T4 ('{deck_title}')."
+                        )
+                    except Exception as q_err:
+                        logger.warning(
+                            f"[CEFR Generator] Broker Celery indisponível ao enfileirar fotos Colab ({q_err}); usando thread local."
+                        )
+                        import threading
+
+                        threading.Thread(
+                            target=generate_flashcard_images_colab_task,
+                            kwargs={
+                                "card_ids": card_ids,
+                                "overwrite": True,
+                                "prompts_by_id": prompts_by_id,
+                            },
+                            daemon=True,
+                        ).start()
+            except Exception as colab_err:
+                logger.debug(f"[CEFR Generator] Enfileiramento Colab ignorado: {colab_err}")
 
         logger.info(
             f"[CEFR Generator] Criados/Atualizados {len(created)} flashcards únicos para o baralho '{deck_title}' ({lvl})."

@@ -923,7 +923,31 @@ def _build_didactic_flashcard_prompt(card) -> str:
     term = (getattr(card, "front", "") or "").strip()
     back = (getattr(card, "back", "") or "").strip()
     topic = (getattr(card, "topic", "") or "").strip()
-    clean_lower = f"{term} {back} {topic}".lower()
+    return _build_custom_colab_prompt(custom_prompt="", front=term, back=back, topic=topic)
+
+
+def _build_custom_colab_prompt(
+    *,
+    custom_prompt: str = "",
+    front: str = "",
+    back: str = "",
+    topic: str = "",
+) -> str:
+    """
+    Constrói prompt final para o SDXL-Turbo no Colab GPU:
+    - Se o usuário (ou o LLM) forneceu um `custom_prompt`, respeita o conteúdo pedido e garante
+      instruções de clareza pedagógica + proibição de texto na imagem.
+    - Caso contrário, compõe automaticamente a partir de `front` + `topic` (com salvaguarda de alimentação).
+    """
+    raw_custom = (custom_prompt or "").strip()
+    term = (front or "").strip()
+    clean_lower = f"{raw_custom} {term} {back} {topic}".lower()
+
+    if raw_custom:
+        suffix = ""
+        if "no text" not in raw_custom.lower() and "sem texto" not in raw_custom.lower():
+            suffix = ", clean bright realistic educational photograph, sharp focus, strictly no text, no letters, no watermark"
+        return f"{raw_custom}{suffix}"
 
     is_food = any(
         k in clean_lower
@@ -943,6 +967,47 @@ def _build_didactic_flashcard_prompt(card) -> str:
     )
 
 
+def _persist_colab_generated_webp(
+    *,
+    file_id: str,
+    img_bytes: bytes,
+    version_ts: int,
+) -> str:
+    """Salva WebP gerado no Colab em MEDIA_ROOT/flashcard_images/ e opcionalmente envia para Cloudinary."""
+    media_root = getattr(settings, "MEDIA_ROOT", "/app/media")
+    dest_dir = os.path.join(media_root, "flashcard_images")
+    os.makedirs(dest_dir, exist_ok=True)
+
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", str(file_id))[:80]
+    filename = f"{safe_id}.webp"
+    local_out = os.path.join(dest_dir, filename)
+    with open(local_out, "wb") as out_f:
+        out_f.write(img_bytes)
+
+    api_base = (os.getenv("API_URL") or "").strip().rstrip("/")
+    final_url = (
+        f"{api_base}/media/flashcard_images/{filename}?v={version_ts}"
+        if api_base
+        else f"/media/flashcard_images/{filename}?v={version_ts}"
+    )
+
+    use_cloudinary = bool(
+        os.getenv("CLOUDINARY_URL")
+        or (os.getenv("CLOUDINARY_CLOUD_NAME") and os.getenv("CLOUDINARY_API_KEY"))
+    )
+    if use_cloudinary:
+        try:
+            from .assets_service import CloudinaryService
+
+            cdn_url = CloudinaryService.upload_file(img_bytes, f"colab_fc_{safe_id}.webp")
+            if cdn_url:
+                final_url = cdn_url
+        except Exception as cdn_err:
+            logger.debug(f"[Colab Flashcard Img] Cloudinary opcional falhou ({cdn_err}); usando /media/.")
+
+    return final_url
+
+
 @shared_task(
     name="apps.activities.tasks.generate_flashcard_images_colab_task",
     soft_time_limit=1080,
@@ -951,6 +1016,7 @@ def _build_didactic_flashcard_prompt(card) -> str:
 def generate_flashcard_images_colab_task(
     card_ids: list[str],
     overwrite: bool = True,
+    prompts_by_id: dict[str, str] | None = None,
 ):
     """
     Gera imagens didáticas padronizadas (sem texto) em lote para flashcards selecionados
@@ -984,13 +1050,26 @@ def generate_flashcard_images_colab_task(
             "error": "Google Colab CLI não está habilitado/disponível neste ambiente.",
         }
 
+    custom_prompts = prompts_by_id or {}
     work_dir = tempfile.mkdtemp(prefix="tati_fc_img_")
     try:
-        prompt_items = [
-            {"id": str(c.id), "prompt": _build_didactic_flashcard_prompt(c)}
-            for c in cards
-            if (c.front or "").strip()
-        ]
+        prompt_items = []
+        for c in cards:
+            cid = str(c.id)
+            custom_p = str(custom_prompts.get(cid) or "").strip()
+            if not custom_p and not (c.front or "").strip():
+                continue
+            prompt_items.append(
+                {
+                    "id": cid,
+                    "prompt": _build_custom_colab_prompt(
+                        custom_prompt=custom_p,
+                        front=getattr(c, "front", "") or "",
+                        back=getattr(c, "back", "") or "",
+                        topic=getattr(c, "topic", "") or "",
+                    ),
+                }
+            )
         if not prompt_items:
             return {"success": True, "updated": 0}
 
@@ -1023,63 +1102,33 @@ def generate_flashcard_images_colab_task(
             timeout_sec=timeout_sec,
         )
 
-        media_root = getattr(settings, "MEDIA_ROOT", "/app/media")
-        dest_dir = os.path.join(media_root, "flashcard_images")
-        os.makedirs(dest_dir, exist_ok=True)
+        updated = 0
+        version_ts = int(time.time())
+        cards_by_id = {str(c.id): c for c in cards}
 
-        api_base = (os.getenv("API_URL") or "").strip().rstrip("/")
-        extracted_files: dict[str, str] = {}
         with tarfile.open(output_tar, "r:gz") as tar:
             for member in tar.getmembers():
                 base = os.path.basename(member.name)
                 if not member.isfile() or not base.endswith(".webp"):
                     continue
                 card_id = base[:-5]
+                card = cards_by_id.get(card_id)
+                if not card:
+                    continue
                 src_f = tar.extractfile(member)
                 if not src_f:
                     continue
                 img_bytes = src_f.read()
                 if not img_bytes:
                     continue
-                local_out = os.path.join(dest_dir, base)
-                with open(local_out, "wb") as out_f:
-                    out_f.write(img_bytes)
-                extracted_files[card_id] = local_out
-
-        # Atualiza banco (tenta Cloudinary se configurado; caso contrário serve via /media/flashcard_images/)
-        use_cloudinary = bool(
-            os.getenv("CLOUDINARY_URL")
-            or (os.getenv("CLOUDINARY_CLOUD_NAME") and os.getenv("CLOUDINARY_API_KEY"))
-        )
-        updated = 0
-        version_ts = int(time.time())
-        cards_by_id = {str(c.id): c for c in cards}
-
-        for card_id, local_path in extracted_files.items():
-            card = cards_by_id.get(card_id)
-            if not card:
-                continue
-            final_url = (
-                f"{api_base}/media/flashcard_images/{card_id}.webp?v={version_ts}"
-                if api_base
-                else f"/media/flashcard_images/{card_id}.webp?v={version_ts}"
-            )
-            if use_cloudinary:
-                try:
-                    from .assets_service import CloudinaryService
-
-                    with open(local_path, "rb") as img_f:
-                        cdn_url = CloudinaryService.upload_file(
-                            img_f.read(), f"colab_fc_{card_id}.webp"
-                        )
-                    if cdn_url:
-                        final_url = cdn_url
-                except Exception as cdn_err:
-                    logger.debug(f"[Colab Flashcard Img] Cloudinary opcional falhou ({cdn_err}); usando /media/.")
-
-            card.image_url = final_url
-            card.save(update_fields=["image_url"])
-            updated += 1
+                final_url = _persist_colab_generated_webp(
+                    file_id=card_id,
+                    img_bytes=img_bytes,
+                    version_ts=version_ts,
+                )
+                card.image_url = final_url
+                card.save(update_fields=["image_url"])
+                updated += 1
 
         try:
             from .api import _broadcast_cefr_content_updated, _invalidate_cefr_admin_caches
@@ -1103,6 +1152,144 @@ def generate_flashcard_images_colab_task(
         return {"success": False, "error": str(exc)}
     except Exception as exc:
         logger.error(f"[Colab Flashcard Img] Erro inesperado: {exc}", exc_info=True)
+        return {"success": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+
+
+@shared_task(
+    name="apps.activities.tasks.generate_custom_flashcard_images_colab_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
+def generate_custom_flashcard_images_colab_task(
+    job_id: str,
+    items: list[dict],
+):
+    """
+    Gera 1 ou N imagens sob demanda no Google Colab GPU T4 a partir de prompts manuais
+    digitados no editor de Flashcards (funciona mesmo para cards ainda não salvos no banco).
+    Salva progresso e URLs finais no Redis (`tati:colab:fc_img_job:{job_id}`) por 30 min.
+    """
+    import json
+    import tarfile
+    import uuid
+    from .models import Flashcard
+    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+
+    cache_key = f"tati:colab:fc_img_job:{job_id}"
+    limited = (items or [])[:40]
+    if not limited:
+        cache.set(cache_key, {"status": "error", "error": "Nenhum item informado."}, timeout=1800)
+        return {"success": False, "error": "empty"}
+
+    if not ColabRunner.is_available():
+        cache.set(
+            cache_key,
+            {"status": "error", "error": "Google Colab CLI não está ativo no servidor."},
+            timeout=1800,
+        )
+        return {"success": False, "error": "colab_disabled"}
+
+    work_dir = tempfile.mkdtemp(prefix="tati_fc_manual_")
+    try:
+        prompt_items = []
+        meta_by_id: dict[str, dict] = {}
+        for idx, raw in enumerate(limited):
+            key = str(raw.get("key") if raw.get("key") is not None else idx)
+            file_id = f"manual_{job_id[:8]}_{idx}_{uuid.uuid4().hex[:6]}"
+            prompt_text = _build_custom_colab_prompt(
+                custom_prompt=str(raw.get("prompt") or ""),
+                front=str(raw.get("front") or ""),
+                back=str(raw.get("back") or ""),
+                topic=str(raw.get("topic") or ""),
+            )
+            prompt_items.append({"id": file_id, "prompt": prompt_text})
+            meta_by_id[file_id] = {
+                "key": key,
+                "card_id": str(raw.get("card_id") or "").strip(),
+            }
+
+        prompts_json = os.path.join(work_dir, "flashcard_prompts.json")
+        output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
+        with open(prompts_json, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
+                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
+                    "width": 512,
+                    "height": 512,
+                    "quality": 82,
+                    "items": prompt_items,
+                },
+                f,
+                ensure_ascii=False,
+            )
+
+        gpu = os.getenv("COLAB_CEFR_GPU", "T4").strip() or "T4"
+        timeout_sec = int(os.getenv("COLAB_CEFR_TIMEOUT_SEC", "900"))
+        ColabRunner.run_ephemeral_job(
+            job_name="flashcard-manual",
+            script_path=get_colab_script_path("flashcard_images_job.py"),
+            uploads={prompts_json: "/content/flashcard_prompts.json"},
+            remote_output_path="/content/flashcard_images.tar.gz",
+            local_output_path=output_tar,
+            gpu=gpu,
+            high_mem=True,
+            timeout_sec=timeout_sec,
+        )
+
+        results: dict[str, str] = {}
+        version_ts = int(time.time())
+        with tarfile.open(output_tar, "r:gz") as tar:
+            for member in tar.getmembers():
+                base = os.path.basename(member.name)
+                if not member.isfile() or not base.endswith(".webp"):
+                    continue
+                file_id = base[:-5]
+                meta = meta_by_id.get(file_id)
+                if not meta:
+                    continue
+                src_f = tar.extractfile(member)
+                if not src_f:
+                    continue
+                img_bytes = src_f.read()
+                if not img_bytes:
+                    continue
+                final_url = _persist_colab_generated_webp(
+                    file_id=meta["card_id"] or file_id,
+                    img_bytes=img_bytes,
+                    version_ts=version_ts,
+                )
+                results[meta["key"]] = final_url
+
+                if meta["card_id"]:
+                    try:
+                        Flashcard.objects.filter(id=meta["card_id"]).update(image_url=final_url)
+                    except Exception:
+                        pass
+
+        payload = {
+            "status": "ready",
+            "results": results,
+            "updated": len(results),
+            "total": len(prompt_items),
+            "engine": f"colab-gpu-{gpu}",
+        }
+        cache.set(cache_key, payload, timeout=1800)
+        return {"success": True, **payload}
+    except ColabUnavailableError as exc:
+        cache.set(cache_key, {"status": "error", "error": str(exc)}, timeout=1800)
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.error(f"[Colab Manual Img] Erro inesperado no job {job_id}: {exc}", exc_info=True)
+        cache.set(cache_key, {"status": "error", "error": str(exc)}, timeout=1800)
         return {"success": False, "error": str(exc)}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

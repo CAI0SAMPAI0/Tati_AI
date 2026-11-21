@@ -867,6 +867,7 @@ def generate_dashboard_flashcards_ai(request: HttpRequest, payload: FlashcardAIG
         results.append({
             "front": front,
             "image_url": img_url,
+            "image_prompt": (clean_candidate.get("image_prompt") or "").strip(),
             "options": options,
             "distractors": distractors[:3],
         })
