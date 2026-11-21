@@ -209,6 +209,47 @@ def call_meta_llama(
     return None
 
 
+_USER_GREETING_RE = re.compile(
+    r"^\s*(?:good\s+(?:morning|afternoon|evening|night)|hello|hi|hey|oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite)\b",
+    re.IGNORECASE,
+)
+
+# Strips redundant repeated leading greetings on turn 2+ (e.g. "Good evening, Pedro! How...")
+_LEADING_REPEATED_GREETING_RE = re.compile(
+    r"^\s*(?:(?:hi|hello|hey)(?:\s+there)?\s*,?\s*)?"
+    r"(?:good\s+(?:morning|afternoon|evening|night)|welcome\s+back)"
+    r"(?:[\s,]+(?:again|my\s+friend|there|[A-Z][a-zA-ZÀ-ÿ'-]{1,20}))*"
+    r"\s*[!.,:\-—]+\s*",
+    re.IGNORECASE,
+)
+
+
+def strip_repeated_greeting(
+    reply_text: str,
+    has_prior_turns: bool,
+    user_text: str = "",
+) -> str:
+    """
+    Safety guard against repetitive greetings (e.g. repeating 'Good evening' on every turn
+    in the same chat). Only strips leading time-of-day / 'welcome back' greetings when:
+      1) has_prior_turns is True (conversation is already underway), AND
+      2) the student's current message did NOT start with a fresh greeting, AND
+      3) meaningful content remains after stripping.
+    """
+    if not reply_text or not has_prior_turns:
+        return reply_text
+    if user_text and _USER_GREETING_RE.match(user_text.strip()):
+        return reply_text
+
+    cleaned = _LEADING_REPEATED_GREETING_RE.sub("", reply_text, count=1).strip()
+    if len(cleaned) >= 12:
+        # Capitalize first character if stripping left a lowercase continuation
+        if cleaned[0].islower():
+            cleaned = cleaned[0].upper() + cleaned[1:]
+        return cleaned
+    return reply_text
+
+
 def get_tati_system_prompt(
     user: User,
     difficulty: str = None,
@@ -216,10 +257,13 @@ def get_tati_system_prompt(
     accent: str = None,
     origin: str = "chat",
     student_message: str = "",
+    has_prior_turns: bool = False,
 ) -> str:
     """
     Prompt Humanizado Anti-IA da Teacher Tatiana Duarte (Teacher Tati).
     Proíbe respostas robóticas, proíbe emojis (nem no texto nem no áudio),
+    evita cumprimentos repetitivos em conversas já iniciadas,
+    integra memória persistente cross-chat e cross-sistema do aluno,
     adapta dinamicamente ao nível CEFR e espelha a cadência natural do aluno.
     """
     level = (difficulty or getattr(user, "level", None) or "A1").upper()
@@ -261,7 +305,7 @@ def get_tati_system_prompt(
         voice_clause = (
             "\n     c) MODO DE VOZ ATIVO: O aluno está falando por áudio gravado. Diga a correção logo na primeira frase falada, para que ele escute a estrutura correta antes de você dar sequência ao diálogo!"
         )
-    # Contexto de horário de Brasília / local do usuário para saudações precisas
+    # Contexto de horário de Brasília / local do usuário — evita repetir saudação após o 1º turno!
     time_instruction = ""
     try:
         from zoneinfo import ZoneInfo
@@ -273,12 +317,27 @@ def get_tati_system_prompt(
         now_local = datetime.now(tz)
         hour = now_local.hour
         period = "morning" if 5 <= hour < 12 else ("afternoon" if 12 <= hour < 18 else "evening")
-        time_instruction = (
-            f"\n   - HORÁRIO LOCAL ATUAL (BRASÍLIA): {now_local.strftime('%I:%M %p')} ({period}). "
-            f"Se você for usar cumprimentos temporais, use obrigatoriamente 'Good {period}' (NUNCA diga 'Good morning' à tarde ou à noite)."
-        )
+        if has_prior_turns:
+            time_instruction = (
+                f"\n   - CONVERSA JÁ EM ANDAMENTO (TURNO SUBSEQUENTE — {now_local.strftime('%I:%M %p')}): "
+                "Você JÁ cumprimentou este aluno antes nesta mesma conversa. "
+                "É TERMINANTEMENTE PROIBIDO começar ou repetir 'Good morning', 'Good afternoon', 'Good evening', "
+                "'Hello', 'Hi' ou 'Welcome back'. Responda diretamente ao que o aluno disse de forma natural!"
+            )
+        else:
+            time_instruction = (
+                f"\n   - HORÁRIO LOCAL ATUAL (BRASÍLIA): {now_local.strftime('%I:%M %p')} ({period}). "
+                f"Esta é a primeira mensagem desta conversa: você pode cumprimentar UMA ÚNICA VEZ usando 'Good {period}' "
+                "(NUNCA diga 'Good morning' à tarde ou à noite). Nas próximas mensagens desta conversa, não repita cumprimentos."
+            )
     except Exception:
-        time_instruction = ""
+        if has_prior_turns:
+            time_instruction = (
+                "\n   - CONVERSA JÁ EM ANDAMENTO: NÃO repita 'Good morning', 'Good afternoon', 'Good evening', 'Hello' ou 'Hi'. "
+                "Continue o diálogo diretamente."
+            )
+        else:
+            time_instruction = ""
 
     level_guidelines = PromptManager.get_prompt("cefr_level_guidelines", section=level)
     if not level_guidelines:
@@ -286,8 +345,9 @@ def get_tati_system_prompt(
 
     memory_section = ""
     if memory_summary:
-        memory_section = f"""=== RETENÇÃO DE CONTEXTO E MEMÓRIA DO ALUNO ===
-Fatos e tópicos anteriores que você lembra sobre este aluno (use naturalmente sem parecer que leu um relatório):
+        memory_section = f"""=== RETENÇÃO DE CONTEXTO E MEMÓRIA PERSISTENTE DO ALUNO ===
+Você conhece este aluno de conversas anteriores e do desempenho dele na plataforma (Pronunciation Practice, atividades, provas, vocabulário e erros recorrentes).
+Use estas informações com naturalidade de professora humana para personalizar o papo, elogiar avanços ou reforçar pontos fracos quando fizer sentido (NUNCA diga "segundo meu banco de dados" nem liste o dossiê):
 {memory_summary}"""
 
     rag_context_section = ""
@@ -749,8 +809,30 @@ class AIService:
                 audio_b64=user_audio_b64,
             )
 
-        # 2. Constrói histórico com Compressão e Retenção de Dados
+        # 2. Constrói histórico com Compressão e Retenção de Dados + Memória Persistente Cross-Sistema
         memory_summary, active_dialog = build_conversation_context(conversation_id, max_recent=8)
+        has_prior_turns = (
+            bool(memory_summary)
+            or any(m.get("role") == "assistant" for m in active_dialog)
+            or len(active_dialog) > 1
+        )
+
+        cross_system_memory = ""
+        try:
+            from apps.chat.memory_service import StudentMemoryService
+
+            cross_system_memory = StudentMemoryService.build_student_memory_dossier(
+                user, exclude_conversation_id=conversation_id
+            )
+        except Exception as mem_err:
+            logger.debug(f"[StudentMemory] Failed loading cross-system dossier: {mem_err}")
+
+        combined_memory_parts = []
+        if cross_system_memory:
+            combined_memory_parts.append(cross_system_memory)
+        if memory_summary:
+            combined_memory_parts.append(f"EARLIER IN THIS CHAT:\n{memory_summary}")
+        combined_memory = "\n\n".join(combined_memory_parts)
 
         user_accent = accent
         user_pref = None
@@ -800,10 +882,16 @@ class AIService:
             now_local = datetime.now(tz)
             hour = now_local.hour
             period = "morning" if 5 <= hour < 12 else ("afternoon" if 12 <= hour < 18 else "evening")
-            time_instruction = (
-                f"- CURRENT LOCAL TIME IN BRASÍLIA / BRAZIL: {now_local.strftime('%I:%M %p')} ({period}). "
-                f"If you use a time-based greeting, you MUST say 'Good {period}' (NEVER say 'Good morning' in the afternoon or evening!).\n"
-            )
+            if has_prior_turns:
+                time_instruction = (
+                    "- ONGOING CONVERSATION: You have ALREADY greeted the student earlier in this chat. "
+                    "Do NOT repeat 'Good morning', 'Good afternoon', 'Good evening', 'Hello', or 'Hi'. Continue naturally.\n"
+                )
+            else:
+                time_instruction = (
+                    f"- CURRENT LOCAL TIME IN BRASÍLIA / BRAZIL: {now_local.strftime('%I:%M %p')} ({period}). "
+                    f"If you use a time-based greeting on this first turn, you MUST say 'Good {period}' (NEVER say 'Good morning' in the afternoon or evening!).\n"
+                )
         except Exception:
             pass
 
@@ -826,10 +914,11 @@ class AIService:
             sys_prompt = get_tati_system_prompt(
                 user,
                 difficulty,
-                memory_summary=memory_summary,
+                memory_summary=combined_memory,
                 accent=user_accent,
                 origin=origin or "chat",
                 student_message=clean_user_text,
+                has_prior_turns=has_prior_turns,
             )
 
         messages_payload = [{"role": "system", "content": sys_prompt}]
@@ -924,10 +1013,15 @@ class AIService:
             if not (GEMINI_API_KEY and genai):
                 return "", ""
             gemini_models = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+            history_lines = []
+            for turn in messages_payload[1:]:
+                speaker = "Student" if turn.get("role") == "user" else "Teacher Tati"
+                history_lines.append(f"{speaker}: {turn.get('content', '')}")
+            transcript_block = "\n".join(history_lines) if history_lines else f"Student: {current_user_turn}"
+            prompt_full = f"{sys_prompt}\n\n=== CURRENT CONVERSATION ===\n{transcript_block}\nTeacher Tati:"
             for gem_model in gemini_models:
                 try:
                     model = genai.GenerativeModel(gem_model)
-                    prompt_full = f"{sys_prompt}\n\nUser: {current_user_turn}\nTeacher Tati:"
                     if on_token:
                         response = model.generate_content(prompt_full, stream=True)
                         tokens = []
@@ -997,13 +1091,18 @@ class AIService:
                     on_token(word + " ")
                     time.sleep(0.02)
 
-        # 6. Garante remoção total de emojis no texto final e correção de saudação temporal
+        # 6. Garante remoção total de emojis no texto final, saudação temporal correta e bloqueio de saudação repetida
         reply_text = strip_emojis(reply_text)
         try:
             from apps.chat.simulation_api import _fix_time_greeting
             reply_text = _fix_time_greeting(reply_text, period)
         except Exception:
             pass
+        reply_text = strip_repeated_greeting(
+            reply_text,
+            has_prior_turns=has_prior_turns,
+            user_text=clean_user_text,
+        )
 
         # 7. Anexa a tag de documento para persistência perene no histórico do banco
         if generated_doc:
@@ -1031,6 +1130,19 @@ class AIService:
             content=reply_text,
             audio_b64=None,
         )
+
+        # 8b. Atualiza memória persistente cross-chat do aluno de forma leve e não-bloqueante
+        try:
+            from apps.chat.memory_service import StudentMemoryService
+
+            StudentMemoryService.record_turn_memory(
+                user=user,
+                conversation_id=conversation_id,
+                user_text=clean_user_text,
+                assistant_text=reply_text,
+            )
+        except Exception as mem_save_err:
+            logger.debug(f"[StudentMemory] record_turn_memory skipped: {mem_save_err}")
 
         # 9. Gera áudio via Edge TTS de forma resiliente
         from .audio_service import AudioService

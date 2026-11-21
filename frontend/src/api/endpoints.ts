@@ -108,6 +108,11 @@ export const ENDPOINTS = {
   DASHBOARD_EXAMS_AI_IMPROVE: (examId: string, questionId: string) => `/dashboard/exams/${examId}/questions/${questionId}/ai-improve`,
   DASHBOARD_EXAMS_QUESTION_EDIT: (examId: string, questionId: string) => `/dashboard/exams/${examId}/questions/${questionId}`,
   DASHBOARD_EXAMS_GRADE: (examId: string) => `/dashboard/exams/${examId}/grade`,
+  DASHBOARD_CONFIG_INTEGRATIONS: '/dashboard/config/integrations',
+  DASHBOARD_CONFIG_NOTION_TEST: '/dashboard/config/integrations/notion/test',
+  DASHBOARD_CONFIG_PROMPTS: '/dashboard/config/prompts',
+  DASHBOARD_CONFIG_PROMPT_UPDATE: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}`,
+  DASHBOARD_CONFIG_PROMPT_RESET: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}/reset`,
   ADMIN_PREMIUM: '/admin/premium',
   ADMIN_PREMIUM_UPLOAD: '/admin/premium/upload',
 

@@ -25,11 +25,11 @@ class AuthService:
     @staticmethod
     def _build_user_out(user: User) -> UserOut:
         raw_prof = user.profile if isinstance(user.profile, dict) else {}
-        # Remove chaves internas pesadas (ex: leveling_history ~45KB+) que não são usadas pelo bootstrap /profile
+        # Remove chaves internas pesadas ou sensíveis (leveling_history, staff_integrations, ai_memory) do bootstrap /profile
         prof = {
             k: v
             for k, v in raw_prof.items()
-            if k not in ("leveling_history", "active_leveling")
+            if k not in ("leveling_history", "active_leveling", "staff_integrations", "ai_memory")
         }
         phone_val = getattr(user, "phone", None) or prof.get("whatsapp_number") or ""
         if phone_val:

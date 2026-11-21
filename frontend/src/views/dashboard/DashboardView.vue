@@ -29,7 +29,9 @@ import CefrSection from '@/components/dashboard/CefrSection.vue';
 import ExamSection from '@/components/dashboard/ExamSection.vue';
 import LearningTrailsSection from '@/components/dashboard/LearningTrailsSection.vue';
 import PremiumSection from '@/components/dashboard/PremiumSection.vue';
+import ConfigSection from '@/components/dashboard/ConfigSection.vue';
 import SystemHealthCard from '@/components/dashboard/SystemHealthCard.vue';
+import NotificationsDropdown from '@/components/layout/NotificationsDropdown.vue';
 import { useToast } from '@/composables/useToast';
 import {
   peekActivityCache,
@@ -68,6 +70,7 @@ const validSections: DashSection[] = [
   'feedbacks',
   'whatsapp',
   'learning_trails',
+  'config',
 ];
 
 function getInitialSection(): DashSection {
@@ -325,6 +328,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
   feedbacks: { title: 'Student Feedback', subtitle: 'Opinions and reviews submitted by students' },
   whatsapp: { title: 'WhatsApp Connection', subtitle: 'Connect and manage WhatsApp WAHA sessions' },
   learning_trails: { title: 'Learning Trails & Goals', subtitle: 'Student learning phases, activities, and quarterly exams' },
+  config: { title: 'Config', subtitle: 'Per-account integrations (Notion & keys) and live AI system prompts' },
 };
 
 
@@ -364,6 +368,10 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
               {{ sectionTitles[activeSection]?.subtitle || 'Dashboard' }}
             </p>
           </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <NotificationsDropdown />
         </div>
       </header>
 
@@ -635,6 +643,9 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
           v-else-if="activeSection === 'learning_trails'"
           @open-student-exam="handleOpenStudentExam"
         />
+
+        <!-- 13. CONFIG SECTION (INTEGRATIONS & AI PROMPTS) -->
+        <ConfigSection v-else-if="activeSection === 'config'" />
       </main>
     </div>
 

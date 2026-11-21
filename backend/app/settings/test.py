@@ -44,9 +44,13 @@ class UnmanagedModelTestRunner(DiscoverRunner):
             Module,
             ActivitySubmission,
             UserFlashcardProgress,
+            UserVocabulary,
+            StudentFeedback,
+            TrimestralExam,
             Trophy,
             UserTrophy,
         )
+        from apps.users.models import UserError
 
         with connection.schema_editor() as schema_editor:
             for model in [
@@ -59,6 +63,10 @@ class UnmanagedModelTestRunner(DiscoverRunner):
                 Module,
                 ActivitySubmission,
                 UserFlashcardProgress,
+                UserVocabulary,
+                StudentFeedback,
+                TrimestralExam,
+                UserError,
                 Trophy,
                 UserTrophy,
             ]:

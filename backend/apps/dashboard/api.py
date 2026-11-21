@@ -1571,3 +1571,117 @@ def grade_exam_by_teacher(
     except ValueError as e:
         raise HttpError(400, str(e))
 
+
+#    DASHBOARD CONFIG: PER-ACCOUNT INTEGRATIONS (NOTION & KEYS) + LIVE PROMPTS
+
+
+class IntegrationsUpdateInput(BaseModel):
+    notion: Optional[Dict[str, Any]] = None
+    other: Optional[Dict[str, Any]] = None
+    secrets: Optional[Dict[str, Optional[str]]] = None
+    clear_secrets: Optional[List[str]] = None
+
+
+class NotionTestInput(BaseModel):
+    api_key: Optional[str] = None
+
+
+class PromptUpdateInput(BaseModel):
+    content: str
+
+
+@dashboard_router.get("/config/integrations", auth=auth_required)
+def get_config_integrations(request: HttpRequest):
+    """
+    Returns the authenticated staff user's own isolated integrations config
+    (Tatiana's workspace vs Programmer's sandbox — strictly per-account).
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return StaffIntegrationsService.get_public_config(staff)
+
+
+@dashboard_router.put("/config/integrations", auth=auth_required)
+def update_config_integrations(request: HttpRequest, payload: IntegrationsUpdateInput):
+    """
+    Updates ONLY the authenticated staff user's own integrations, Notion pages,
+    and encrypted API keys.
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return StaffIntegrationsService.update_config(staff, payload.dict(exclude_unset=True))
+
+
+@dashboard_router.post("/config/integrations/notion/test", auth=auth_required)
+def test_config_notion(request: HttpRequest, payload: Optional[NotionTestInput] = None):
+    """
+    Tests the authenticated staff user's Notion API token live and returns
+    accessible Notion pages/databases for 1-click import.
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    override_token = payload.api_key if payload else None
+    return StaffIntegrationsService.test_notion_connection(staff, override_token=override_token)
+
+
+@dashboard_router.get("/config/prompts", auth=auth_required)
+def list_config_prompts(request: HttpRequest):
+    """
+    Lists all editable AI prompt Markdown files from backend/ai/prompts/
+    along with their protected {variables} metadata.
+    """
+    require_staff_user(request)
+    from shared.prompt_manager import PromptManager
+
+    prompts = PromptManager.list_prompts()
+    return {
+        "prompts_dir": PromptManager._get_prompts_dir(),
+        "count": len(prompts),
+        "prompts": prompts,
+    }
+
+
+@dashboard_router.put("/config/prompts/{prompt_name}", auth=auth_required)
+def update_config_prompt(request: HttpRequest, prompt_name: str, payload: PromptUpdateInput):
+    """
+    Validates protected {variables} and saves changes to backend/ai/prompts/<name>.md
+    (plus shared MEDIA_ROOT/ai_prompts/<name>.md for multi-replica sync).
+    """
+    staff = require_staff_user(request)
+    from shared.prompt_manager import PromptManager
+
+    try:
+        updated = PromptManager.save_prompt(
+            prompt_name=prompt_name,
+            new_content=payload.content,
+            updated_by=staff.username,
+        )
+        return {"success": True, "prompt": updated}
+    except FileNotFoundError as e:
+        raise HttpError(404, str(e))
+    except ValueError as e:
+        raise HttpError(400, str(e))
+    except RuntimeError as e:
+        raise HttpError(500, str(e))
+
+
+@dashboard_router.post("/config/prompts/{prompt_name}/reset", auth=auth_required)
+def reset_config_prompt(request: HttpRequest, prompt_name: str):
+    """
+    Restores a prompt Markdown file back to its original default content.
+    """
+    staff = require_staff_user(request)
+    from shared.prompt_manager import PromptManager
+
+    try:
+        restored = PromptManager.reset_prompt(prompt_name=prompt_name, updated_by=staff.username)
+        return {"success": True, "prompt": restored}
+    except FileNotFoundError as e:
+        raise HttpError(404, str(e))
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+

@@ -11,6 +11,7 @@ import {
   Zap,
   MessageSquare,
   Settings,
+  SlidersHorizontal,
   X,
 } from 'lucide-vue-next';
 import TatiLogo from '../ui/TatiLogo.vue';
@@ -31,7 +32,8 @@ export type DashSection =
   | 'premium'
   | 'feedbacks'
   | 'whatsapp'
-  | 'learning_trails';
+  | 'learning_trails'
+  | 'config';
 
 defineProps<{
   activeSection: DashSection;
@@ -57,6 +59,7 @@ const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
   { id: 'premium', icon: Zap, label: "Taty's Materials" },
   { id: 'feedbacks', icon: MessageSquare, label: 'Feedbacks' },
   { id: 'whatsapp', icon: WhatsAppIcon, label: 'WhatsApp Config' },
+  { id: 'config', icon: SlidersHorizontal, label: 'Config' },
 ];
 
 function handleSelectSection(id: DashSection) {

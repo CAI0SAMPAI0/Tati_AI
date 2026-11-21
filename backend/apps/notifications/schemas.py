@@ -10,6 +10,7 @@ class NotificationOut(BaseModel):
     body: str
     is_read: bool
     created_at: Optional[str] = None
+    target_url: Optional[str] = None
 
 
 class SubscribePushInput(BaseModel):

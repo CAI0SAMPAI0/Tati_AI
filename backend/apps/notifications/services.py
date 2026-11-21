@@ -457,9 +457,119 @@ class WahaWhatsAppService:
             return False
 
 
+STREAK_CATEGORIES = {
+    "streak",
+    "streaks",
+    "streak_reminder",
+    "streak_broken",
+    "streak_milestone",
+}
+
+
+def is_streak_notification(category: str, title: str = "", body: str = "") -> bool:
+    """
+    Identifica notificações de ofensiva/streak que NÃO devem redirecionar ao clicar.
+    """
+    cat = (category or "").strip().lower()
+    if cat in STREAK_CATEGORIES:
+        return True
+    title_l = (title or "").lower()
+    body_l = (body or "").lower()
+    # Troféus normais (category="trophy") redirecionam para /achievements;
+    # alertas e lembretes de ofensiva/streak ficam sem redirecionamento.
+    if cat != "trophy":
+        if "streak" in title_l or "ofensiva" in title_l:
+            return True
+        if cat == "achievements" and ("days in a row" in title_l or "study streak" in body_l):
+            return True
+    return False
+
+
+def resolve_notification_target_url(
+    category: str,
+    title: str = "",
+    body: str = "",
+    is_staff: bool = False,
+) -> Optional[str]:
+    """
+    Determina a rota de destino no frontend para cada notificação in-app.
+    Retorna None para notificações de streak (regra: clique apenas marca como lida, sem redirecionar).
+    """
+    if is_streak_notification(category, title, body):
+        return None
+
+    cat = (category or "").strip().lower()
+    text = f"{title or ''} {body or ''}".lower()
+
+    if cat in ("student_feedback", "feedback", "bug_report"):
+        return "/dashboard?tab=feedbacks" if is_staff else "/profile?tab=feedbacks"
+
+    if cat == "feedback_reply":
+        return "/profile?tab=feedbacks"
+
+    if cat in ("exam", "exams", "trimestral_exam"):
+        return "/dashboard?tab=exams" if is_staff else "/exams"
+
+    if cat in ("trophy", "achievements"):
+        return "/achievements"
+
+    if cat in ("ranking", "competition", "monthly_competition_close"):
+        return "/competitions"
+
+    if cat in ("weekly_report", "report"):
+        return "/dashboard?tab=reports" if is_staff else "/progress"
+
+    if cat in ("learning_trail", "trail", "goals"):
+        return "/dashboard?tab=learning_trails" if is_staff else "/goals"
+
+    if cat in ("pronunciation",):
+        return "/pronunciation"
+
+    if cat in ("vocabulary", "vocab"):
+        return "/vocab"
+
+    if cat in ("payment", "purchase", "hub", "material", "premium"):
+        return "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+
+    if cat in ("new_activity", "activity", "correction", "ai_generation"):
+        if any(k in text for k in ("exam", "prova", "simulado")):
+            return "/dashboard?tab=exams" if is_staff else "/exams"
+        if any(k in text for k in ("pronunciation", "pronúncia", "pronuncia")):
+            return "/pronunciation"
+        if any(k in text for k in ("podcast", "listening")):
+            return "/listenings"
+        if "vocab" in text:
+            return "/vocab"
+        return "/activities"
+
+    if cat in ("nudge", "retention", "inactivity_nudge", "chat", "welcome"):
+        return "/chat"
+
+    # Fallback inteligente baseado em palavras-chave para categoria 'general' ou desconhecidas
+    if "feedback" in text:
+        return "/dashboard?tab=feedbacks" if is_staff else "/profile?tab=feedbacks"
+    if any(k in text for k in ("competition", "competi", "ranking", "leaderboard")):
+        return "/competitions"
+    if any(k in text for k in ("trophy", "troféu", "trofeu", "achievement", "conquista")):
+        return "/achievements"
+    if any(k in text for k in ("exam", "prova", "trimestral")):
+        return "/dashboard?tab=exams" if is_staff else "/exams"
+    if any(k in text for k in ("report", "relatório", "relatorio")):
+        return "/dashboard?tab=reports" if is_staff else "/progress"
+    if any(k in text for k in ("activity", "atividade", "flashcard", "grammar", "quiz", "lição", "licao")):
+        return "/activities"
+    if any(k in text for k in ("pronunciation", "pronúncia", "pronuncia")):
+        return "/pronunciation"
+    if any(k in text for k in ("material", "compra", "purchase", "hub")):
+        return "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+
+    return "/dashboard" if is_staff else "/chat"
+
+
 class NotificationService:
     @staticmethod
     def list_notifications(user: User) -> List[NotificationOut]:
+        is_staff = bool(getattr(user, "is_teacher", False) or getattr(user, "is_programmer", False))
         notes = Notification.objects.filter(username=user.username)[:30]
         return [
             NotificationOut(
@@ -469,6 +579,9 @@ class NotificationService:
                 body=n.body,
                 is_read=n.is_read,
                 created_at=n.created_at.isoformat() if n.created_at else None,
+                target_url=resolve_notification_target_url(
+                    n.category, n.title, n.body, is_staff=is_staff
+                ),
             )
             for n in notes
         ]
@@ -794,6 +907,21 @@ class NotificationDispatcher:
             # Push real-time via WebSocket (/notifications/ws/) para evitar polling no banco
             try:
                 from .websocket import notify_user
+                recipient_user = User.objects.filter(username=username).only("role").first()
+                recipient_is_staff = bool(
+                    recipient_user and (recipient_user.is_teacher or recipient_user.is_programmer)
+                )
+                resolved_url = (
+                    None
+                    if is_streak_notification(notif.category, notif.title, notif.body)
+                    else (
+                        url
+                        if (url and url != "/notifications")
+                        else resolve_notification_target_url(
+                            notif.category, notif.title, notif.body, is_staff=recipient_is_staff
+                        )
+                    )
+                )
                 notify_user(
                     username,
                     "in_app_notification",
@@ -804,6 +932,7 @@ class NotificationDispatcher:
                         "body": notif.body,
                         "created_at": notif.created_at.isoformat() if notif.created_at else datetime.now(timezone.utc).isoformat(),
                         "is_read": False,
+                        "target_url": resolved_url,
                     },
                 )
             except Exception:
@@ -967,6 +1096,7 @@ class NotificationDispatcher:
                                 "body": cn.body,
                                 "created_at": cn.created_at.isoformat() if cn.created_at else datetime.now(timezone.utc).isoformat(),
                                 "is_read": False,
+                                "target_url": url or "/activities",
                             },
                         )
                     except Exception:

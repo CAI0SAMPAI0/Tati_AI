@@ -1,28 +1,75 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
-import { Bell, BellOff, CheckCheck } from 'lucide-vue-next';
-import { useNotificationStore, type AppNotification } from '@/stores/notifications';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { useRouter } from 'vue-router';
+import { Bell, BellOff, CheckCheck, ArrowUpRight } from 'lucide-vue-next';
+import {
+  useNotificationStore,
+  resolveNotificationTargetUrl,
+  type AppNotification,
+} from '@/stores/notifications';
+import { useAuthStore } from '@/stores/auth';
+import { canAccessDashboard } from '@/utils';
 
 const notifStore = useNotificationStore();
+const authStore = useAuthStore();
+const router = useRouter();
 const isOpen = ref(false);
 const dropdownRef = ref<HTMLDivElement | null>(null);
 
+const isStaff = computed(() => canAccessDashboard(authStore.user));
+
 const NOTIF_ICONS: Record<string, string> = {
+  student_feedback: '💬',
+  feedback: '💬',
+  feedback_reply: '💌',
+  bug_report: '🐞',
   correction: '✏️',
   new_activity: '📚',
+  activity: '📚',
+  exam: '📝',
+  exams: '📝',
+  trimestral_exam: '📝',
   reminder: '⏰',
   ranking: '🏆',
+  competition: '🏆',
   streak: '🔥',
+  streaks: '🔥',
   streak_reminder: '🔥',
   streak_broken: '💔',
   streak_milestone: '🏅',
   welcome: '👋',
   report: '📊',
+  weekly_report: '📊',
+  learning_trail: '🧭',
+  goals: '🎯',
   retention: '🍎',
+  nudge: '🍎',
   trophy: '🏆',
+  achievements: '🏆',
   ai_generation: '✨',
+  pronunciation: '🎙️',
+  vocabulary: '📖',
+  payment: '💳',
+  hub: '📦',
   general: '🔔',
 };
+
+function getTargetUrl(n: AppNotification): string | null {
+  return resolveNotificationTargetUrl(n, isStaff.value);
+}
+
+async function handleNotificationClick(n: AppNotification) {
+  notifStore.markRead(n.id);
+  const destination = getTargetUrl(n);
+  if (destination) {
+    isOpen.value = false;
+    try {
+      await router.push(destination);
+    } catch (err) {
+      console.debug('[Notifications] Navigation skipped:', err);
+    }
+  }
+}
 
 function timeAgo(dateStr: string): string {
   if (!dateStr) return '';
@@ -64,7 +111,7 @@ onUnmounted(() => {
       @click="handleToggle"
       class="relative p-2 text-text-subtle hover:text-primary transition-colors rounded-xl hover:bg-surface-hover cursor-pointer"
       aria-label="Notifications"
-      title="Notificações"
+      title="Notifications"
     >
       <Bell class="w-5 h-5" />
       <span
@@ -117,12 +164,12 @@ onUnmounted(() => {
         <div
           v-for="n in notifStore.notifications"
           :key="n.id"
-          @click="notifStore.markRead(n.id)"
-          class="flex items-start gap-3 px-4 py-3 hover:bg-bg-secondary/50 cursor-pointer transition-colors border-b border-border/50 last:border-0"
+          @click="handleNotificationClick(n)"
+          class="flex items-start gap-3 px-4 py-3 hover:bg-bg-secondary/50 cursor-pointer transition-colors border-b border-border/50 last:border-0 group"
           :class="{ 'bg-primary/5': !n.is_read }"
         >
           <div class="w-8 h-8 rounded-xl bg-bg-secondary flex items-center justify-center text-base shrink-0 mt-0.5">
-            {{ NOTIF_ICONS[n.category] || '🔔' }}
+            {{ NOTIF_ICONS[(n.category || '').toLowerCase()] || '🔔' }}
           </div>
           <div class="flex-1 min-w-0">
             <div class="flex items-center justify-between gap-2">
@@ -132,7 +179,13 @@ onUnmounted(() => {
               >
                 {{ n.title }}
               </p>
-              <span v-if="!n.is_read" class="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
+              <div class="flex items-center gap-1 shrink-0">
+                <ArrowUpRight
+                  v-if="getTargetUrl(n)"
+                  class="w-3.5 h-3.5 text-text-subtle opacity-0 group-hover:opacity-100 transition-opacity"
+                />
+                <span v-if="!n.is_read" class="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
+              </div>
             </div>
             <p class="text-[0.68rem] text-text-muted leading-relaxed mt-0.5 line-clamp-2">
               {{ n.body }}

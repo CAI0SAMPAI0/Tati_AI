@@ -3410,8 +3410,71 @@ class StudentFeedbackService:
         from shared.cache import invalidate_feedback_caches
 
         invalidate_feedback_caches(student_username)
+
+        # Cria notificação persistente in-app + alerta em tempo real via WebSocket para a Professora Tatiana e equipe
         try:
-            from apps.notifications.websocket import notify_teacher
+            from apps.notifications.models import Notification
+            from apps.notifications.websocket import notify_teacher, notify_user
+            from apps.notifications.services import NotificationDispatcher
+
+            display_name = (student_name or student_username or "Student").strip()
+            area_label = (feedback.area or "general").capitalize()
+            level_label = (feedback.cefr_level or "A1").upper()
+            comment_preview = (feedback.comment or "").strip()
+            if len(comment_preview) > 160:
+                comment_preview = comment_preview[:157].rstrip() + "..."
+
+            notif_title = f"New feedback from {display_name}"
+            notif_body = f"[{level_label} · {area_label}] {comment_preview}"
+
+            staff_roles = [
+                "professor",
+                "professora",
+                "teacher",
+                "admin",
+                "administrator",
+                "programador",
+                "programmer",
+            ]
+            staff_users = list(
+                User.objects.filter(role__in=staff_roles).exclude(username=student_username)
+            )
+            for staff_user in staff_users:
+                try:
+                    notif = Notification.objects.create(
+                        username=staff_user.username,
+                        category="student_feedback",
+                        title=notif_title,
+                        body=notif_body,
+                        is_read=False,
+                    )
+                    notify_user(
+                        staff_user.username,
+                        "in_app_notification",
+                        {
+                            "id": str(notif.id),
+                            "category": "student_feedback",
+                            "title": notif.title,
+                            "body": notif.body,
+                            "is_read": False,
+                            "target_url": "/dashboard?tab=feedbacks",
+                            "created_at": notif.created_at.isoformat()
+                            if notif.created_at
+                            else datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    NotificationDispatcher.send_push_to_user(
+                        username=staff_user.username,
+                        title=notif_title,
+                        body=notif_body,
+                        url="/dashboard?tab=feedbacks",
+                        tag="student-feedback",
+                    )
+                except Exception as staff_notif_err:
+                    logger.warning(
+                        f"[StudentFeedback] Erro ao notificar staff {staff_user.username}: {staff_notif_err}"
+                    )
+
             notify_teacher(
                 "feedback_updated",
                 {"id": str(feedback.id), "action": "created", "student_username": student_username},
@@ -3420,8 +3483,8 @@ class StudentFeedbackService:
                 "dashboard_updated",
                 {"section": "feedbacks", "action": "created", "id": str(feedback.id)},
             )
-        except Exception:
-            pass
+        except Exception as fb_notif_err:
+            logger.warning(f"[StudentFeedback] Erro no despacho de notificações: {fb_notif_err}")
         return {
             "success": True,
             "id": str(feedback.id),
@@ -3565,14 +3628,31 @@ class StudentFeedbackService:
                         "Acesse seu perfil para conferir."
                     )
 
-                    # 1. In-App Notification
+                    # 1. In-App Notification + WebSocket em tempo real
                     try:
                         from apps.notifications.models import Notification
-                        Notification.objects.create(
+                        from apps.notifications.websocket import notify_user
+
+                        fb_notif = Notification.objects.create(
                             username=student.username,
                             category="feedback_reply",
                             title=title,
                             body=body,
+                        )
+                        notify_user(
+                            student.username,
+                            "in_app_notification",
+                            {
+                                "id": str(fb_notif.id),
+                                "category": "feedback_reply",
+                                "title": title,
+                                "body": body,
+                                "is_read": False,
+                                "target_url": "/profile?tab=feedbacks",
+                                "created_at": fb_notif.created_at.isoformat()
+                                if fb_notif.created_at
+                                else datetime.now(timezone.utc).isoformat(),
+                            },
                         )
                     except Exception as e:
                         logger.warning(f"[FeedbackReply] Erro ao criar notificação in-app: {e}")

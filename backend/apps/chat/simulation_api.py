@@ -430,7 +430,15 @@ async def send_simulation_message(request: HttpRequest, payload: SimMessageInput
 
     time_ctx = _get_time_greeting_context(user)
     period = time_ctx["period"]
-    time_instruction = time_ctx["instruction"]
+    has_prior_turns = any(getattr(m, "role", "") == "assistant" for m in history) or len(history) > 1
+    if has_prior_turns:
+        time_instruction = (
+            "ONGOING CONVERSATION: You have ALREADY greeted the student earlier in this roleplay. "
+            "Do NOT repeat 'Good morning', 'Good afternoon', 'Good evening', 'Hello', or 'Hi' again. "
+            "Continue the scene directly and naturally."
+        )
+    else:
+        time_instruction = time_ctx["instruction"]
 
     turn_prompt = PromptManager.get_prompt(
         "chat_simulation",
@@ -470,6 +478,11 @@ async def send_simulation_message(request: HttpRequest, payload: SimMessageInput
             reply_text = res.choices[0].message.content.strip()
             reply_text = _clean_complete_reply(reply_text)
             reply_text = _fix_time_greeting(reply_text, period)
+            try:
+                from apps.chat.services import strip_repeated_greeting
+                reply_text = strip_repeated_greeting(reply_text, has_prior_turns=has_prior_turns, user_text=content)
+            except Exception:
+                pass
             if reply_text:
                 break
         except Exception as e:
