@@ -32,6 +32,7 @@ import { ENDPOINTS } from '@/api/endpoints';
 import { getTtsAudio } from '@/api/exams';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import ExamIcon from '@/components/icons/ExamIcon.vue';
 
 const props = defineProps<{
@@ -214,8 +215,17 @@ function getModalityBadge(type?: string) {
 }
 
 async function loadOverview(preserveSelection = true, silent = false) {
+  const overviewCacheKey = `dashboard:exams_overview:${selectedLevel.value}`;
   if (!silent) {
-    isLoadingOverview.value = true;
+    const cachedOverview = peekActivityCache<any>(overviewCacheKey);
+    if (cachedOverview) {
+      levelCounts.value = cachedOverview.level_counts || levelCounts.value;
+      overviewSummary.value = cachedOverview.summary || overviewSummary.value;
+      studentsList.value = cachedOverview.students || [];
+      isLoadingOverview.value = false;
+    } else {
+      isLoadingOverview.value = true;
+    }
   }
   try {
     const params = new URLSearchParams();
@@ -225,6 +235,7 @@ async function loadOverview(preserveSelection = true, silent = false) {
     const qs = params.toString();
     const url = qs ? `${ENDPOINTS.DASHBOARD_EXAMS_OVERVIEW}?${qs}` : ENDPOINTS.DASHBOARD_EXAMS_OVERVIEW;
     const res = await apiGet<any>(url);
+    setActivityCache(overviewCacheKey, res, TTL_1_DAY_MS);
     levelCounts.value = res.level_counts || levelCounts.value;
     overviewSummary.value = res.summary || overviewSummary.value;
     studentsList.value = res.students || [];
@@ -259,12 +270,20 @@ async function loadOverview(preserveSelection = true, silent = false) {
 
 async function selectStudent(username: string, preferredTab?: WorkspaceTab, silent = false) {
   selectedUsername.value = username;
+  const studentCacheKey = `dashboard:exams_student:${username}`;
   if (!silent) {
-    isLoadingStudent.value = true;
+    const cachedDetail = peekActivityCache<any>(studentCacheKey);
+    if (cachedDetail) {
+      studentDetail.value = cachedDetail;
+      isLoadingStudent.value = false;
+    } else {
+      isLoadingStudent.value = true;
+    }
     selectedCompletedExamIdx.value = 0;
   }
   try {
     const detail = await apiGet<any>(ENDPOINTS.DASHBOARD_EXAMS_STUDENT(username));
+    setActivityCache(studentCacheKey, detail, TTL_1_DAY_MS);
     studentDetail.value = detail;
     if (preferredTab) {
       activeTab.value = preferredTab;

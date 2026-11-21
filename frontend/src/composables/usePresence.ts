@@ -9,8 +9,9 @@ const PING_INTERVAL = 30000; // 30 seconds
 export function usePresence() {
   const authStore = useAuthStore();
   let timer: any = null;
+  let bootFallbackTimer: any = null;
 
-  async function sendHeartbeat() {
+  async function sendHeartbeat(allowHttpFallback = true) {
     if (!authStore.isAuthenticated) return;
     const now = Date.now();
     lastPing = now;
@@ -21,12 +22,28 @@ export function usePresence() {
       return;
     }
 
-    // Fallback gracioso HTTP apenas se o WebSocket estiver offline
+    // Se o WebSocket ainda está conectando no boot, aguarda em vez de disparar HTTP redundante
+    if (!allowHttpFallback || (ws && ws.isConnectingOrOpen())) {
+      return;
+    }
+
+    // Fallback gracioso HTTP apenas se o WebSocket estiver realmente offline
     try {
       await apiPost('/auth/heartbeat', {});
     } catch {
       // ignore network errors
     }
+  }
+
+  function scheduleBootHeartbeat() {
+    if (bootFallbackTimer) clearTimeout(bootFallbackTimer);
+    // Aguarda 3s para o handshake do NotificationWebSocket concluir antes de avaliar fallback HTTP
+    bootFallbackTimer = setTimeout(() => {
+      bootFallbackTimer = null;
+      if (authStore.isAuthenticated) {
+        sendHeartbeat(true);
+      }
+    }, 3000);
   }
 
   function handleUserActivity() {
@@ -47,7 +64,7 @@ export function usePresence() {
 
   onMounted(() => {
     if (authStore.isAuthenticated) {
-      sendHeartbeat();
+      scheduleBootHeartbeat();
     }
 
     timer = setInterval(() => {
@@ -64,6 +81,7 @@ export function usePresence() {
 
   onUnmounted(() => {
     if (timer) clearInterval(timer);
+    if (bootFallbackTimer) clearTimeout(bootFallbackTimer);
     window.removeEventListener('focus', handleUserActivity);
     window.removeEventListener('click', handleUserActivity);
     window.removeEventListener('keydown', handleUserActivity);
@@ -74,7 +92,10 @@ export function usePresence() {
     () => authStore.isAuthenticated,
     (isAuth) => {
       if (isAuth) {
-        sendHeartbeat();
+        scheduleBootHeartbeat();
+      } else if (bootFallbackTimer) {
+        clearTimeout(bootFallbackTimer);
+        bootFallbackTimer = null;
       }
     }
   );

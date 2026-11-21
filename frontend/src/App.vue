@@ -111,7 +111,7 @@ function handleFlutterReady() {
 }
 
 function startNotificationPolling() {
-  if (notifPollTimer) clearInterval(notifPollTimer);
+  if (notifPollTimer) return;
   notifStore.fetchNotifications();
   // Fallback lento (180s) apenas caso o WebSocket (/notifications/ws/) perca conexão temporariamente
   notifPollTimer = setInterval(() => {

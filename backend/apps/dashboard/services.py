@@ -4,6 +4,7 @@ from typing import Optional, Any, Dict, List
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
+from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
 from ninja.errors import HttpError
@@ -111,20 +112,26 @@ class DashboardService:
         if cached is not None:
             return cached
 
-        today = date.today()
-        base_users = User.objects.exclude(username__in=EXCLUDED_USERS)
-        total_students = base_users.exclude(role="buyer").count()
-        total_buyers = base_users.filter(role="buyer").count()
-
-        messages_today = Message.objects.filter(
-            role="user", created_at__date=today
-        ).count()
-        active_today = (
-            Message.objects.filter(role="user", created_at__date=today)
-            .values("username")
-            .distinct()
-            .count()
+        now_sp = datetime.now(SP_TZ)
+        today_start = now_sp.replace(hour=0, minute=0, second=0, microsecond=0)
+        user_agg = (
+            User.objects.exclude(username__in=EXCLUDED_USERS)
+            .aggregate(
+                total_students=Count("username", filter=~Q(role="buyer")),
+                total_buyers=Count("username", filter=Q(role="buyer")),
+            )
         )
+        total_students = user_agg.get("total_students") or 0
+        total_buyers = user_agg.get("total_buyers") or 0
+
+        msg_agg = Message.objects.filter(
+            role="user", created_at__gte=today_start
+        ).aggregate(
+            messages_today=Count("id"),
+            active_today=Count("username", distinct=True),
+        )
+        messages_today = msg_agg.get("messages_today") or 0
+        active_today = msg_agg.get("active_today") or 0
 
         res = {
             "total_students": total_students,
@@ -204,12 +211,15 @@ class DashboardService:
             lvl = (u.level or "A1").upper()
             counts[lvl] = counts.get(lvl, 0) + 1
 
-        # Weekly activity em UMA ÚNICA query agregada com TruncDate
-        today = date.today()
-        seven_days_ago = today - timedelta(days=6)
+        # Weekly activity em UMA ÚNICA query agregada com TruncDate (range indexável)
+        now_sp = datetime.now(SP_TZ)
+        today = now_sp.date()
+        seven_days_start = (now_sp - timedelta(days=6)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         daily_counts_qs = (
-            Message.objects.filter(role="user", created_at__date__gte=seven_days_ago)
-            .annotate(day=TruncDate("created_at"))
+            Message.objects.filter(role="user", created_at__gte=seven_days_start)
+            .annotate(day=TruncDate("created_at", tzinfo=SP_TZ))
             .values("day")
             .annotate(count=Count("id"))
         )
@@ -243,70 +253,147 @@ class DashboardService:
         if cached is not None:
             return cached
 
-        users = User.objects.exclude(username__in=EXCLUDED_USERS).exclude(role="buyer")
+        users = (
+            User.objects.exclude(username__in=EXCLUDED_USERS)
+            .exclude(role="buyer")
+            .only(
+                "username",
+                "name",
+                "email",
+                "role",
+                "level",
+                "focus",
+                "phone",
+                "profile",
+                "streak_data",
+                "xp_data",
+                "weekly_plan",
+                "is_exempt",
+                "is_premium_active",
+                "created_at",
+                "updated_at",
+            )
+        )
         if search:
-            users = (
-                users.filter(username__icontains=search)
-                | users.filter(name__icontains=search)
-                | users.filter(email__icontains=search)
+            users = users.filter(
+                Q(username__icontains=search)
+                | Q(name__icontains=search)
+                | Q(email__icontains=search)
             )
         if level:
             users = users.filter(level__iexact=level)
 
-        # Mapeia última mensagem e total por usuário via agregação SQL
-        msg_stats = (
-            Message.objects.filter(role="user")
-            .values("username")
-            .annotate(count=Count("id"), last_active=Max("created_at"))
-        )
-        msg_counts = {m["username"]: m["count"] for m in msg_stats}
-        latest_msgs = {m["username"]: m["last_active"] for m in msg_stats}
+        # Consolida todas as 5 agregações de atividade em UMA única query SQL (UNION ALL) no PostgreSQL
+        msg_counts: Dict[str, int] = {}
+        latest_msgs: Dict[str, Any] = {}
+        latest_subs: Dict[str, Any] = {}
+        latest_vocab: Dict[str, Any] = {}
+        latest_fc: Dict[str, Any] = {}
+        latest_prons: Dict[str, Any] = {}
 
-        # Mapeia última submissão por usuário via agregação SQL
-        sub_stats = ActivitySubmission.objects.values("username").annotate(
-            last_active=Max("created_at")
-        )
-        latest_subs = {s["username"]: s["last_active"] for s in sub_stats}
+        used_union = False
+        if connection.vendor == "postgresql":
+            try:
+                with connection.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT 'msg' AS src, username AS uname, COUNT(id) AS cnt, MAX(created_at)::timestamptz AS last_dt
+                        FROM messages
+                        WHERE role = 'user'
+                        GROUP BY username
+                        UNION ALL
+                        SELECT 'sub' AS src, username AS uname, 0::bigint AS cnt, MAX(created_at)::timestamptz AS last_dt
+                        FROM activity_submissions
+                        GROUP BY username
+                        UNION ALL
+                        SELECT 'vocab' AS src, username AS uname, 0::bigint AS cnt, MAX(created_at)::timestamptz AS last_dt
+                        FROM user_vocabulary
+                        GROUP BY username
+                        UNION ALL
+                        SELECT 'fc' AS src, user_id AS uname, 0::bigint AS cnt, MAX(reviewed_at)::timestamptz AS last_dt
+                        FROM user_flashcard_progress
+                        GROUP BY user_id
+                        UNION ALL
+                        SELECT 'pron' AS src, username AS uname, 0::bigint AS cnt, MAX(created_at)::timestamptz AS last_dt
+                        FROM pronunciation_history
+                        GROUP BY username
+                        """
+                    )
+                    for src, uname, cnt, last_dt in cur.fetchall():
+                        if not uname:
+                            continue
+                        if src == "msg":
+                            msg_counts[uname] = int(cnt or 0)
+                            latest_msgs[uname] = last_dt
+                        elif src == "sub":
+                            latest_subs[uname] = last_dt
+                        elif src == "vocab":
+                            latest_vocab[uname] = last_dt
+                        elif src == "fc":
+                            latest_fc[uname] = last_dt
+                        elif src == "pron":
+                            latest_prons[uname] = last_dt
+                used_union = True
+            except Exception as exc:
+                logger.debug(
+                    f"[DashboardService] Fallback ORM nas agregações de get_students_list: {exc}"
+                )
 
-        # Mapeia última palavra adicionada no vocabulário
-        latest_vocab = {}
-        try:
-            from apps.activities.models import UserFlashcardProgress, UserVocabulary
-
-            vocab_stats = UserVocabulary.objects.values("username").annotate(
-                last_active=Max("created_at")
+        if not used_union:
+            msg_stats = list(
+                Message.objects.filter(role="user")
+                .values("username")
+                .annotate(count=Count("id"), last_active=Max("created_at"))
+                .order_by()
             )
-            latest_vocab = {v["username"]: v["last_active"] for v in vocab_stats}
-        except Exception:
-            pass
+            msg_counts = {m["username"]: m["count"] for m in msg_stats}
+            latest_msgs = {m["username"]: m["last_active"] for m in msg_stats}
 
-        # Mapeia última revisão de flashcard
-        latest_fc = {}
-        try:
-            from apps.activities.models import UserFlashcardProgress
-
-            fc_stats = UserFlashcardProgress.objects.values("user_id").annotate(
-                last_active=Max("reviewed_at")
+            sub_stats = (
+                ActivitySubmission.objects.values("username")
+                .annotate(last_active=Max("created_at"))
+                .order_by()
             )
-            latest_fc = {f["user_id"]: f["last_active"] for f in fc_stats}
-        except Exception:
-            pass
+            latest_subs = {s["username"]: s["last_active"] for s in sub_stats}
 
-        # Mapeia última prática de pronúncia
-        latest_prons = {}
-        try:
-            from apps.activities.models import PronunciationHistory
+            try:
+                vocab_stats = (
+                    UserVocabulary.objects.values("username")
+                    .annotate(last_active=Max("created_at"))
+                    .order_by()
+                )
+                latest_vocab = {v["username"]: v["last_active"] for v in vocab_stats}
+            except Exception:
+                pass
 
-            pron_stats = PronunciationHistory.objects.values("username").annotate(
-                last_active=Max("created_at")
-            )
-            latest_prons = {p["username"]: p["last_active"] for p in pron_stats}
-        except Exception:
-            pass
+            try:
+                fc_stats = (
+                    UserFlashcardProgress.objects.values("user_id")
+                    .annotate(last_active=Max("reviewed_at"))
+                    .order_by()
+                )
+                latest_fc = {f["user_id"]: f["last_active"] for f in fc_stats}
+            except Exception:
+                pass
+
+            try:
+                from apps.activities.models import PronunciationHistory
+
+                pron_stats = (
+                    PronunciationHistory.objects.values("username")
+                    .annotate(last_active=Max("created_at"))
+                    .order_by()
+                )
+                latest_prons = {p["username"]: p["last_active"] for p in pron_stats}
+            except Exception:
+                pass
 
         # Mapeia presenca em tempo real via WebSockets
         from apps.notifications.presence import PresenceService
+        from apps.notifications.services import WahaWhatsAppService
+
         online_usernames = PresenceService.get_online_usernames()
+        now_utc = datetime.now(timezone.utc)
 
         results = []
         for u in users:
@@ -353,8 +440,6 @@ class DashboardService:
             last_active_iso = latest_dt.isoformat() if latest_dt else ""
             created_iso = created_at_dt.isoformat() if created_at_dt else ""
 
-            from apps.notifications.services import WahaWhatsAppService
-
             clean_wa = WahaWhatsAppService.extract_student_phone(u) or ""
             allow_wa = WahaWhatsAppService.is_whatsapp_allowed(u)
             wa_status = "missing"
@@ -365,6 +450,13 @@ class DashboardService:
             lt = wp.get("learning_trail") if isinstance(wp.get("learning_trail"), dict) else {}
             trail_unlocked = bool(lt.get("is_unlocked_for_student", False))
             trail_phases_count = len(lt.get("phases") or [])
+
+            elapsed_delta = (now_utc - latest_dt.astimezone(timezone.utc)) if latest_dt else None
+            days_inactive = (
+                max(0, elapsed_delta.days)
+                if elapsed_delta is not None
+                else (0 if u.streak_count > 0 else 7)
+            )
 
             results.append(
                 {
@@ -385,7 +477,7 @@ class DashboardService:
                     "is_exempt": bool(u.is_exempt),
                     "is_premium_active": bool(u.is_premium_active),
                     "is_online": is_online,
-                    "is_using_now": is_online or (latest_dt and max(0, (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).total_seconds()) < 300),
+                    "is_using_now": is_online or (elapsed_delta is not None and max(0, elapsed_delta.total_seconds()) < 300),
                     "last_active": last_active_iso,
                     "last_activity": last_active_iso,
                     "messages_count": msg_counts.get(u.username, 0),
@@ -393,14 +485,10 @@ class DashboardService:
                     "msgs": msg_counts.get(u.username, 0),
                     "risk_level": (
                         "active"
-                        if (latest_dt and max(0, (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).days) <= 2) or u.streak_count > 0
-                        else ("warning" if latest_dt and max(0, (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).days) <= 6 else "inactive")
+                        if (elapsed_delta is not None and days_inactive <= 2) or u.streak_count > 0
+                        else ("warning" if elapsed_delta is not None and days_inactive <= 6 else "inactive")
                     ),
-                    "days_inactive": (
-                        max(0, (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).days)
-                        if latest_dt
-                        else (0 if u.streak_count > 0 else 7)
-                    ),
+                    "days_inactive": days_inactive,
                     "created_at": created_iso or format_sp_date(created_at_dt),
                     "joined": format_sp_date(created_at_dt),
                     "whatsapp_number": clean_wa,
@@ -618,24 +706,27 @@ class DashboardService:
                 )
                 if isinstance(incoming_cards, list) and len(incoming_cards) > 0:
                     Flashcard.objects.filter(id__in=matched_ids).delete()
-                    created_count = 0
+                    new_cards = []
                     for item in incoming_cards:
                         front = str(item.get("front") or "").strip()
                         if not front:
                             continue
-                        Flashcard.objects.create(
-                            id=uuid.uuid4(),
-                            level=target_level,
-                            topic=target_topic,
-                            front=front,
-                            back=str(item.get("back") or "").strip(),
-                            explanation=str(item.get("explanation") or "").strip(),
-                            image_url=str(item.get("image_url") or "").strip(),
-                            options=item.get("options") if isinstance(item.get("options"), list) else [],
-                            is_published=now_published,
+                        new_cards.append(
+                            Flashcard(
+                                id=uuid.uuid4(),
+                                level=target_level,
+                                topic=target_topic,
+                                front=front,
+                                back=str(item.get("back") or "").strip(),
+                                explanation=str(item.get("explanation") or "").strip(),
+                                image_url=str(item.get("image_url") or "").strip(),
+                                options=item.get("options") if isinstance(item.get("options"), list) else [],
+                                is_published=now_published,
+                            )
                         )
-                        created_count += 1
-                    card_total = created_count
+                    if new_cards:
+                        Flashcard.objects.bulk_create(new_cards)
+                    card_total = len(new_cards)
                 else:
                     update_fields = {}
                     if "is_published" in data and data["is_published"] is not None:
@@ -1862,172 +1953,181 @@ class DashboardService:
         excluded_set = {u.lower() for u in excluded_staff_and_buyers}
         excluded_set.update({"programador", "admin", "professor", "professora", "tatiana", "tati"})
 
-        def _calc_week(offset: int):
-            ref_dt = now_sp - timedelta(weeks=offset)
-            start_week = (ref_dt - timedelta(days=ref_dt.weekday())).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            end_week = start_week + timedelta(
-                days=6, hours=23, minutes=59, seconds=59, microseconds=999999
-            )
+        # Busca as 2 semanas (atual + anterior) em UMA janela única de 14 dias (3 queries em vez de 6)
+        days_map = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        categories = [
+            "grammar", "reading", "listening", "pronunciation", "speaking",
+            "vocabulary", "flashcards", "games", "musics", "news", "exam", "other"
+        ]
 
-            days_map = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            categories = [
-                "grammar", "reading", "listening", "pronunciation", "speaking",
-                "vocabulary", "flashcards", "games", "musics", "news", "exam", "other"
-            ]
-            days_data = {
-                (start_week.date() + timedelta(days=i)): {
-                    "day": days_map[i],
-                    **{cat: 0 for cat in categories}
-                }
-                for i in range(7)
-            }
+        ref_curr = now_sp - timedelta(weeks=week_offset)
+        curr_start = (ref_curr - timedelta(days=ref_curr.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        curr_end = curr_start + timedelta(
+            days=6, hours=23, minutes=59, seconds=59, microseconds=999999
+        )
+        prev_start = curr_start - timedelta(days=7)
 
-            active_students = set()
-            total_activities = 0
-
-            def resolve_submission_category(sub) -> str:
-                act = (sub.activity_type or "").strip().lower()
-                meta = sub.metadata if isinstance(sub.metadata, dict) else {}
-                cat = (meta.get("category") or "").strip().lower()
-
-                if act == "grammar" or cat == "grammar":
-                    return "grammar"
-                if act == "reading" or cat == "reading":
-                    return "reading"
-                if act in ("listening", "listenings", "podcast") or cat in ("listening", "listenings", "podcast"):
-                    return "listening"
-                if act in ("simulation", "simulations") or cat in ("simulation", "simulations"):
-                    return "speaking"
-                if act == "vocabulary" or cat == "vocabulary":
-                    return "vocabulary"
-                if act in ("flashcard", "flashcards") or cat == "flashcards":
-                    return "flashcards"
-                if act in ("games", "wordwall") or cat == "games":
-                    return "games"
-                if act in ("musics", "lingoclip") or cat == "musics":
-                    return "musics"
-                if act == "news" or cat == "news":
-                    return "news"
-                if act in ("trimestral_exam", "exam") or cat in ("trimestral_exam", "exam"):
-                    return "exam"
-                return "other"
-
-            subs = ActivitySubmission.objects.filter(
-                created_at__range=(start_week, end_week),
-                status="completed",
-            ).order_by("created_at")
-
-            seen_subs = set()
-            for s in subs:
-                uname = (s.username or "").strip().lower()
-                if not uname or uname in excluded_set:
-                    continue
-
-                local_dt = s.created_at.astimezone(SP_TZ)
-                local_date = local_dt.date()
-                if local_date not in days_data:
-                    continue
-
-                meta = s.metadata if isinstance(s.metadata, dict) else {}
-                item_id = (
-                    meta.get("activity_id")
-                    or meta.get("id")
-                    or meta.get("url")
-                    or meta.get("slug")
-                    or s.module_id
-                    or str(s.id)
-                )
-                cat = resolve_submission_category(s)
-
-                dedup_key = (uname, cat, str(item_id).strip().lower(), local_date)
-                if dedup_key in seen_subs:
-                    continue
-                seen_subs.add(dedup_key)
-
-                days_data[local_date][cat] += 1
-                total_activities += 1
-                active_students.add(uname)
-
-            from apps.activities.models import PronunciationHistory
-
-            pronunciations = (
-                PronunciationHistory.objects.filter(
-                    created_at__range=(start_week, end_week),
-                )
-                .defer("user_audio_b64")
-                .order_by("created_at")
-            )
-
-            seen_prons = set()
-            for p in pronunciations:
-                uname = (p.username or "").strip().lower()
-                if not uname or uname in excluded_set:
-                    continue
-
-                local_dt = p.created_at.astimezone(SP_TZ)
-                local_date = local_dt.date()
-                if local_date not in days_data:
-                    continue
-
-                phrase_clean = (p.target_phrase or "").strip().lower()
-                dedup_key = (uname, phrase_clean, local_date)
-                if dedup_key in seen_prons:
-                    continue
-                seen_prons.add(dedup_key)
-
-                days_data[local_date]["pronunciation"] += 1
-                total_activities += 1
-                active_students.add(uname)
-
-            voice_msgs = (
-                Message.objects.filter(
-                    created_at__range=(start_week, end_week),
-                    role="user",
-                )
-                .exclude(audio_b64__isnull=True)
-                .exclude(audio_b64="")
-                .only("id", "username", "session_id", "created_at")
-                .order_by("created_at")
-            )
-
-            seen_voice = set()
-            for m in voice_msgs:
-                uname = (m.username or "").strip().lower()
-                if not uname or uname in excluded_set:
-                    continue
-
-                local_dt = m.created_at.astimezone(SP_TZ)
-                local_date = local_dt.date()
-                if local_date not in days_data:
-                    continue
-
-                session_key = m.session_id or str(m.id)
-                dedup_key = (uname, session_key, local_date)
-                if dedup_key in seen_voice:
-                    continue
-                seen_voice.add(dedup_key)
-
-                days_data[local_date]["speaking"] += 1
-                total_activities += 1
-                active_students.add(uname)
-
-            weekly_list = [
-                days_data[start_week.date() + timedelta(days=i)] for i in range(7)
-            ]
-
+        def _init_bucket(start_dt):
             return {
-                "start_date": start_week.strftime("%Y-%m-%d"),
-                "end_date": end_week.strftime("%Y-%m-%d"),
-                "date_label": f"{start_week.strftime('%d %b')} – {end_week.strftime('%d %b %Y')}",
-                "active_students": len(active_students),
-                "total_activities": total_activities,
-                "weekly_activity": weekly_list,
+                "start": start_dt,
+                "end": start_dt + timedelta(days=6, hours=23, minutes=59, seconds=59, microseconds=999999),
+                "days": {
+                    (start_dt.date() + timedelta(days=i)): {
+                        "day": days_map[i],
+                        **{cat: 0 for cat in categories},
+                    }
+                    for i in range(7)
+                },
+                "active_students": set(),
+                "total_activities": 0,
+                "seen_subs": set(),
+                "seen_prons": set(),
+                "seen_voice": set(),
             }
 
-        current_data = _calc_week(week_offset)
-        prev_data = _calc_week(week_offset + 1)
+        curr_bucket = _init_bucket(curr_start)
+        prev_bucket = _init_bucket(prev_start)
+
+        def _pick_bucket(local_date):
+            if local_date in curr_bucket["days"]:
+                return curr_bucket
+            if local_date in prev_bucket["days"]:
+                return prev_bucket
+            return None
+
+        def resolve_submission_category(sub) -> str:
+            act = (sub.activity_type or "").strip().lower()
+            meta = sub.metadata if isinstance(sub.metadata, dict) else {}
+            cat = (meta.get("category") or "").strip().lower()
+
+            if act == "grammar" or cat == "grammar":
+                return "grammar"
+            if act == "reading" or cat == "reading":
+                return "reading"
+            if act in ("listening", "listenings", "podcast") or cat in ("listening", "listenings", "podcast"):
+                return "listening"
+            if act in ("simulation", "simulations") or cat in ("simulation", "simulations"):
+                return "speaking"
+            if act == "vocabulary" or cat == "vocabulary":
+                return "vocabulary"
+            if act in ("flashcard", "flashcards") or cat == "flashcards":
+                return "flashcards"
+            if act in ("games", "wordwall") or cat == "games":
+                return "games"
+            if act in ("musics", "lingoclip") or cat == "musics":
+                return "musics"
+            if act == "news" or cat == "news":
+                return "news"
+            if act in ("trimestral_exam", "exam") or cat in ("trimestral_exam", "exam"):
+                return "exam"
+            return "other"
+
+        subs = (
+            ActivitySubmission.objects.filter(
+                created_at__range=(prev_start, curr_end),
+                status="completed",
+            )
+            .only("id", "username", "module_id", "activity_type", "metadata", "created_at")
+            .order_by("created_at")
+        )
+        for s in subs:
+            uname = (s.username or "").strip().lower()
+            if not uname or uname in excluded_set:
+                continue
+            local_date = s.created_at.astimezone(SP_TZ).date()
+            bucket = _pick_bucket(local_date)
+            if not bucket:
+                continue
+
+            meta = s.metadata if isinstance(s.metadata, dict) else {}
+            item_id = (
+                meta.get("activity_id")
+                or meta.get("id")
+                or meta.get("url")
+                or meta.get("slug")
+                or s.module_id
+                or str(s.id)
+            )
+            cat = resolve_submission_category(s)
+            dedup_key = (uname, cat, str(item_id).strip().lower(), local_date)
+            if dedup_key in bucket["seen_subs"]:
+                continue
+            bucket["seen_subs"].add(dedup_key)
+            bucket["days"][local_date][cat] += 1
+            bucket["total_activities"] += 1
+            bucket["active_students"].add(uname)
+
+        from apps.activities.models import PronunciationHistory
+
+        pronunciations = (
+            PronunciationHistory.objects.filter(
+                created_at__range=(prev_start, curr_end),
+            )
+            .only("username", "target_phrase", "created_at")
+            .order_by("created_at")
+        )
+        for p in pronunciations:
+            uname = (p.username or "").strip().lower()
+            if not uname or uname in excluded_set:
+                continue
+            local_date = p.created_at.astimezone(SP_TZ).date()
+            bucket = _pick_bucket(local_date)
+            if not bucket:
+                continue
+            phrase_clean = (p.target_phrase or "").strip().lower()
+            dedup_key = (uname, phrase_clean, local_date)
+            if dedup_key in bucket["seen_prons"]:
+                continue
+            bucket["seen_prons"].add(dedup_key)
+            bucket["days"][local_date]["pronunciation"] += 1
+            bucket["total_activities"] += 1
+            bucket["active_students"].add(uname)
+
+        voice_msgs = (
+            Message.objects.filter(
+                created_at__range=(prev_start, curr_end),
+                role="user",
+            )
+            .exclude(audio_b64__isnull=True)
+            .exclude(audio_b64="")
+            .only("id", "username", "session_id", "created_at")
+            .order_by("created_at")
+        )
+        for m in voice_msgs:
+            uname = (m.username or "").strip().lower()
+            if not uname or uname in excluded_set:
+                continue
+            local_date = m.created_at.astimezone(SP_TZ).date()
+            bucket = _pick_bucket(local_date)
+            if not bucket:
+                continue
+            session_key = m.session_id or str(m.id)
+            dedup_key = (uname, session_key, local_date)
+            if dedup_key in bucket["seen_voice"]:
+                continue
+            bucket["seen_voice"].add(dedup_key)
+            bucket["days"][local_date]["speaking"] += 1
+            bucket["total_activities"] += 1
+            bucket["active_students"].add(uname)
+
+        def _finalize(bucket):
+            st = bucket["start"]
+            en = bucket["end"]
+            return {
+                "start_date": st.strftime("%Y-%m-%d"),
+                "end_date": en.strftime("%Y-%m-%d"),
+                "date_label": f"{st.strftime('%d %b')} – {en.strftime('%d %b %Y')}",
+                "active_students": len(bucket["active_students"]),
+                "total_activities": bucket["total_activities"],
+                "weekly_activity": [
+                    bucket["days"][st.date() + timedelta(days=i)] for i in range(7)
+                ],
+            }
+
+        current_data = _finalize(curr_bucket)
+        prev_data = _finalize(prev_bucket)
 
         diff_students = current_data["active_students"] - prev_data["active_students"]
         diff_activities = current_data["total_activities"] - prev_data["total_activities"]

@@ -18,6 +18,9 @@ class MessageAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
     show_full_result_count = False
 
+    def get_queryset(self, request):
+        return super().get_queryset(request).defer("audio_b64", "content")
+
 
 @admin.register(SimulationScenario)
 class SimulationScenarioAdmin(admin.ModelAdmin):

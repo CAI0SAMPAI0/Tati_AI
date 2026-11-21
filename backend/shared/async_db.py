@@ -9,9 +9,21 @@ def aget_user_by_username(username: str):
     return User.objects.filter(username=username).first()
 
 
+@database_sync_to_async
+def aget_user_auth_by_username(username: str):
+    """Lookup leve de autenticação para consumers WebSocket que só validam identidade e role."""
+    User = get_user_model()
+    return (
+        User.objects.filter(username=username)
+        .only("username", "role", "email", "name")
+        .first()
+    )
+
+
 __all__ = [
     "database_sync_to_async",
     "sync_to_async",
     "async_to_sync",
     "aget_user_by_username",
+    "aget_user_auth_by_username",
 ]

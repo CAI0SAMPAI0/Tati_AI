@@ -1,4 +1,5 @@
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, List, Set
 from django.core.cache import cache
@@ -78,11 +79,31 @@ class PresenceService:
                     "last_active": now_iso,
                 },
             )
-            try:
-                from apps.authentication.models import User
-                User.objects.filter(username=username).update(updated_at=datetime.now(timezone.utc))
-            except Exception as e:
-                logger.debug(f"[Presence] Erro ao atualizar updated_at do user: {e}")
+            def _touch_user_updated_at(uname: str):
+                try:
+                    from django.db import close_old_connections
+                    from apps.authentication.models import User
+
+                    close_old_connections()
+                    User.objects.filter(username=uname).update(
+                        updated_at=datetime.now(timezone.utc)
+                    )
+                except Exception as e:
+                    logger.debug(f"[Presence] Erro ao atualizar updated_at do user: {e}")
+                finally:
+                    try:
+                        from django.db import close_old_connections
+
+                        close_old_connections()
+                    except Exception:
+                        pass
+
+            threading.Thread(
+                target=_touch_user_updated_at,
+                args=(username,),
+                daemon=True,
+                name=f"presence-touch-{username}",
+            ).start()
 
         return was_empty
 

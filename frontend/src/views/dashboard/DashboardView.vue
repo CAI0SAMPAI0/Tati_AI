@@ -124,9 +124,19 @@ const currentNow = ref(Date.now());
 
 let pollInterval: any = null;
 let clockInterval: any = null;
+let inFlightDashboardFetch: Promise<void> | null = null;
+let lastDashboardFetchAt = 0;
 
 function handleRevalidate() {
+  // Coalesce eventos simultâneos (focus + visibilitychange) e evita tempestade de requests
+  if (Date.now() - lastDashboardFetchAt < 5000) return;
   loadDashboardData(true);
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    handleRevalidate();
+  }
 }
 
 function handleStudentUpdated(patch?: Record<string, any>) {
@@ -159,36 +169,42 @@ async function loadDashboardData(isSilent = false) {
     }
   }
 
-  try {
-    const cacheBuster = `_t=${Date.now()}`;
-    const statsUrl = ENDPOINTS.DASHBOARD_STATS.includes('?') ? `${ENDPOINTS.DASHBOARD_STATS}&${cacheBuster}` : `${ENDPOINTS.DASHBOARD_STATS}?${cacheBuster}`;
-    const studentsUrl = ENDPOINTS.DASHBOARD_STUDENTS.includes('?') ? `${ENDPOINTS.DASHBOARD_STUDENTS}&${cacheBuster}` : `${ENDPOINTS.DASHBOARD_STUDENTS}?${cacheBuster}`;
+  if (inFlightDashboardFetch) {
+    return inFlightDashboardFetch;
+  }
 
-    const [statsRes, studentsRes] = await Promise.all([
-      apiGet<any>(statsUrl).catch(() => null),
-      apiGet<any[]>(studentsUrl).catch(() => []),
-    ]);
-    if (statsRes) {
-      stats.value = statsRes;
-      setActivityCache(CACHE_STATS_KEY, statsRes, TTL_1_DAY_MS);
-    }
-    if (studentsRes && studentsRes.length > 0) {
-      students.value = studentsRes;
-      setActivityCache(CACHE_STUDENTS_KEY, studentsRes, TTL_1_DAY_MS);
-      if (selectedStudent.value) {
-        const freshSelected = studentsRes.find((s: any) => s.username === selectedStudent.value.username);
-        if (freshSelected) {
-          selectedStudent.value = { ...selectedStudent.value, ...freshSelected };
+  lastDashboardFetchAt = Date.now();
+  inFlightDashboardFetch = (async () => {
+    try {
+      const [statsRes, studentsRes] = await Promise.all([
+        apiGet<any>(ENDPOINTS.DASHBOARD_STATS).catch(() => null),
+        apiGet<any[]>(ENDPOINTS.DASHBOARD_STUDENTS).catch(() => []),
+      ]);
+      if (statsRes) {
+        stats.value = statsRes;
+        setActivityCache(CACHE_STATS_KEY, statsRes, TTL_1_DAY_MS);
+      }
+      if (studentsRes && studentsRes.length > 0) {
+        students.value = studentsRes;
+        setActivityCache(CACHE_STUDENTS_KEY, studentsRes, TTL_1_DAY_MS);
+        if (selectedStudent.value) {
+          const freshSelected = studentsRes.find((s: any) => s.username === selectedStudent.value.username);
+          if (freshSelected) {
+            selectedStudent.value = { ...selectedStudent.value, ...freshSelected };
+          }
         }
       }
+    } catch (err) {
+      console.error('Error loading dashboard data:', err);
+    } finally {
+      inFlightDashboardFetch = null;
+      if (!isSilent) {
+        isLoadingData.value = false;
+      }
     }
-  } catch (err) {
-    console.error('Error loading dashboard data:', err);
-  } finally {
-    if (!isSilent) {
-      isLoadingData.value = false;
-    }
-  }
+  })();
+
+  return inFlightDashboardFetch;
 }
 
 function isStudentOnline(s: any): boolean {
@@ -260,14 +276,10 @@ onMounted(() => {
   window.addEventListener('presence_sync', handlePresenceSync);
   window.addEventListener('dashboard_updated', handleDashboardUpdated);
 
-  // Revalida imediatamente ao focar / reconectar / aba visível
+  // Revalida ao focar / reconectar / aba visível (com cleanup correto para evitar vazamento)
   window.addEventListener('focus', handleRevalidate);
   window.addEventListener('online', handleRevalidate);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      handleRevalidate();
-    }
-  });
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 onUnmounted(() => {
@@ -276,6 +288,7 @@ onUnmounted(() => {
   if (clockInterval) clearInterval(clockInterval);
   window.removeEventListener('focus', handleRevalidate);
   window.removeEventListener('online', handleRevalidate);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('user_presence_changed', handlePresenceChanged);
   window.removeEventListener('presence_sync', handlePresenceSync);
   window.removeEventListener('dashboard_updated', handleDashboardUpdated);

@@ -29,6 +29,7 @@ import {
 import { apiGet, apiPost } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 const emit = defineEmits<{
   (e: 'open-student-exam', username: string): void;
@@ -337,14 +338,29 @@ const activeCloneSourceTrail = computed<LearningTrail | null>(() => {
   return sourcePreviewTrail.value;
 });
 
+const CACHE_STUDENTS_KEY = 'dashboard:students';
+
 async function loadStudents() {
+  const cachedStudents = peekActivityCache<any[]>(CACHE_STUDENTS_KEY);
+  if (cachedStudents && cachedStudents.length > 0) {
+    students.value = cachedStudents;
+    if (!selectedUsername.value) {
+      // watch(selectedUsername) dispara loadTrail automaticamente (evita request duplicado)
+      selectedUsername.value = students.value[0].username;
+    }
+    return;
+  }
+
   isLoadingStudents.value = true;
   try {
     const res = await apiGet<any[]>('/dashboard/students');
     students.value = Array.isArray(res) ? res : [];
-    if (students.value.length > 0 && !selectedUsername.value) {
-      selectedUsername.value = students.value[0].username;
-      loadTrail(selectedUsername.value);
+    if (students.value.length > 0) {
+      setActivityCache(CACHE_STUDENTS_KEY, students.value, TTL_1_DAY_MS);
+      if (!selectedUsername.value) {
+        // watch(selectedUsername) dispara loadTrail automaticamente (evita request duplicado)
+        selectedUsername.value = students.value[0].username;
+      }
     }
   } catch {
     toast.error('Failed to load students.');
@@ -355,11 +371,19 @@ async function loadStudents() {
 
 async function loadTrail(username: string, silent = false) {
   if (!username) return;
+  const cacheKey = `dashboard:trail:${username}`;
   if (!silent) {
-    isLoadingTrail.value = true;
+    const cachedTrail = peekActivityCache<LearningTrail>(cacheKey);
+    if (cachedTrail) {
+      trail.value = cachedTrail;
+      isLoadingTrail.value = false;
+    } else {
+      isLoadingTrail.value = true;
+    }
   }
   try {
     const res = await apiGet<LearningTrail>(`/dashboard/students/${username}/trail`);
+    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
     if (silent && trail.value) {
       mergeServerTrailInPlace(res);
     } else {

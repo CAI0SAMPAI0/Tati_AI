@@ -5,24 +5,52 @@ export interface NotificationMessage {
   data: Record<string, unknown>;
 }
 
-const RECONNECT_DELAY_MS = 3000;
+const BASE_RECONNECT_DELAY_MS = 3000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+const PING_INTERVAL_MS = 25000;
 const IS_DEBUG = false; // Mudo por padrão para não poluir o DevTools
 
 export class NotificationWebSocket {
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectAttempts = 0;
   private shouldReconnect = false;
   private beforeUnloadHandler: (() => void) | null = null;
+  private onlineHandler: (() => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   constructor(
     private readonly onMessage: (message: NotificationMessage) => void
   ) {}
 
-  connect(): void {
-    if (
+  isConnectingOrOpen(): boolean {
+    return (
       this.socket?.readyState === WebSocket.OPEN ||
       this.socket?.readyState === WebSocket.CONNECTING
-    ) {
+    );
+  }
+
+  private startPing(): void {
+    this.stopPing();
+    this.pingTimer = setInterval(() => {
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        try {
+          this.socket.send(JSON.stringify({ type: 'ping', client_time: Date.now() }));
+        } catch {}
+      }
+    }, PING_INTERVAL_MS);
+  }
+
+  private stopPing(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  connect(): void {
+    if (this.isConnectingOrOpen()) {
       return;
     }
 
@@ -37,19 +65,49 @@ export class NotificationWebSocket {
 
     this.shouldReconnect = true;
 
-    // Garante fechamento limpo ao recarregar/descarregar a página
+    // Garante fechamento limpo ao recarregar/descarregar a página e reconexão ao voltar online/visível
     if (typeof window !== 'undefined' && !this.beforeUnloadHandler) {
       this.beforeUnloadHandler = () => {
         this.shouldReconnect = false;
+        this.stopPing();
         if (this.socket) {
-          try {
-            this.socket.close(1000, 'Page unloaded');
-          } catch {}
+          const s = this.socket;
           this.socket = null;
+          if (s.readyState === WebSocket.OPEN) {
+            try {
+              s.close(1000, 'Page unloaded');
+            } catch {}
+          }
+        }
+      };
+      this.onlineHandler = () => {
+        if (this.shouldReconnect && !this.isConnectingOrOpen()) {
+          this.reconnectAttempts = 0;
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          this.connect();
+        }
+      };
+      this.visibilityHandler = () => {
+        if (
+          document.visibilityState === 'visible' &&
+          this.shouldReconnect &&
+          !this.isConnectingOrOpen()
+        ) {
+          this.reconnectAttempts = 0;
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          this.connect();
         }
       };
       window.addEventListener('beforeunload', this.beforeUnloadHandler);
       window.addEventListener('pagehide', this.beforeUnloadHandler);
+      window.addEventListener('online', this.onlineHandler);
+      document.addEventListener('visibilitychange', this.visibilityHandler);
     }
 
     try {
@@ -57,6 +115,8 @@ export class NotificationWebSocket {
       this.socket = socket;
 
       socket.onopen = () => {
+        this.reconnectAttempts = 0;
+        this.startPing();
         if (IS_DEBUG) console.debug('[NotificationWS] Conectado.');
       };
 
@@ -76,6 +136,7 @@ export class NotificationWebSocket {
       socket.onclose = (event) => {
         if (this.socket === socket) {
           this.socket = null;
+          this.stopPing();
         }
 
         // Se o fechamento foi normal (ex: logout ou unload) ou token inválido/restrito, não reconecta
@@ -98,10 +159,16 @@ export class NotificationWebSocket {
   private scheduleReconnect(): void {
     if (!this.shouldReconnect || this.reconnectTimer) return;
 
+    const delay = Math.min(
+      BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
+      MAX_RECONNECT_DELAY_MS
+    );
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 6);
+
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
-    }, RECONNECT_DELAY_MS);
+    }, delay);
   }
 
   send(data: any): boolean {
@@ -119,11 +186,22 @@ export class NotificationWebSocket {
 
   disconnect(): void {
     this.shouldReconnect = false;
+    this.stopPing();
 
-    if (this.beforeUnloadHandler && typeof window !== 'undefined') {
-      window.removeEventListener('beforeunload', this.beforeUnloadHandler);
-      window.removeEventListener('pagehide', this.beforeUnloadHandler);
-      this.beforeUnloadHandler = null;
+    if (typeof window !== 'undefined') {
+      if (this.beforeUnloadHandler) {
+        window.removeEventListener('beforeunload', this.beforeUnloadHandler);
+        window.removeEventListener('pagehide', this.beforeUnloadHandler);
+        this.beforeUnloadHandler = null;
+      }
+      if (this.onlineHandler) {
+        window.removeEventListener('online', this.onlineHandler);
+        this.onlineHandler = null;
+      }
+      if (this.visibilityHandler) {
+        document.removeEventListener('visibilitychange', this.visibilityHandler);
+        this.visibilityHandler = null;
+      }
     }
 
     if (this.reconnectTimer) {
@@ -134,9 +212,17 @@ export class NotificationWebSocket {
     if (this.socket) {
       const socket = this.socket;
       this.socket = null;
-      try {
-        socket.close(1000, 'Client disconnected');
-      } catch {}
+      if (socket.readyState === WebSocket.OPEN) {
+        try {
+          socket.close(1000, 'Client disconnected');
+        } catch {}
+      } else if (socket.readyState === WebSocket.CONNECTING) {
+        socket.onopen = () => {
+          try {
+            socket.close(1000, 'Client disconnected');
+          } catch {}
+        };
+      }
     }
   }
 }

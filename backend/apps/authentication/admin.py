@@ -19,6 +19,23 @@ class UserAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
     show_full_result_count = False
 
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .defer(
+                "profile",
+                "streak_data",
+                "xp_data",
+                "study_goals",
+                "vocabulary",
+                "weekly_plan",
+                "password",
+                "reset_token",
+                "temp_password",
+            )
+        )
+
     fieldsets = (
         ("Identificação", {"fields": ("username", "email", "name", "password")}),
         (

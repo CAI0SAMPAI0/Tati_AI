@@ -99,12 +99,10 @@ function handlePresenceChanged(event: any) {
 
 onMounted(() => {
   window.addEventListener('user_presence_changed', handlePresenceChanged);
-  window.addEventListener('user-presence-changed', handlePresenceChanged);
 });
 
 onUnmounted(() => {
   window.removeEventListener('user_presence_changed', handlePresenceChanged);
-  window.removeEventListener('user-presence-changed', handlePresenceChanged);
 });
 
 watch(

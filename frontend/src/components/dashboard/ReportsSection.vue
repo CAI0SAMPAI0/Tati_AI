@@ -14,6 +14,7 @@ import {
 import { apiGet } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
 import { levelLabel, normalizeLevel } from '@/constants/levels';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import LevelDistributionChart from '@/components/charts/LevelDistributionChart.vue';
 import ActivityBarChart, { MODALITY_CONFIG } from '@/components/charts/ActivityBarChart.vue';
 
@@ -156,24 +157,52 @@ function navigateWeek(delta: number) {
   }
 }
 
-async function loadReports() {
-  isLoading.value = true;
+const CACHE_REPORTS_OVERVIEW_KEY = 'dashboard:reports_overview_v1';
+const CACHE_REPORTS_WEEKLY_KEY = 'dashboard:reports_weekly_0_v1';
+const CACHE_STUDENTS_KEY = 'dashboard:students';
+
+async function loadReports(silent = false) {
+  const cachedOverview = peekActivityCache<ReportsPayload>(CACHE_REPORTS_OVERVIEW_KEY);
+  const cachedWeekly = peekActivityCache<WeeklyActivityResponse>(CACHE_REPORTS_WEEKLY_KEY);
+  const cachedStudents = peekActivityCache<any[]>(CACHE_STUDENTS_KEY);
+
+  if (cachedOverview) reportData.value = cachedOverview;
+  if (cachedWeekly) {
+    weeklyActivityData.value = cachedWeekly;
+    currentWeekOffset.value = cachedWeekly.week_offset;
+  }
+  if (cachedStudents && cachedStudents.length > 0) {
+    students.value = cachedStudents;
+  }
+
+  const hasWarmCache = Boolean(cachedOverview && cachedWeekly);
+  if (!silent && !hasWarmCache) {
+    isLoading.value = true;
+  }
+
   try {
-    const [repRes, stdRes, weeklyRes] = await Promise.allSettled([
+    // Reaproveita dashboard:students já carregado pelo DashboardView para evitar fetch duplicado de ~71KB
+    const needStudentsFetch = !cachedStudents || cachedStudents.length === 0;
+    const [repRes, weeklyRes, stdRes] = await Promise.allSettled([
       apiGet<ReportsPayload>('/dashboard/reports/overview'),
-      apiGet<any[]>('/dashboard/students'),
       apiGet<WeeklyActivityResponse>(`${ENDPOINTS.DASHBOARD_WEEKLY_ACTIVITY}?week_offset=0`),
+      needStudentsFetch ? apiGet<any[]>('/dashboard/students') : Promise.resolve(cachedStudents),
     ]);
 
     if (repRes.status === 'fulfilled' && repRes.value) {
       reportData.value = repRes.value;
-    }
-    if (stdRes.status === 'fulfilled' && stdRes.value) {
-      students.value = Array.isArray(stdRes.value) ? stdRes.value : [];
+      setActivityCache(CACHE_REPORTS_OVERVIEW_KEY, repRes.value, TTL_1_DAY_MS);
     }
     if (weeklyRes.status === 'fulfilled' && weeklyRes.value) {
       weeklyActivityData.value = weeklyRes.value;
       currentWeekOffset.value = weeklyRes.value.week_offset;
+      setActivityCache(CACHE_REPORTS_WEEKLY_KEY, weeklyRes.value, TTL_1_DAY_MS);
+    }
+    if (stdRes.status === 'fulfilled' && stdRes.value) {
+      students.value = Array.isArray(stdRes.value) ? stdRes.value : [];
+      if (needStudentsFetch && students.value.length > 0) {
+        setActivityCache(CACHE_STUDENTS_KEY, students.value, TTL_1_DAY_MS);
+      }
     }
   } catch (err) {
     console.error('Error loading reports overview:', err);

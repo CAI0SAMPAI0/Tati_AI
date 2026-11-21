@@ -2922,7 +2922,11 @@ class SubmissionService:
         from django.contrib.auth import get_user_model
 
         User = get_user_model()
-        user_obj = User.objects.filter(Q(username=username) | Q(email=username)).first()
+        user_obj = (
+            User.objects.filter(Q(username=username) | Q(email=username))
+            .only("username", "email")
+            .first()
+        )
         query = Q(username=username)
         if user_obj:
             query = query | Q(username=user_obj.username)
@@ -2930,7 +2934,17 @@ class SubmissionService:
                 query = query | Q(username=user_obj.email)
 
         subs = list(
-            ActivitySubmission.objects.filter(query).order_by("-created_at")
+            ActivitySubmission.objects.filter(query)
+            .only(
+                "id",
+                "module_id",
+                "activity_type",
+                "score",
+                "status",
+                "metadata",
+                "created_at",
+            )
+            .order_by("-created_at")
         )
         return [
             {

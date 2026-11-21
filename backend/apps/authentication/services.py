@@ -24,7 +24,13 @@ logger = logging.getLogger(__name__)
 class AuthService:
     @staticmethod
     def _build_user_out(user: User) -> UserOut:
-        prof = dict(user.profile) if isinstance(user.profile, dict) else {}
+        raw_prof = user.profile if isinstance(user.profile, dict) else {}
+        # Remove chaves internas pesadas (ex: leveling_history ~45KB+) que não são usadas pelo bootstrap /profile
+        prof = {
+            k: v
+            for k, v in raw_prof.items()
+            if k not in ("leveling_history", "active_leveling")
+        }
         phone_val = getattr(user, "phone", None) or prof.get("whatsapp_number") or ""
         if phone_val:
             prof["whatsapp_number"] = phone_val

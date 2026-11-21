@@ -160,6 +160,17 @@ decode_jwt_token = decode_token
 # Autenticação Ninja (HttpBearer)                                    
 
 
+# Campos pesados/sensíveis que não precisam ser transferidos no lookup de autenticação
+_AUTH_DEFER_FIELDS = (
+    "vocabulary",
+    "study_goals",
+    "weekly_plan",
+    "password",
+    "reset_token",
+    "temp_password",
+)
+
+
 class AuthBearer(HttpBearer):
     """
     Autenticador Bearer Token para endpoints Django-Ninja.
@@ -181,7 +192,11 @@ class AuthBearer(HttpBearer):
             return None
 
         try:
-            user = User.objects.filter(username=username).first()
+            user = (
+                User.objects.filter(username=username)
+                .defer(*_AUTH_DEFER_FIELDS)
+                .first()
+            )
             if not user:
                 return None
 
@@ -215,7 +230,11 @@ class OptionalAuthBearer:
                     and payload.get("token_type") != "hub_page_view"
                     and payload.get("sub")
                 ):
-                    user = User.objects.filter(username=payload["sub"]).first()
+                    user = (
+                        User.objects.filter(username=payload["sub"])
+                        .defer(*_AUTH_DEFER_FIELDS)
+                        .first()
+                    )
                     if user:
                         request.user = user
                         return user
@@ -229,7 +248,11 @@ class OptionalAuthBearer:
                 and payload.get("token_type") != "hub_page_view"
                 and payload.get("sub")
             ):
-                user = User.objects.filter(username=payload["sub"]).first()
+                user = (
+                    User.objects.filter(username=payload["sub"])
+                    .defer(*_AUTH_DEFER_FIELDS)
+                    .first()
+                )
                 if user:
                     request.user = user
                     return user

@@ -585,8 +585,13 @@ class LearningTrailService:
         cloned_usernames: List[str] = []
         last_saved_trail: Optional[Dict[str, Any]] = None
 
+        target_users_map = {
+            u.username: u
+            for u in User.objects.filter(username__in=target_usernames)
+        }
+
         for target_uname in target_usernames:
-            target_student = User.objects.filter(username=target_uname).first()
+            target_student = target_users_map.get(target_uname)
             if not target_student:
                 continue
 
