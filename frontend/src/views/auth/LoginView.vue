@@ -4,12 +4,15 @@ import { useRouter, useRoute } from 'vue-router';
 import { Bug, ArrowLeft } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import OtpCodeInput from '@/components/auth/OtpCodeInput.vue';
 import {
   loginWithCredentials,
   loginWithGoogle,
   registerUser,
   requestPasswordReset,
   resetPasswordWithToken,
+  send2faLoginCode,
+  verify2faLoginCode
 } from '@/api/auth';
 import { LEVEL_OPTIONS } from '@/constants/levels';
 import { API_BASE } from '@/api/client';
@@ -18,7 +21,7 @@ import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
 import DeveloperBugModal from '@/components/feedback/DeveloperBugModal.vue';
 
-type Tab = 'login' | 'register' | 'forgot' | 'reset';
+type Tab = 'login' | 'register' | 'forgot' | 'reset' | '2fa';
 
 const router = useRouter();
 const route = useRoute();
@@ -52,6 +55,13 @@ const forgotResult = ref<{ type: string; html: string } | null>(null);
 const resetToken = ref('');
 const resetPw = ref('');
 const resetConfirmPw = ref('');
+
+// Two Factor Authenticate
+const twoFactorChallenge = ref<any>(null);
+const twoFactorOtpId = ref('');
+const twoFactorCode = ref('');
+const twoFactorDest = ref('');
+const twoFactorSelectedChannel = ref<'email' | 'whatsapp'>('email');
 
 function clearMessages() {
   error.value = '';
@@ -201,10 +211,54 @@ async function handleLogin() {
   loading.value = true;
   try {
     const res = await loginWithCredentials(loginId.value.trim(), loginPw.value);
+    if ('requires_2fa' in res && res.requires_2fa && res.challenge_token) {
+      twoFactorChallenge.value = res;
+      twoFactorOtpId.value = '';
+      twoFactorCode.value = '';
+      activeTab.value = '2fa';
+      if (res.preferred_channel === 'email' || (res.preferred_channel === 'whatsapp' && res.has_whatsapp)) {
+        await handleSend2faCode(res.preferred_channel);
+      }
+      return;
+    }
+    if ('access_token' in res) {
+      setSession(res.access_token, res.user, res.refresh_token);
+      router.push('/chat');
+    }
+  } catch (err: any) {
+    error.value = err?.data?.detail || err?.message || 'Invalid credentials.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleSend2faCode(channel: 'email' | 'whatsapp') {
+  clearMessages();
+  if (!twoFactorChallenge.value?.challenge_token) return;
+  loading.value = true;
+  twoFactorSelectedChannel.value = channel;
+  try {
+    const res = await send2faLoginCode(twoFactorChallenge.value.challenge_token, channel);
+    twoFactorOtpId.value = res.otp_id;
+    twoFactorDest.value = res.masked_destination;
+    twoFactorCode.value = '';
+  } catch (err: any) {
+    error.value = err?.data?.detail || err?.message || 'Failed to send verification code.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleVerify2faCode() {
+  clearMessages();
+  if (!twoFactorOtpId.value || twoFactorCode.value.length !== 6) return;
+  loading.value = true;
+  try {
+    const res = await verify2faLoginCode(twoFactorOtpId.value, twoFactorCode.value);
     setSession(res.access_token, res.user, res.refresh_token);
     router.push('/chat');
   } catch (err: any) {
-    error.value = err?.data?.detail || err?.message || 'Invalid credentials.';
+    error.value = err?.data?.detail || err?.message || 'Invalid or expired verification code.';
   } finally {
     loading.value = false;
   }
@@ -242,8 +296,10 @@ async function handleRegister() {
     });
 
     const loginRes = await loginWithCredentials(regUsername.value, regPassword.value);
-    setSession(loginRes.access_token, loginRes.user, loginRes.refresh_token);
-    router.push('/chat');
+    if ('access_token' in loginRes) {
+      setSession(loginRes.access_token, loginRes.user, loginRes.refresh_token);
+      router.push('/chat');
+    }
   } catch (err: any) {
     error.value = err?.data?.detail || err?.message || 'Error creating account.';
   } finally {
@@ -331,7 +387,7 @@ async function handleResetSubmit() {
 
       <!-- Abas de seleção: Entrar ou Criar Conta -->
       <div
-        v-if="activeTab !== 'forgot' && activeTab !== 'reset'"
+        v-if="activeTab !== 'forgot' && activeTab !== 'reset' && activeTab !== '2fa'"
         class="flex bg-bg-secondary rounded-full p-[4px] mb-5 w-full max-w-[23.75rem] border border-border shadow-sm"
       >
         <button
@@ -362,7 +418,7 @@ async function handleResetSubmit() {
         </div>
 
         <!-- Social Google OAuth Button -->
-        <div v-if="activeTab !== 'forgot' && activeTab !== 'reset'">
+        <div v-if="activeTab !== 'forgot' && activeTab !== 'reset' && activeTab !== '2fa'">
           <button
             type="button"
             @click="handleGoogleLogin"
@@ -500,6 +556,75 @@ async function handleResetSubmit() {
             {{ forgotResult.html }}
           </div>
         </form>
+
+        <!-- Two-Factor Authentication (2FA) Verification Step -->
+        <div v-else-if="activeTab === '2fa'" class="space-y-5">
+          <div class="text-center space-y-1">
+            <h2 class="text-base font-bold text-text">Two-Step Verification</h2>
+            <p class="text-xs text-text-muted">
+              {{
+                twoFactorOtpId
+                  ? `Enter the 6-digit verification code sent to ${twoFactorDest}`
+                  : 'Choose where you want to receive your 6-digit verification code:'
+              }}
+            </p>
+          </div>
+
+          <!-- Channel Selection -->
+          <div v-if="!twoFactorOtpId" class="space-y-2.5">
+            <Button
+              v-if="twoFactorChallenge?.has_email"
+              full-width
+              :loading="loading && twoFactorSelectedChannel === 'email'"
+              @click="handleSend2faCode('email')"
+            >
+              Send via Email ({{ twoFactorChallenge.masked_email }})
+            </Button>
+            <Button
+              v-if="twoFactorChallenge?.has_whatsapp"
+              variant="secondary"
+              full-width
+              :loading="loading && twoFactorSelectedChannel === 'whatsapp'"
+              @click="handleSend2faCode('whatsapp')"
+            >
+              Send via WhatsApp ({{ twoFactorChallenge.masked_whatsapp }})
+            </Button>
+          </div>
+
+          <!-- 6-Digit Code Entry -->
+          <div v-else class="space-y-4">
+            <OtpCodeInput
+              v-model="twoFactorCode"
+              :disabled="loading"
+              @complete="handleVerify2faCode"
+              @resend="handleSend2faCode(twoFactorSelectedChannel)"
+            />
+            <Button
+              full-width
+              :loading="loading"
+              :disabled="twoFactorCode.length !== 6"
+              @click="handleVerify2faCode"
+            >
+              Verify & Sign in
+            </Button>
+            <button
+              v-if="twoFactorChallenge?.has_email && twoFactorChallenge?.has_whatsapp"
+              type="button"
+              @click="twoFactorOtpId = ''"
+              class="w-full text-xs text-text-muted hover:text-primary underline"
+            >
+              Use another delivery method (Email / WhatsApp)
+            </button>
+          </div>
+
+          <button
+            type="button"
+            @click="switchTab('login')"
+            class="w-full text-xs text-text-muted hover:text-text flex items-center justify-center gap-1"
+          >
+            <ArrowLeft class="w-3.5 h-3.5" /> Back to sign in
+          </button>
+        </div>
       </div>
 
       <!-- Footer Bug Report Modal Trigger -->

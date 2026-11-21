@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import OtpCodeInput from '@/components/auth/OtpCodeInput.vue';
+import {
+  get2faStatus,
+  send2faSetupCode,
+  confirm2faSetupCode,
+  disable2fa,
+} from '@/api/auth';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
@@ -85,6 +92,119 @@ const isDeleteModalOpen = ref(false);
 const deleteConfirmInput = ref('');
 const isDeleting = ref(false);
 
+// Two-Factor Authentication (2FA)
+const twoFactor = ref({
+  enabled: false,
+  channel: 'email' as 'email' | 'whatsapp' | 'ask',
+  email: user.value?.email || '',
+  has_email: Boolean(user.value?.email),
+  masked_email: user.value?.email || '',
+  whatsapp_number: (user.value as any)?.profile?.whatsapp_number || (user.value as any)?.phone || '',
+  has_whatsapp: Boolean((user.value as any)?.profile?.whatsapp_number || (user.value as any)?.phone),
+  masked_whatsapp: '',
+  whatsapp_verified: false,
+});
+const tfSetupChannel = ref<'email' | 'whatsapp'>('email');
+const tfPreferredChannel = ref<'email' | 'whatsapp' | 'ask'>('ask');
+const tfWhatsappInput = ref(
+  (user.value as any)?.profile?.whatsapp_number || (user.value as any)?.phone || ''
+);
+const tfOtpId = ref('');
+const tfOtpCode = ref('');
+const tfMaskedDest = ref('');
+const tfDisablePassword = ref('');
+const tfLoading = ref(false);
+
+const tfDisplayEmail = computed(
+  () => twoFactor.value.email || formData.value.email || user.value?.email || ''
+);
+const tfDisplayWhatsapp = computed(
+  () =>
+    twoFactor.value.whatsapp_number ||
+    formData.value.whatsapp_number ||
+    (user.value as any)?.profile?.whatsapp_number ||
+    (user.value as any)?.phone ||
+    ''
+);
+
+async function load2faStatus() {
+  try {
+    const data = await get2faStatus();
+    twoFactor.value = data;
+    tfPreferredChannel.value = data.channel || 'ask';
+    if (data.whatsapp_number) {
+      tfWhatsappInput.value = data.whatsapp_number;
+      if (!formData.value.whatsapp_number) {
+        formData.value.whatsapp_number = data.whatsapp_number;
+      }
+    } else if (formData.value.whatsapp_number && !tfWhatsappInput.value) {
+      tfWhatsappInput.value = formData.value.whatsapp_number;
+    }
+  } catch { }
+}
+
+async function handleStart2faSetup() {
+  tfLoading.value = true;
+  try {
+    const targetPhone = tfWhatsappInput.value.trim() || tfDisplayWhatsapp.value.trim();
+    const res = await send2faSetupCode({
+      channel: tfSetupChannel.value,
+      preferred_channel: tfPreferredChannel.value,
+      whatsapp_number: tfSetupChannel.value === 'whatsapp' ? targetPhone : undefined,
+    });
+    tfOtpId.value = res.otp_id;
+    tfMaskedDest.value = res.masked_destination;
+    tfOtpCode.value = '';
+    toast.success(`Verification code sent to ${res.masked_destination}`);
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Failed to send 2FA code.');
+  } finally {
+    tfLoading.value = false;
+  }
+}
+
+async function handleConfirm2faSetup() {
+  if (tfOtpCode.value.length !== 6) return;
+  tfLoading.value = true;
+  try {
+    const updated = await confirm2faSetupCode(tfOtpId.value, tfOtpCode.value);
+    twoFactor.value = updated;
+    if (updated.whatsapp_number) {
+      tfWhatsappInput.value = updated.whatsapp_number;
+      formData.value.whatsapp_number = updated.whatsapp_number;
+      updateUserData({
+        phone: updated.whatsapp_number,
+        profile: {
+          ...(user.value?.profile || {}),
+          whatsapp_number: updated.whatsapp_number,
+        },
+      } as any);
+    }
+    tfOtpId.value = '';
+    tfOtpCode.value = '';
+    toast.success('Two-factor authentication enabled successfully!');
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Invalid verification code.');
+  } finally {
+    tfLoading.value = false;
+  }
+}
+
+async function handleDisable2fa() {
+  if (!tfDisablePassword.value) return toast.error('Please enter your current password.');
+  tfLoading.value = true;
+  try {
+    const updated = await disable2fa(tfDisablePassword.value);
+    twoFactor.value = updated;
+    tfDisablePassword.value = '';
+    toast.success('Two-factor authentication disabled.');
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Incorrect password.');
+  } finally {
+    tfLoading.value = false;
+  }
+}
+
 // Ranking & Score Data
 const positionData = ref<{ position: number; score: number; total_students: number; is_staff?: boolean } | null>(null);
 const streakData = ref<{ current_streak: number; longest_streak: number } | null>(null);
@@ -142,17 +262,17 @@ async function fetchStats() {
   try {
     const pos = await apiGet<any>('/users/progress/ranking/position');
     positionData.value = pos;
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const stk = await apiGet<any>(ENDPOINTS.STREAK);
     streakData.value = stk;
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const achs = await apiGet<any[]>('/activities/achievements/my');
     achievements.value = Array.isArray(achs) ? achs : [];
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function fetchNotificationPrefs() {
@@ -161,12 +281,15 @@ async function fetchNotificationPrefs() {
     if (data) {
       if (data.whatsapp_number) {
         formData.value.whatsapp_number = data.whatsapp_number;
+        if (!tfWhatsappInput.value) {
+          tfWhatsappInput.value = data.whatsapp_number;
+        }
       }
       if (typeof data.allow_whatsapp_notifications === 'boolean') {
         formData.value.allow_whatsapp_notifications = data.allow_whatsapp_notifications;
       }
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function fetchFeedbacks() {
@@ -193,11 +316,12 @@ async function fetchUserProfile() {
     if (fresh) {
       updateUserData(fresh);
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 onMounted(() => {
   fetchUserProfile();
+  load2faStatus();
   fetchStats();
   fetchNotificationPrefs();
   if (tab.value === 'feedbacks') {
@@ -211,6 +335,13 @@ watch(
   (u) => {
     if (u) {
       const savedPhone = (u?.profile as any)?.whatsapp_number || (u as any)?.phone || '';
+      if (savedPhone && !tfWhatsappInput.value) {
+        tfWhatsappInput.value = savedPhone;
+      }
+      if (u.email && !twoFactor.value.email) {
+        twoFactor.value.email = u.email;
+        twoFactor.value.has_email = true;
+      }
       formData.value = {
         ...formData.value,
         name: u.name || formData.value.name,
@@ -275,7 +406,7 @@ async function autoSaveProfile(dataToSave: typeof formData.value) {
           whatsapp_number: formatted || null,
           allow_whatsapp_notifications: dataToSave.allow_whatsapp_notifications,
           whatsapp_enabled: dataToSave.allow_whatsapp_notifications,
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       toast.success('Alterações salvas! ✔');
@@ -377,12 +508,9 @@ async function handleDeleteAccount() {
     <div class="max-w-4xl mx-auto px-4 py-8 md:py-12 space-y-6 animate-fade-in">
       <!-- Top header with back button -->
       <div class="flex items-center gap-3">
-        <button
-          type="button"
-          @click="router.push('/chat')"
+        <button type="button" @click="router.push('/chat')"
           class="w-10 h-10 rounded-xl bg-surface hover:bg-surface-hover border border-border flex items-center justify-center text-text-muted hover:text-text transition-colors shrink-0 cursor-pointer"
-          aria-label="Back to chat"
-        >
+          aria-label="Back to chat">
           <ArrowLeft class="w-4 h-4" />
         </button>
         <div>
@@ -397,16 +525,16 @@ async function handleDeleteAccount() {
       </div>
 
       <!-- Profile Hero Card -->
-      <div class="bg-surface border border-border rounded-3xl p-6 flex flex-col md:flex-row items-center gap-6 shadow-xs">
+      <div
+        class="bg-surface border border-border rounded-3xl p-6 flex flex-col md:flex-row items-center gap-6 shadow-xs">
         <div class="relative group shrink-0">
-          <div class="w-20 h-20 rounded-full bg-gradient-to-tr from-primary to-accent p-0.5 overflow-hidden flex items-center justify-center shadow-md">
-            <img
-              :src="avatarUrl"
-              alt="Profile avatar"
-              class="w-full h-full rounded-full object-cover"
-             referrerpolicy="no-referrer" />
+          <div
+            class="w-20 h-20 rounded-full bg-gradient-to-tr from-primary to-accent p-0.5 overflow-hidden flex items-center justify-center shadow-md">
+            <img :src="avatarUrl" alt="Profile avatar" class="w-full h-full rounded-full object-cover"
+              referrerpolicy="no-referrer" />
           </div>
-          <label class="absolute bottom-0 right-0 w-7 h-7 bg-primary text-white rounded-full flex items-center justify-center cursor-pointer shadow-md hover:bg-primary-hover transition-colors border-2 border-surface">
+          <label
+            class="absolute bottom-0 right-0 w-7 h-7 bg-primary text-white rounded-full flex items-center justify-center cursor-pointer shadow-md hover:bg-primary-hover transition-colors border-2 border-surface">
             <Camera class="w-3.5 h-3.5" />
             <input type="file" class="hidden" accept="image/*" @change="handlePhotoUpload" />
           </label>
@@ -417,7 +545,8 @@ async function handleDeleteAccount() {
             <h2 class="text-xl font-bold text-text truncate">
               {{ user?.name || (user as any)?.nickname || user?.username || 'Student' }}
             </h2>
-            <span class="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[0.7rem] font-bold tracking-wider uppercase border border-primary/20">
+            <span
+              class="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[0.7rem] font-bold tracking-wider uppercase border border-primary/20">
               {{ formData.level || 'A1' }} · INTERMEDIATE
             </span>
           </div>
@@ -427,7 +556,8 @@ async function handleDeleteAccount() {
         </div>
 
         <!-- Competition Stats Badges or Staff Badge -->
-        <div v-if="isStaff" class="flex items-center gap-2.5 px-4 py-3 bg-primary/10 border border-primary/20 rounded-2xl shrink-0">
+        <div v-if="isStaff"
+          class="flex items-center gap-2.5 px-4 py-3 bg-primary/10 border border-primary/20 rounded-2xl shrink-0">
           <Sparkles class="w-4 h-4 text-primary" />
           <div class="flex flex-col">
             <span class="text-xs font-black uppercase tracking-wider text-primary">
@@ -438,8 +568,10 @@ async function handleDeleteAccount() {
         </div>
 
         <div v-else class="flex items-center gap-3 shrink-0">
-          <div class="flex flex-col items-center px-4 py-2.5 bg-primary/5 border-l-4 border-primary rounded-xl border border-primary/10">
-            <div class="flex items-center gap-1.5 text-primary text-[0.65rem] font-bold uppercase tracking-wider mb-0.5">
+          <div
+            class="flex flex-col items-center px-4 py-2.5 bg-primary/5 border-l-4 border-primary rounded-xl border border-primary/10">
+            <div
+              class="flex items-center gap-1.5 text-primary text-[0.65rem] font-bold uppercase tracking-wider mb-0.5">
               <TrendingUp class="w-3 h-3" />
               <span>Score</span>
             </div>
@@ -449,8 +581,10 @@ async function handleDeleteAccount() {
             <span class="text-[0.6rem] text-text-muted">competition pts</span>
           </div>
 
-          <div class="flex flex-col items-center px-4 py-2.5 bg-orange-500/5 border-l-4 border-orange-500 rounded-xl border border-orange-500/10">
-            <div class="flex items-center gap-1.5 text-orange-500 text-[0.65rem] font-bold uppercase tracking-wider mb-0.5">
+          <div
+            class="flex flex-col items-center px-4 py-2.5 bg-orange-500/5 border-l-4 border-orange-500 rounded-xl border border-orange-500/10">
+            <div
+              class="flex items-center gap-1.5 text-orange-500 text-[0.65rem] font-bold uppercase tracking-wider mb-0.5">
               <Medal class="w-3 h-3" />
               <span>Rank</span>
             </div>
@@ -464,18 +598,12 @@ async function handleDeleteAccount() {
 
       <!-- Navigation Tabs -->
       <div class="flex gap-1 p-1 bg-surface border border-border rounded-2xl overflow-x-auto scrollbar-none">
-        <button
-          v-for="t in TABS"
-          :key="t.id"
-          type="button"
-          @click="tab = t.id"
+        <button v-for="t in TABS" :key="t.id" type="button" @click="tab = t.id"
           class="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer"
-          :class="
-            tab === t.id
+          :class="tab === t.id
               ? 'bg-primary text-white shadow-glow'
               : 'text-text-muted hover:text-text hover:bg-surface-hover'
-          "
-        >
+            ">
           <component :is="t.icon" class="w-4 h-4" />
           <span>{{ t.label }}</span>
         </button>
@@ -496,35 +624,23 @@ async function handleDeleteAccount() {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Full Name</label>
-              <Input
-                :model-value="formData.name"
-                @update:model-value="(val) => handleFieldChange('name', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input :model-value="formData.name" @update:model-value="(val) => handleFieldChange('name', val)"
+                @blur="handleFieldBlur" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Nickname</label>
-              <Input
-                :model-value="formData.nickname"
-                @update:model-value="(val) => handleFieldChange('nickname', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input :model-value="formData.nickname" @update:model-value="(val) => handleFieldChange('nickname', val)"
+                @blur="handleFieldBlur" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Email</label>
-              <Input
-                :model-value="formData.email"
-                @update:model-value="(val) => handleFieldChange('email', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input :model-value="formData.email" @update:model-value="(val) => handleFieldChange('email', val)"
+                @blur="handleFieldBlur" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Occupation</label>
-              <Input
-                :model-value="formData.occupation"
-                @update:model-value="(val) => handleFieldChange('occupation', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input :model-value="formData.occupation"
+                @update:model-value="(val) => handleFieldChange('occupation', val)" @blur="handleFieldBlur" />
             </div>
           </div>
         </section>
@@ -542,39 +658,29 @@ async function handleDeleteAccount() {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">English Level</label>
-              <Select
-                :model-value="formData.level"
+              <Select :model-value="formData.level"
                 @update:model-value="(val) => handleFieldChange('level', normalizeLevel(val))"
-                :options="LEVEL_OPTIONS"
-              />
+                :options="LEVEL_OPTIONS" />
             </div>
 
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Learning Focus</label>
-              <Select
-                :model-value="formData.focus"
-                @update:model-value="(val) => handleFieldChange('focus', val)"
+              <Select :model-value="formData.focus" @update:model-value="(val) => handleFieldChange('focus', val)"
                 :options="[
                   { value: 'General Conversation', label: 'General Conversation' },
                   { value: 'Business English', label: 'Business English' },
                   { value: 'Job Interviews', label: 'Job Interviews' },
                   { value: 'Travel English', label: 'Travel English' },
                   { value: 'Academic English', label: 'Academic English' },
-                ]"
-              />
+                ]" />
             </div>
 
             <div class="space-y-1.5 md:col-span-2">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">
                 Guardian / Supervisor Email (Weekly Reports)
               </label>
-              <Input
-                type="email"
-                placeholder="guardian@example.com"
-                :model-value="formData.responsible_email"
-                @update:model-value="(val) => handleFieldChange('responsible_email', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input type="email" placeholder="guardian@example.com" :model-value="formData.responsible_email"
+                @update:model-value="(val) => handleFieldChange('responsible_email', val)" @blur="handleFieldBlur" />
             </div>
 
             <div class="space-y-1.5 md:col-span-2">
@@ -584,23 +690,14 @@ async function handleDeleteAccount() {
                 </label>
                 <span class="text-[0.65rem] font-medium text-primary">Automatically saves</span>
               </div>
-              <Input
-                type="tel"
-                placeholder="5511999999999"
-                :model-value="formData.whatsapp_number"
-                @update:model-value="(val) => handleFieldChange('whatsapp_number', val)"
-                @blur="handleFieldBlur"
-              />
+              <Input type="tel" placeholder="5511999999999" :model-value="formData.whatsapp_number"
+                @update:model-value="(val) => handleFieldChange('whatsapp_number', val)" @blur="handleFieldBlur" />
             </div>
 
-            <div class="md:col-span-2 flex items-start gap-3 bg-bg-secondary/40 p-4 rounded-2xl border border-border/50">
-              <input
-                type="checkbox"
-                id="allow_whatsapp_notifications"
-                v-model="formData.allow_whatsapp_notifications"
-                @change="handleFieldBlur"
-                class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer"
-              />
+            <div
+              class="md:col-span-2 flex items-start gap-3 bg-bg-secondary/40 p-4 rounded-2xl border border-border/50">
+              <input type="checkbox" id="allow_whatsapp_notifications" v-model="formData.allow_whatsapp_notifications"
+                @change="handleFieldBlur" class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer" />
               <label for="allow_whatsapp_notifications" class="space-y-0.5 cursor-pointer">
                 <div class="text-xs font-bold text-text flex items-center gap-1.5">
                   <Bell class="w-3.5 h-3.5 text-primary" />
@@ -656,17 +753,12 @@ async function handleDeleteAccount() {
           </div>
 
           <div class="bg-surface border border-border rounded-2xl p-5 flex items-center gap-4">
-            <div
-              class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
-              :class="currentStreak > 0 ? 'bg-orange-500/10' : 'bg-muted/10'"
-            >
-              <img
-                :src="currentStreak > 0 ? '/images/streak-active.svg' : '/images/streak-inactive.svg'"
-                referrerpolicy="no-referrer"
-                alt="Streak"
+            <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
+              :class="currentStreak > 0 ? 'bg-orange-500/10' : 'bg-muted/10'">
+              <img :src="currentStreak > 0 ? '/images/streak-active.svg' : '/images/streak-inactive.svg'"
+                referrerpolicy="no-referrer" alt="Streak"
                 class="w-6 h-6 object-contain transition-transform hover:scale-110"
-                :class="{ 'opacity-40 grayscale': currentStreak === 0 }"
-              />
+                :class="{ 'opacity-40 grayscale': currentStreak === 0 }" />
             </div>
             <div>
               <div class="text-2xl font-black text-text tabular-nums">{{ currentStreak }} days</div>
@@ -684,11 +776,8 @@ async function handleDeleteAccount() {
               <Trophy class="w-4 h-4" />
               <h2>Recent Achievements</h2>
             </div>
-            <button
-              type="button"
-              @click="router.push('/achievements')"
-              class="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
-            >
+            <button type="button" @click="router.push('/achievements')"
+              class="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer">
               <span>View all</span>
               <ChevronRight class="w-3.5 h-3.5" />
             </button>
@@ -696,12 +785,10 @@ async function handleDeleteAccount() {
 
           <div class="space-y-3 pt-2">
             <template v-if="recentAchievements.length > 0">
-              <div
-                v-for="ach in recentAchievements"
-                :key="ach.id"
-                class="p-4 rounded-2xl bg-bg-secondary/40 border border-border flex items-center gap-4 hover:border-primary/30 transition-all"
-              >
-                <div class="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-xl shrink-0">
+              <div v-for="ach in recentAchievements" :key="ach.id"
+                class="p-4 rounded-2xl bg-bg-secondary/40 border border-border flex items-center gap-4 hover:border-primary/30 transition-all">
+                <div
+                  class="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-xl shrink-0">
                   <Flame v-if="ach.category === 'streak'" class="w-5 h-5 text-orange-500" />
                   <Sparkles v-else-if="ach.category === 'messages'" class="w-5 h-5 text-yellow-500" />
                   <Target v-else-if="ach.category === 'activities'" class="w-5 h-5 text-primary" />
@@ -747,12 +834,7 @@ async function handleDeleteAccount() {
               </div>
             </div>
 
-            <Button
-              variant="secondary"
-              size="sm"
-              @click="fetchFeedbacks"
-              class="gap-2 shrink-0 self-end sm:self-auto"
-            >
+            <Button variant="secondary" size="sm" @click="fetchFeedbacks" class="gap-2 shrink-0 self-end sm:self-auto">
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingFeedbacks }" />
               <span>Refresh</span>
             </Button>
@@ -762,63 +844,50 @@ async function handleDeleteAccount() {
             <div class="w-8 h-8 border-3 border-primary/20 border-t-primary rounded-full animate-spin"></div>
           </div>
 
-          <div v-else-if="myFeedbacks.length === 0" class="bg-bg border border-border rounded-2xl p-8 text-center space-y-3">
+          <div v-else-if="myFeedbacks.length === 0"
+            class="bg-bg border border-border rounded-2xl p-8 text-center space-y-3">
             <MessageSquareHeart class="w-9 h-9 mx-auto text-text-muted/40" />
             <h3 class="text-sm font-bold text-text">No feedback submitted yet</h3>
             <p class="text-xs text-text-muted max-w-sm mx-auto">
-              When practicing activities or simulations, click the feedback icon to send comments and questions directly to Tatiana.
+              When practicing activities or simulations, click the feedback icon to send comments and questions directly
+              to
+              Tatiana.
             </p>
           </div>
 
           <div v-else class="space-y-4">
-            <div
-              v-for="item in myFeedbacks"
-              :key="item.id"
-              class="bg-bg border rounded-2xl p-5 space-y-4 transition-all"
-              :class="
-                item.teacher_reply && item.teacher_reply.trim()
+            <div v-for="item in myFeedbacks" :key="item.id"
+              class="bg-bg border rounded-2xl p-5 space-y-4 transition-all" :class="item.teacher_reply && item.teacher_reply.trim()
                   ? 'border-primary/40 ring-1 ring-primary/10 shadow-xs'
                   : 'border-border/80'
-              "
-            >
+                ">
               <!-- Top: Badges & Status -->
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="px-2.5 py-1 rounded-xl text-xs font-semibold bg-surface border border-border text-text">
                     {{ item.area ? item.area.toUpperCase() : 'GENERAL' }}
                   </span>
-                  <span
-                    v-if="item.activity_title"
-                    class="px-2.5 py-1 rounded-xl text-xs bg-surface border border-border text-text-muted truncate max-w-[220px]"
-                  >
+                  <span v-if="item.activity_title"
+                    class="px-2.5 py-1 rounded-xl text-xs bg-surface border border-border text-text-muted truncate max-w-[220px]">
                     {{ item.activity_title }}
                   </span>
-                  <span class="px-2 py-0.5 rounded-lg text-xs font-black bg-primary/10 text-primary border border-primary/20">
+                  <span
+                    class="px-2 py-0.5 rounded-lg text-xs font-black bg-primary/10 text-primary border border-primary/20">
                     {{ item.cefr_level || 'A1' }}
                   </span>
                 </div>
 
                 <div class="flex items-center gap-3">
                   <div class="flex items-center gap-0.5">
-                    <Star
-                      v-for="star in 5"
-                      :key="star"
-                      class="w-3.5 h-3.5"
-                      :class="
-                        star <= item.rating
-                          ? 'fill-amber-400 text-amber-400'
-                          : 'text-border fill-transparent'
-                      "
-                    />
+                    <Star v-for="star in 5" :key="star" class="w-3.5 h-3.5" :class="star <= item.rating
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-border fill-transparent'
+                      " />
                   </div>
-                  <span
-                    class="flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border"
-                    :class="
-                      item.teacher_reply && item.teacher_reply.trim()
-                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                        : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                    "
-                  >
+                  <span class="flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border" :class="item.teacher_reply && item.teacher_reply.trim()
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                      : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                    ">
                     <CheckCircle2 v-if="item.teacher_reply && item.teacher_reply.trim()" class="w-3 h-3" />
                     <Clock v-else class="w-3 h-3" />
                     <span>{{ item.teacher_reply && item.teacher_reply.trim() ? 'Replied' : 'Pending' }}</span>
@@ -827,17 +896,17 @@ async function handleDeleteAccount() {
               </div>
 
               <!-- Student Comment -->
-              <div class="text-sm text-text leading-relaxed bg-surface/50 border border-border/60 rounded-xl p-3.5 italic">
+              <div
+                class="text-sm text-text leading-relaxed bg-surface/50 border border-border/60 rounded-xl p-3.5 italic">
                 &ldquo;{{ item.comment }}&rdquo;
               </div>
 
               <!-- Teacher Reply -->
-              <div
-                v-if="item.teacher_reply && item.teacher_reply.trim()"
-                class="bg-primary/5 border border-primary/25 rounded-2xl p-4 space-y-2"
-              >
+              <div v-if="item.teacher_reply && item.teacher_reply.trim()"
+                class="bg-primary/5 border border-primary/25 rounded-2xl p-4 space-y-2">
                 <div class="flex items-center gap-2.5">
-                  <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-primary to-accent text-white font-bold flex items-center justify-center text-xs shadow-xs">
+                  <div
+                    class="w-8 h-8 rounded-xl bg-gradient-to-tr from-primary to-accent text-white font-bold flex items-center justify-center text-xs shadow-xs">
                     T
                   </div>
                   <div>
@@ -880,26 +949,122 @@ async function handleDeleteAccount() {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">New Password</label>
-              <Input
-                type="password"
-                auto-complete="new-password"
-                v-model="pwData.new_pw"
-              />
+              <Input type="password" auto-complete="new-password" v-model="pwData.new_pw" />
             </div>
 
             <div class="space-y-1.5">
-              <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Confirm New Password</label>
-              <Input
-                type="password"
-                auto-complete="new-password"
-                v-model="pwData.confirm_pw"
-              />
+              <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Confirm New
+                Password</label>
+              <Input type="password" auto-complete="new-password" v-model="pwData.confirm_pw" />
             </div>
           </div>
 
           <Button class="w-full font-bold" @click="handleChangePassword">
             Update password
           </Button>
+        </section>
+
+        <!-- Two-Factor Authentication (2FA) -->
+        <section class="bg-surface border border-border rounded-3xl p-6 md:p-8 space-y-5">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h2 class="font-bold text-base text-text">Two-Factor Authentication (2FA)</h2>
+              <p class="text-xs text-text-muted mt-0.5">
+                Require a 6-digit verification code via Email or WhatsApp in addition to your password when signing in.
+              </p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-bold shrink-0"
+              :class="twoFactor.enabled ? 'bg-success/15 text-success' : 'bg-bg-secondary text-text-muted'">
+              {{ twoFactor.enabled ? 'Enabled' : 'Disabled' }}
+            </span>
+          </div>
+
+          <!-- Enable 2FA -->
+          <div v-if="!twoFactor.enabled" class="space-y-4">
+            <div v-if="!tfOtpId" class="space-y-3">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="space-y-1">
+                  <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Verify now via</label>
+                  <select v-model="tfSetupChannel"
+                    class="w-full p-2.5 rounded-xl border border-border bg-input text-sm text-text">
+                    <option value="email">
+                      Email {{ tfDisplayEmail ? `(${twoFactor.masked_email || tfDisplayEmail})` : '' }}
+                    </option>
+                    <option value="whatsapp">
+                      WhatsApp {{ tfDisplayWhatsapp ? `(${twoFactor.masked_whatsapp || tfDisplayWhatsapp})` : '(add number)' }}
+                    </option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">On sign-in, send via</label>
+                  <select v-model="tfPreferredChannel"
+                    class="w-full p-2.5 rounded-xl border border-border bg-input text-sm text-text">
+                    <option value="ask">Ask every time (Email or WhatsApp)</option>
+                    <option value="email">Always Email</option>
+                    <option value="whatsapp">Always WhatsApp</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Pre-filled destination preview / input -->
+              <div v-if="tfSetupChannel === 'email'" class="space-y-1">
+                <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Account Email</label>
+                <Input :model-value="tfDisplayEmail" disabled placeholder="No email on file" />
+              </div>
+
+              <div v-if="tfSetupChannel === 'whatsapp'" class="space-y-1">
+                <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">WhatsApp Number (with area code)</label>
+                <Input v-model="tfWhatsappInput" placeholder="e.g. 5511999998888" />
+                <p class="text-[11px] text-text-muted">
+                  {{ tfDisplayWhatsapp
+                    ? 'Pre-filled from your profile. You can keep it or update it before verifying.'
+                    : 'No WhatsApp number saved yet. Enter your number to verify and save it to your profile.' }}
+                </p>
+              </div>
+
+              <Button :loading="tfLoading" @click="handleStart2faSetup" class="w-full font-bold">
+                Send Verification Code & Enable 2FA
+              </Button>
+            </div>
+
+            <div v-else class="space-y-4 p-4 rounded-2xl bg-bg-secondary/50 border border-border">
+              <p class="text-xs text-text-muted text-center">
+                Enter the 6-digit verification code sent to <strong>{{ tfMaskedDest }}</strong>:
+              </p>
+              <OtpCodeInput v-model="tfOtpCode" :disabled="tfLoading" @complete="handleConfirm2faSetup"
+                @resend="handleStart2faSetup" />
+              <div class="flex gap-2">
+                <Button variant="secondary" class="flex-1" @click="tfOtpId = ''">Cancel</Button>
+                <Button class="flex-1 font-bold" :loading="tfLoading" :disabled="tfOtpCode.length !== 6"
+                  @click="handleConfirm2faSetup">
+                  Confirm & Enable
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active 2FA summary + Disable -->
+          <div v-else class="space-y-4 pt-2 border-t border-border">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="p-3 rounded-xl bg-bg-secondary/50 border border-border">
+                <span class="text-[0.65rem] font-bold text-text-muted uppercase block">Email</span>
+                <span class="font-semibold text-text">{{ tfDisplayEmail || twoFactor.masked_email || '—' }}</span>
+              </div>
+              <div class="p-3 rounded-xl bg-bg-secondary/50 border border-border">
+                <span class="text-[0.65rem] font-bold text-text-muted uppercase block">WhatsApp</span>
+                <span class="font-semibold text-text">{{ tfDisplayWhatsapp || twoFactor.masked_whatsapp || 'Not configured' }}</span>
+              </div>
+            </div>
+            <p class="text-xs text-text-muted">
+              Delivery mode: <strong class="text-text capitalize">{{ twoFactor.channel === 'ask' ? 'Ask every time' : twoFactor.channel }}</strong>. To disable 2FA, confirm your current password:
+            </p>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <Input type="password" v-model="tfDisablePassword" placeholder="Current password" class="flex-1" />
+              <Button variant="danger" :loading="tfLoading" @click="handleDisable2fa">
+                Disable 2FA
+              </Button>
+            </div>
+          </div>
         </section>
 
         <!-- Danger Zone -->
@@ -916,11 +1081,8 @@ async function handleDeleteAccount() {
               <LogOut class="w-4 h-4" />
               Sign out
             </Button>
-            <Button
-              variant="danger"
-              class="flex-1 font-bold gap-2"
-              @click="() => { deleteConfirmInput = ''; isDeleteModalOpen = true; }"
-            >
+            <Button variant="danger" class="flex-1 font-bold gap-2"
+              @click="() => { deleteConfirmInput = ''; isDeleteModalOpen = true; }">
               <Trash2 class="w-4 h-4" />
               Delete Account
             </Button>
@@ -931,49 +1093,38 @@ async function handleDeleteAccount() {
 
     <!-- Delete Account Confirmation Modal -->
     <Teleport to="body">
-      <div
-        v-if="isDeleteModalOpen"
-        class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
-      >
-        <div class="w-full max-w-md bg-surface border border-border rounded-3xl shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-200">
+      <div v-if="isDeleteModalOpen"
+        class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+        <div
+          class="w-full max-w-md bg-surface border border-border rounded-3xl shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-200">
           <div class="flex items-start gap-3.5 p-4 rounded-2xl bg-danger/10 border border-danger/20 text-danger">
             <AlertTriangle class="shrink-0 mt-0.5 w-5 h-5" />
             <div class="text-xs space-y-1">
               <p class="font-bold text-sm">Warning: This action is permanent!</p>
               <p class="text-text-muted leading-relaxed">
-                By deleting your account, all your study history, chat conversations, CEFR assessments, trophies, and XP points will be permanently purged. This action cannot be undone.
+                By deleting your account, all your study history, chat conversations, CEFR assessments, trophies, and XP
+                points will be permanently purged. This action cannot be undone.
               </p>
             </div>
           </div>
 
           <div class="space-y-2">
             <label class="text-xs font-bold text-text">
-              To confirm, type <span class="font-black text-danger underline">{{ user?.username || 'DELETE' }}</span> below:
+              To confirm, type <span class="font-black text-danger underline">{{ user?.username || 'DELETE' }}</span>
+              below:
             </label>
-            <input
-              type="text"
-              v-model="deleteConfirmInput"
-              :placeholder="user?.username || 'DELETE'"
+            <input type="text" v-model="deleteConfirmInput" :placeholder="user?.username || 'DELETE'"
               class="w-full px-4 py-2.5 rounded-xl border border-border bg-input text-text text-sm font-mono focus:outline-none focus:border-danger focus:ring-2 focus:ring-danger/20 transition-all"
-              autofocus
-            />
+              autofocus />
           </div>
 
           <div class="flex items-center justify-end gap-3 pt-3 border-t border-border">
-            <Button
-              variant="secondary"
-              @click="isDeleteModalOpen = false"
-              :disabled="isDeleting"
-            >
+            <Button variant="secondary" @click="isDeleteModalOpen = false" :disabled="isDeleting">
               Cancel
             </Button>
-            <Button
-              variant="danger"
-              :disabled="deleteConfirmInput.trim() !== (user?.username || 'DELETE') || isDeleting"
-              :loading="isDeleting"
-              @click="handleDeleteAccount"
-              class="gap-2 font-bold"
-            >
+            <Button variant="danger"
+              :disabled="deleteConfirmInput.trim() !== (user?.username || 'DELETE') || isDeleting" :loading="isDeleting"
+              @click="handleDeleteAccount" class="gap-2 font-bold">
               <Trash2 class="w-4 h-4" />
               Permanently Delete Account
             </Button>

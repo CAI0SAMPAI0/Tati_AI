@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Literal
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -74,6 +74,8 @@ class UserOut(BaseModel):
     is_special_access: bool = False
     is_hub_only: bool = False
     preferred_accent: Optional[str] = "en-US"
+    two_factor_enabled: bool = False
+    two_factor_channel: Optional[str] = "email"
 
 
 class TokenResponse(BaseModel):
@@ -106,3 +108,27 @@ class ProfileUpdateInput(BaseModel):
     notification_preferences: Optional[dict] = None
     profile: Optional[dict] = None
 
+
+class TwoFactorSendLoginInput(BaseModel):
+    challenge_token: str
+    channel: Literal["email", "whatsapp"]
+
+
+class TwoFactorVerifyLoginInput(BaseModel):
+    otp_id: str
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class TwoFactorSetupSendInput(BaseModel):
+    channel: Literal["email", "whatsapp"]
+    preferred_channel: Literal["email", "whatsapp", "ask"] = "email"
+    whatsapp_number: Optional[str] = None
+
+
+class TwoFactorSetupConfirmInput(BaseModel):
+    otp_id: str
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class TwoFactorDisableInput(BaseModel):
+    current_password: str = Field(..., min_length=1)

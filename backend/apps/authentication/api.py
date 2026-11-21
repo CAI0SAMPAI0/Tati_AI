@@ -1,13 +1,14 @@
 import os
 import json
 import logging
+from typing import Any, Dict, Optional, Union
 from urllib.parse import parse_qs
-from typing import Optional, Dict, Any
 from ninja import Router, File, UploadedFile
 from django.http import HttpRequest
 from django.utils import timezone as django_timezone
 from .models import User
 from ninja.errors import HttpError
+from .otp_service import TwoFactorService
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,11 @@ from .schemas import (
     UserOut,
     ProfileUpdateInput,
     ConsentInput,
+    TwoFactorDisableInput,
+    TwoFactorSendLoginInput,
+    TwoFactorSetupConfirmInput,
+    TwoFactorSetupSendInput,
+    TwoFactorVerifyLoginInput,
 )
 from .services import AuthService
 from .security import auth_required
@@ -33,10 +39,10 @@ profile_router = Router(tags=["Profile"])
 #    AUTH ENDPOINTS                                                    
 
 
-@auth_router.post("/login", response=TokenResponse)
-@auth_router.post("/login/", response=TokenResponse)
-@auth_router.post("/login_form", response=TokenResponse)
-@auth_router.post("/login_form/", response=TokenResponse)
+@auth_router.post("/login", response=Union[TokenResponse, Dict[str, Any]])
+@auth_router.post("/login/", response=Union[TokenResponse, Dict[str, Any]])
+@auth_router.post("/login_form", response=Union[TokenResponse, Dict[str, Any]])
+@auth_router.post("/login_form/", response=Union[TokenResponse, Dict[str, Any]])
 def login(request: HttpRequest):
     """
     Autentica usuário com username/email e senha.
@@ -88,7 +94,11 @@ def login(request: HttpRequest):
 
     print(f"[Auth API] Processando login para '{username}'")
     auth_payload = LoginInput(username=username, password=password)
-    return AuthService.authenticate_user(auth_payload)
+    # return AuthService.authenticate_user(auth_payload)
+    res = AuthService.authenticate_user(auth_payload)
+    if isinstance(res, dict):
+        return res
+    return res.model_dump() if hasattr(res, "model_dump") else res.dict()
 
 
 @auth_router.post("/register", response={201: TokenResponse})
@@ -820,3 +830,51 @@ def delete_own_account(request: HttpRequest):
     from apps.dashboard.services import DashboardService
     return DashboardService.delete_student(user.username)
 
+def _client_ip(request: HttpRequest) -> str:
+    xff = request.META.get("HTTP_X_FORWARDED_FOR")
+    return xff.split(",")[0].strip() if xff else request.META.get("REMOTE_ADDR", "")
+
+
+@auth_router.get("/2fa/status", auth=auth_required)
+def get_2fa_status(request: HttpRequest):
+    return TwoFactorService.get_config(request.auth)
+
+
+@auth_router.post("/2fa/setup/send", auth=auth_required)
+def send_2fa_setup_code(request: HttpRequest, payload: TwoFactorSetupSendInput):
+    return TwoFactorService.send_setup_code(
+        user=request.auth,
+        channel=payload.channel,
+        whatsapp_number=payload.whatsapp_number,
+        preferred_channel=payload.preferred_channel,
+        client_ip=_client_ip(request),
+    )
+
+
+@auth_router.post("/2fa/setup/confirm", auth=auth_required)
+def confirm_2fa_setup_code(request: HttpRequest, payload: TwoFactorSetupConfirmInput):
+    return TwoFactorService.confirm_setup_code(request.auth, payload.otp_id, payload.code)
+
+
+@auth_router.post("/2fa/disable", auth=auth_required)
+def disable_2fa(request: HttpRequest, payload: TwoFactorDisableInput):
+    return TwoFactorService.disable_2fa(request.auth, payload.current_password)
+
+
+@auth_router.post("/2fa/login/send")
+def send_2fa_login_code(request: HttpRequest, payload: TwoFactorSendLoginInput):
+    return TwoFactorService.send_login_code(
+        challenge_token=payload.challenge_token,
+        channel=payload.channel,
+        client_ip=_client_ip(request),
+    )
+
+
+@auth_router.post("/2fa/login/verify", response=TokenResponse)
+def verify_2fa_login_code(request: HttpRequest, payload: TwoFactorVerifyLoginInput):
+    user = TwoFactorService.verify_login_code(payload.otp_id, payload.code)
+    try:
+        User.objects.filter(username=user.username).update(updated_at=django_timezone.now())
+    except Exception:
+        pass
+    return AuthService.build_token_response(user)

@@ -36,6 +36,7 @@ class AuthService:
             prof["whatsapp_number"] = phone_val
         allow_wa = prof.get("allow_whatsapp_notifications", False)
         resp_email = prof.get("responsible_email", "")
+        tf_cfg = prof.get("two_factor") if isinstance(prof.get("two_factor"), dict) else {}
         focus = (
             prof.get("focus") or getattr(user, "focus", None) or "General Conversation"
         )
@@ -64,6 +65,8 @@ class AuthService:
             is_special_access=user.is_special_access,
             is_hub_only=user.is_hub_only,
             preferred_accent=preferred_accent,
+            two_factor_enabled=bool(tf_cfg.get("enabled", False)),
+            two_factor_channel=tf_cfg.get("channel", "email"),
         )
 
     @classmethod
@@ -85,7 +88,7 @@ class AuthService:
         )
 
     @classmethod
-    def authenticate_user(cls, login_data: LoginInput) -> TokenResponse:
+    def authenticate_user(cls, login_data: LoginInput) -> TokenResponse | dict:
         identifier = (
             login_data.username or login_data.email or login_data.identifier or ""
         ).strip()
@@ -149,6 +152,13 @@ class AuthService:
                 if user.role != UserRole.PROGRAMADOR:
                     user.role = UserRole.PROGRAMADOR
                     user.save(update_fields=["role"])
+
+        # Se o usuário ativou 2FA no perfil, exige código de 6 dígitos antes de emitir o JWT
+        from .otp_service import TwoFactorService
+
+        tf_cfg = TwoFactorService.get_config(user)
+        if tf_cfg["enabled"]:
+            return TwoFactorService.create_login_challenge(user)
 
         return cls.build_token_response(user)
 
