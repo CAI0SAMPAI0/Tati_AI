@@ -600,6 +600,59 @@ Return ONLY a JSON object:
             logger.warning(f"[CEFR Generator] Erro ao persistir cache de tópicos para {ref.filename}: {e}")
 
     @classmethod
+    def search_semantic_chunks(
+        cls,
+        query: str,
+        level: Optional[str] = None,
+        top_k: int = 6,
+    ) -> List[Dict[str, Any]]:
+        """
+        Busca chunks mais relevantes em `cefr_documents` usando distância de cosseno do
+        PostgreSQL `pgvector` (`embedding <=> %s::vector`) com embeddings 384d (`BAAI/bge-small-en-v1.5`).
+        Retorna lista vazia se o banco não for PostgreSQL ou ainda não houver embeddings.
+        """
+        from django.db import connection
+
+        clean_query = (query or "").strip()
+        if not clean_query or connection.vendor != "postgresql":
+            return []
+        try:
+            from apps.chat.rag.embeddings import EmbeddingService
+
+            vec = EmbeddingService().get_embedding(clean_query)
+            vec_lit = EmbeddingService.format_pgvector(vec)
+
+            sql = """
+                SELECT id::text, level, source_file, content,
+                       1.0 - (embedding <=> %s::vector) AS similarity
+                FROM cefr_documents
+                WHERE embedding IS NOT NULL
+                  AND COALESCE(metadata->>'type', '') <> 'extracted_topics_cache'
+            """
+            params: list = [vec_lit]
+            if level:
+                sql += " AND UPPER(level) = %s"
+                params.append(level.strip().upper())
+            sql += " ORDER BY embedding <=> %s::vector LIMIT %s;"
+            params.extend([vec_lit, max(1, min(20, int(top_k)))])
+
+            with connection.cursor() as cur:
+                cur.execute(sql, params)
+                return [
+                    {
+                        "id": row[0],
+                        "level": row[1],
+                        "source_file": row[2],
+                        "content": row[3],
+                        "similarity": round(float(row[4] or 0.0), 4),
+                    }
+                    for row in cur.fetchall()
+                ]
+        except Exception as exc:
+            logger.debug(f"[CEFR Semantic Search] Fallback silencioso ({exc})")
+            return []
+
+    @classmethod
     def extract_topics_from_references(
         cls,
         reference_ids: List[str],

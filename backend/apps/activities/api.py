@@ -971,7 +971,7 @@ def get_hub_page(
 
         from apps.activities.secure_document_service import (
             get_client,
-            apply_watermark,
+            apply_watermark_cached,
             _RAW_IMAGE_CACHE,
             safe_download_supabase_storage,
         )
@@ -1077,7 +1077,12 @@ def get_hub_page(
 
         cache_header = "public, max-age=86400" if is_cover else "private, max-age=3600"
         try:
-            watermarked = apply_watermark(file_data, email)
+            watermarked = apply_watermark_cached(
+                file_data,
+                email,
+                content_id=content_id,
+                page_index=page_index,
+            )
             return HttpResponse(
                 watermarked,
                 content_type="image/webp",
@@ -2145,6 +2150,166 @@ def upload_cefr_material(
 
     _broadcast_cefr_content_updated("references_uploaded", {"count": len(results)})
     return {"success": True, "results": results}
+
+
+class ColabReindexEmbeddingsPayload(Schema):
+    only_missing: bool = False
+    reference_id: Optional[str] = None
+
+
+class ColabFlashcardImagesPayload(Schema):
+    card_ids: Optional[List[str]] = None
+    groups: Optional[List[Dict[str, Any]]] = None
+    level: Optional[str] = None
+    topic: Optional[str] = None
+    overwrite: bool = True
+
+
+@cefr_admin_router.get("/embeddings-status", auth=auth_required)
+def get_cefr_embeddings_status(request: HttpRequest):
+    """Retorna cobertura de embeddings semânticos 384d em `cefr_documents` e status do Colab CLI."""
+    require_teacher(request.auth)
+    from django.db import connection
+    from apps.chat.rag.embeddings import EmbeddingService
+    from shared.colab_runner import ColabRunner
+
+    target_model = os.getenv("COLAB_EMBED_MODEL", EmbeddingService.DEFAULT_MODEL)
+    total_chunks = 0
+    with_embedding = 0
+    semantic_chunks = 0
+
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COUNT(embedding) AS with_emb,
+                    COUNT(*) FILTER (WHERE COALESCE(metadata->>'embedding_model', '') = %s) AS semantic_cnt
+                FROM cefr_documents
+                WHERE COALESCE(metadata->>'type', '') <> 'extracted_topics_cache';
+                """,
+                [target_model],
+            )
+            row = cur.fetchone()
+            if row:
+                total_chunks = int(row[0] or 0)
+                with_embedding = int(row[1] or 0)
+                semantic_chunks = int(row[2] or 0)
+    except Exception as exc:
+        logger.debug(f"[CEFR Embeddings Status] Consulta indisponível: {exc}")
+
+    return {
+        "total_chunks": total_chunks,
+        "with_embedding": with_embedding,
+        "semantic_chunks": semantic_chunks,
+        "missing_semantic": max(0, total_chunks - semantic_chunks),
+        "model": target_model,
+        "colab_enabled": ColabRunner.is_available(),
+    }
+
+
+@cefr_admin_router.post("/reindex-embeddings", auth=auth_required)
+def trigger_cefr_reindex_embeddings(
+    request: HttpRequest,
+    payload: Optional[ColabReindexEmbeddingsPayload] = None,
+):
+    """Enfileira reindexação semântica (`BAAI/bge-small-en-v1.5`, 384d) via Celery + Google Colab GPU T4."""
+    require_teacher(request.auth)
+    from .tasks import reindex_cefr_embeddings_task
+
+    only_missing = bool(payload.only_missing) if payload else False
+    reference_id = payload.reference_id if payload else None
+    dispatched_via = "celery"
+
+    try:
+        reindex_cefr_embeddings_task.delay(
+            only_missing=only_missing,
+            reference_id=reference_id,
+        )
+    except Exception as q_err:
+        logger.warning(f"[CEFR Embed] Broker Celery indisponível ({q_err}); usando thread local.")
+        import threading
+
+        dispatched_via = "thread"
+        threading.Thread(
+            target=reindex_cefr_embeddings_task,
+            kwargs={"only_missing": only_missing, "reference_id": reference_id},
+            daemon=True,
+        ).start()
+
+    return {
+        "success": True,
+        "dispatched_via": dispatched_via,
+        "message": "Reindexação semântica iniciada em background (Colab GPU T4).",
+    }
+
+
+@cefr_admin_router.post("/flashcards/generate-images-colab", auth=auth_required)
+def trigger_flashcard_images_colab(
+    request: HttpRequest,
+    payload: ColabFlashcardImagesPayload,
+):
+    """Enfileira geração em lote de imagens didáticas (SDXL-Turbo) no Google Colab GPU T4."""
+    require_teacher(request.auth)
+    from .models import Flashcard
+    from .tasks import generate_flashcard_images_colab_task
+    from shared.colab_runner import ColabRunner
+
+    if not ColabRunner.is_available():
+        raise HttpError(
+            503,
+            "Google Colab CLI não está ativo no servidor. Ative COLAB_CLI_ENABLED=true na VPS.",
+        )
+
+    target_ids: list[str] = []
+    if payload.card_ids:
+        target_ids.extend(str(cid) for cid in payload.card_ids if cid)
+
+    if payload.groups:
+        for grp in payload.groups:
+            lvl = str(grp.get("level") or "").strip().upper()
+            top = str(grp.get("topic") or "").strip()
+            if lvl and top:
+                qs = Flashcard.objects.filter(level__iexact=lvl, topic=top)
+                target_ids.extend(str(cid) for cid in qs.values_list("id", flat=True))
+
+    if payload.level and payload.topic:
+        qs = Flashcard.objects.filter(
+            level__iexact=payload.level.strip().upper(),
+            topic=payload.topic.strip(),
+        )
+        target_ids.extend(str(cid) for cid in qs.values_list("id", flat=True))
+
+    # Dedup preservando ordem
+    dedup_ids = list(dict.fromkeys(target_ids))
+    if not dedup_ids:
+        raise HttpError(400, "Selecione ao menos 1 flashcard ou baralho para gerar imagens.")
+
+    capped_ids = dedup_ids[:40]
+    dispatched_via = "celery"
+    try:
+        generate_flashcard_images_colab_task.delay(
+            card_ids=capped_ids,
+            overwrite=bool(payload.overwrite),
+        )
+    except Exception as q_err:
+        logger.warning(f"[Colab Flashcard Img] Broker Celery indisponível ({q_err}); usando thread local.")
+        import threading
+
+        dispatched_via = "thread"
+        threading.Thread(
+            target=generate_flashcard_images_colab_task,
+            kwargs={"card_ids": capped_ids, "overwrite": bool(payload.overwrite)},
+            daemon=True,
+        ).start()
+
+    return {
+        "success": True,
+        "queued_cards": len(capped_ids),
+        "dispatched_via": dispatched_via,
+        "message": f"Geração em lote de {len(capped_ids)} imagem(ns) iniciada no Colab GPU T4.",
+    }
 
 
 @cefr_admin_router.patch("/references/{reference_id}", auth=auth_required)

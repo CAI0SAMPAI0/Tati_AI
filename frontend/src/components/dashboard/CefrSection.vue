@@ -208,6 +208,16 @@ const curatorLevelFilter = ref('All');
 const curatorStatusFilter = ref<'All' | 'Drafts' | 'Published'>('Drafts');
 const selectedCuratorIds = ref<string[]>([]);
 const isBulkProcessing = ref(false);
+const isReindexingEmbeddings = ref(false);
+const isGeneratingColabImages = ref(false);
+const embeddingsStatus = ref<{
+  total_chunks: number;
+  with_embedding: number;
+  semantic_chunks: number;
+  missing_semantic: number;
+  model: string;
+  colab_enabled: boolean;
+} | null>(null);
 
 watch([activeMainTab, activeCuratorTab], ([mainTab, curatorTab]) => {
   router.replace({
@@ -1114,15 +1124,78 @@ async function handleLaunchSimulation(sim: any) {
   }
 }
 
+async function fetchEmbeddingsStatus() {
+  try {
+    const res = await apiGet<any>('/cefr/admin/embeddings-status');
+    if (res && typeof res.total_chunks === 'number') {
+      embeddingsStatus.value = res;
+    }
+  } catch {
+    // silencioso
+  }
+}
+
+async function handleReindexEmbeddings(onlyMissing = false) {
+  isReindexingEmbeddings.value = true;
+  try {
+    const res = await apiPost<any>('/cefr/admin/reindex-embeddings', {
+      only_missing: onlyMissing,
+    });
+    toast.success(
+      res?.message || 'Semantic reindexing queued in background (Colab GPU T4).'
+    );
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Error starting semantic reindexing.');
+  } finally {
+    isReindexingEmbeddings.value = false;
+  }
+}
+
+async function handleBulkGenerateColabImages() {
+  if (selectedCuratorIds.value.length === 0 || activeCuratorTab.value !== 'flashcards') return;
+  const groups = activeGroupedFlashcards.value.filter((g) =>
+    selectedCuratorIds.value.includes(g.id)
+  );
+  if (groups.length === 0) return;
+
+  isGeneratingColabImages.value = true;
+  try {
+    const res = await apiPost<any>('/cefr/admin/flashcards/generate-images-colab', {
+      groups: groups.map((g) => ({ level: g.level, topic: g.topic })),
+      overwrite: true,
+    });
+    toast.success(
+      res?.message || `Queued ${res?.queued_cards || ''} flashcard images on Colab GPU T4!`
+    );
+    selectedCuratorIds.value = [];
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Error starting Colab GPU image batch.');
+  } finally {
+    isGeneratingColabImages.value = false;
+  }
+}
+
 function handleDashboardWsEvent(e: Event) {
   const detail = (e as CustomEvent).detail || {};
   if (detail.section === 'cefr' || !detail.section) {
-    if (
+    if (detail.action === 'embeddings_reindexed') {
+      fetchEmbeddingsStatus();
+      toast.success(
+        `Semantic embeddings updated (${detail.updated_pg || 0} chunks via ${detail.engine || 'Colab'}).`
+      );
+    } else if (detail.action === 'flashcard_images_generated') {
+      fetchGeneratedContent(true, true);
+      toast.success(
+        `Colab GPU finished generating ${detail.updated || 0} flashcard image(s)!`
+      );
+    } else if (
       detail.action === 'references_uploaded' ||
       detail.action === 'reference_updated' ||
-      detail.action === 'reference_deleted'
+      detail.action === 'reference_deleted' ||
+      detail.action === 'reference_processed'
     ) {
       fetchReferences(true);
+      fetchEmbeddingsStatus();
     } else {
       fetchGeneratedContent(true, true);
     }
@@ -1131,6 +1204,7 @@ function handleDashboardWsEvent(e: Event) {
 
 onMounted(() => {
   fetchReferences();
+  fetchEmbeddingsStatus();
   fetchSchedules();
   fetchGeneratedContent();
   window.addEventListener('dashboard_updated', handleDashboardWsEvent);
@@ -1263,14 +1337,41 @@ onUnmounted(() => {
 
       <!-- 2. AVAILABLE REFERENCE SOURCES (RAG LIBRARY) -->
       <div class="bg-surface border border-border p-6 rounded-3xl shadow-xs">
-        <h2 class="text-lg font-bold text-text mb-1.5 flex items-center gap-2.5">
-          <Layers class="w-5 h-5 text-primary" />
-          <span>Available Reference Sources</span>
-        </h2>
-        <p class="text-xs text-text-muted mb-6">
-          These files are indexed in the vector database. Select the materials you want to use as context to guide
-          generation.
-        </p>
+        <div class="flex flex-wrap items-start justify-between gap-3 mb-6">
+          <div>
+            <h2 class="text-lg font-bold text-text mb-1.5 flex items-center gap-2.5">
+              <Layers class="w-5 h-5 text-primary" />
+              <span>Available Reference Sources</span>
+            </h2>
+            <p class="text-xs text-text-muted">
+              These files are indexed in the vector database. Select the materials you want to use as context to guide
+              generation.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span
+              v-if="embeddingsStatus"
+              class="px-2.5 py-1 rounded-xl text-[0.68rem] font-bold border"
+              :class="
+                embeddingsStatus.missing_semantic === 0 && embeddingsStatus.total_chunks > 0
+                  ? 'border-success/30 bg-success/10 text-success'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+              "
+              :title="`Model: ${embeddingsStatus.model} (${embeddingsStatus.semantic_chunks}/${embeddingsStatus.total_chunks} semantic chunks)`">
+              pgvector: {{ embeddingsStatus.semantic_chunks }}/{{ embeddingsStatus.total_chunks }} semantic
+            </span>
+            <button
+              type="button"
+              @click="handleReindexEmbeddings(false)"
+              :disabled="isReindexingEmbeddings"
+              class="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/25 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              title="Recompute real 384d semantic embeddings (BAAI/bge-small-en-v1.5) using Google Colab GPU T4">
+              <RotateCw v-if="isReindexingEmbeddings" class="w-3.5 h-3.5 animate-spin" />
+              <Sparkles v-else class="w-3.5 h-3.5" />
+              <span>{{ isReindexingEmbeddings ? 'Queueing...' : 'Reindex Embeddings (Colab GPU)' }}</span>
+            </button>
+          </div>
+        </div>
 
         <div v-if="loadingReferences" class="flex justify-center py-12">
           <RotateCw class="w-7 h-7 text-primary animate-spin" />
@@ -1747,7 +1848,19 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="activeCuratorTab === 'flashcards'"
+            type="button"
+            @click="handleBulkGenerateColabImages"
+            :disabled="isBulkProcessing || isGeneratingColabImages"
+            class="px-3.5 py-1.5 bg-primary text-white hover:bg-primary-hover rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+            title="Generate clean didactic images (no text) in batch on Google Colab GPU T4 (SDXL-Turbo)">
+            <RotateCw v-if="isGeneratingColabImages" class="w-3.5 h-3.5 animate-spin" />
+            <ImageIcon v-else class="w-3.5 h-3.5" />
+            <span>{{ isGeneratingColabImages ? 'Queueing GPU...' : 'Generate Images (Colab GPU)' }}</span>
+          </button>
+
           <button type="button" @click="handleBulkPublish" :disabled="isBulkProcessing"
             class="px-3.5 py-1.5 bg-success text-white hover:bg-success/90 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50">
             <CheckCircle2 class="w-3.5 h-3.5" />

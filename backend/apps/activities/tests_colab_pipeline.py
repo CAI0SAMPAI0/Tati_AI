@@ -168,6 +168,61 @@ class ColabRunnerTests(SimpleTestCase):
     def test_bundled_colab_job_scripts_exist(self):
         self.assertTrue(os.path.isfile(get_colab_script_path("hub_render_job.py")))
         self.assertTrue(os.path.isfile(get_colab_script_path("cefr_extract_job.py")))
+        self.assertTrue(os.path.isfile(get_colab_script_path("cefr_embed_job.py")))
+        self.assertTrue(os.path.isfile(get_colab_script_path("flashcard_images_job.py")))
+
+    def test_embedding_service_uses_384d_bge_small_default_and_pgvector_format(self):
+        from apps.chat.rag.embeddings import EmbeddingService
+
+        svc = EmbeddingService()
+        self.assertEqual(svc.model_name, "BAAI/bge-small-en-v1.5")
+        with patch.dict(os.environ, {"HF_TOKEN": "", "HUGGING_FACE_KEY": ""}, clear=False):
+            vec = svc.get_embedding("boarding pass at the airport gate")
+        self.assertEqual(len(vec), 384)
+        norm = sum(x * x for x in vec) ** 0.5
+        self.assertAlmostEqual(norm, 1.0, places=3)
+        lit = EmbeddingService.format_pgvector(vec[:3])
+        self.assertTrue(lit.startswith("[") and lit.endswith("]"))
+        self.assertEqual(lit.count(","), 2)
+
+    def test_watermark_fast_cache_returns_valid_webp(self):
+        import io
+        from PIL import Image
+        from apps.activities.secure_document_service import (
+            apply_watermark,
+            apply_watermark_cached,
+            _WM_MASK_CACHE,
+        )
+
+        buf = io.BytesIO()
+        Image.new("RGB", (600, 800), (255, 255, 255)).save(buf, format="WEBP", quality=75)
+        raw = buf.getvalue()
+
+        out1 = apply_watermark(raw, "student@tati.ai")
+        self.assertTrue(out1[:4] == b"RIFF")
+        self.assertIn(("student@tati.ai", 600, 800), _WM_MASK_CACHE)
+
+        out2 = apply_watermark_cached(
+            raw, "student@tati.ai", content_id="test-doc-wm", page_index=1
+        )
+        out3 = apply_watermark_cached(
+            raw, "student@tati.ai", content_id="test-doc-wm", page_index=1
+        )
+        self.assertEqual(out2, out3)
+
+    def test_build_didactic_flashcard_prompt_guards_food_from_medical(self):
+        from types import SimpleNamespace
+        from apps.activities.tasks import _build_didactic_flashcard_prompt
+
+        food_card = SimpleNamespace(front="Healthy diet", back="Dieta saudável", topic="Nutrition")
+        prompt = _build_didactic_flashcard_prompt(food_card)
+        self.assertIn("no medical equipment", prompt.lower())
+        self.assertIn("no text", prompt.lower())
+
+        gen_card = SimpleNamespace(front="Boarding pass", back="", topic="Travel")
+        prompt2 = _build_didactic_flashcard_prompt(gen_card)
+        self.assertIn("boarding pass", prompt2.lower())
+        self.assertIn("strictly no text", prompt2.lower())
 
     def test_adc_auth_mode_passes_global_flag(self):
         with tempfile.TemporaryDirectory() as tmp:

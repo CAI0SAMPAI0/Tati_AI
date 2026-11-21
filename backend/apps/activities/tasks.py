@@ -721,6 +721,383 @@ def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
             pass
 
 
+@shared_task(name="apps.activities.tasks.reindex_cefr_embeddings_task")
+def reindex_cefr_embeddings_task(
+    only_missing: bool = False,
+    reference_id: str | None = None,
+):
+    """
+    Recalcula embeddings semânticos reais (`BAAI/bge-small-en-v1.5`, 384d) para chunks em
+    `cefr_documents` (PostgreSQL pgvector) e para o `VectorStore` local em lote usando
+    GPU T4 no Google Colab (com fallback automático para `EmbeddingService` local).
+    """
+    import json
+    from django.db import connection
+    from apps.chat.rag.embeddings import EmbeddingService
+    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+
+    model_name = os.getenv("COLAB_EMBED_MODEL", EmbeddingService.DEFAULT_MODEL)
+    work_dir = tempfile.mkdtemp(prefix="tati_cefr_embed_")
+    engine_used = "local-fallback"
+    updated_pg = 0
+    updated_vs = 0
+
+    try:
+        items: list[dict] = []
+        where_clauses = ["COALESCE(metadata->>'type', '') <> 'extracted_topics_cache'"]
+        params: list = []
+
+        if reference_id:
+            where_clauses.append("metadata->>'reference_id' = %s")
+            params.append(str(reference_id))
+        if only_missing:
+            where_clauses.append(
+                "(embedding IS NULL OR COALESCE(metadata->>'embedding_model', '') <> %s)"
+            )
+            params.append(model_name)
+
+        where_sql = " AND ".join(where_clauses)
+        with connection.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT id::text, content
+                FROM cefr_documents
+                WHERE {where_sql}
+                ORDER BY created_at DESC
+                LIMIT 5000;
+                """,
+                params,
+            )
+            for row_id, content in cur.fetchall():
+                if content and str(content).strip():
+                    items.append({"id": f"pg:{row_id}", "text": str(content).strip()[:2000]})
+
+        # Também inclui chunks do VectorStore local da Teacher Tati (se existirem)
+        vs_chunks = []
+        vs = None
+        if not reference_id:
+            try:
+                from apps.chat.rag.vector_store import VectorStore
+
+                vs = VectorStore()
+                for idx, chunk in enumerate(vs.chunks):
+                    if chunk.text and chunk.text.strip():
+                        vs_chunks.append((idx, chunk))
+                        items.append({"id": f"vs:{idx}", "text": chunk.text.strip()[:2000]})
+            except Exception as vs_err:
+                logger.debug(f"[CEFR Embed] VectorStore indisponível: {vs_err}")
+
+        if not items:
+            return {
+                "success": True,
+                "updated_pg": 0,
+                "updated_vs": 0,
+                "engine": "noop",
+                "message": "Todos os chunks já possuem embeddings atualizados.",
+            }
+
+        vectors: dict[str, list[float]] = {}
+
+        if ColabRunner.is_available():
+            try:
+                input_json = os.path.join(work_dir, "embed_input.json")
+                output_json = os.path.join(work_dir, "embed_output.json")
+                with open(input_json, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {"model": model_name, "batch_size": 64, "items": items},
+                        f,
+                        ensure_ascii=False,
+                    )
+
+                gpu = os.getenv("COLAB_CEFR_GPU", "T4").strip() or "T4"
+                timeout_sec = int(os.getenv("COLAB_CEFR_TIMEOUT_SEC", "900"))
+                ColabRunner.run_ephemeral_job(
+                    job_name="cefr-embed",
+                    script_path=get_colab_script_path("cefr_embed_job.py"),
+                    uploads={input_json: "/content/embed_input.json"},
+                    remote_output_path="/content/embed_output.json",
+                    local_output_path=output_json,
+                    gpu=gpu,
+                    high_mem=True,
+                    timeout_sec=timeout_sec,
+                )
+
+                with open(output_json, "r", encoding="utf-8") as f:
+                    out_data = json.load(f)
+                vectors = out_data.get("vectors") or {}
+                engine_used = f"colab-gpu-{gpu}"
+            except ColabUnavailableError as exc:
+                logger.warning(f"[CEFR Embed] Colab indisponível ({exc}); usando fallback local.")
+
+        if not vectors:
+            emb_svc = EmbeddingService(model_name=model_name)
+            for it in items:
+                vectors[it["id"]] = emb_svc.get_embedding(it["text"])
+            engine_used = "local-embedding-service"
+
+        # Persiste vetores no PostgreSQL pgvector (cefr_documents)
+        pg_updates = [
+            (key[3:], vec)
+            for key, vec in vectors.items()
+            if key.startswith("pg:") and isinstance(vec, list) and len(vec) == EmbeddingService.TARGET_DIMENSION
+        ]
+        if pg_updates:
+            meta_patch = json.dumps(
+                {"embedding_model": model_name, "embedding_engine": engine_used}
+            )
+            with connection.cursor() as cur:
+                for row_id, vec in pg_updates:
+                    vec_lit = EmbeddingService.format_pgvector(vec)
+                    cur.execute(
+                        """
+                        UPDATE cefr_documents
+                        SET embedding = %s::vector,
+                            metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb
+                        WHERE id = %s::uuid;
+                        """,
+                        (vec_lit, meta_patch, row_id),
+                    )
+                    updated_pg += cur.rowcount or 0
+
+        # Persiste vetores no VectorStore local
+        if vs is not None and vs_chunks:
+            changed_vs = False
+            for idx, chunk in vs_chunks:
+                vec = vectors.get(f"vs:{idx}")
+                if isinstance(vec, list) and len(vec) == EmbeddingService.TARGET_DIMENSION:
+                    chunk.embedding = vec
+                    updated_vs += 1
+                    changed_vs = True
+            if changed_vs:
+                vs._save_to_disk()
+
+        try:
+            from .api import _broadcast_cefr_content_updated
+
+            _broadcast_cefr_content_updated(
+                "embeddings_reindexed",
+                {
+                    "updated_pg": updated_pg,
+                    "updated_vs": updated_vs,
+                    "model": model_name,
+                    "engine": engine_used,
+                },
+            )
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "updated_pg": updated_pg,
+            "updated_vs": updated_vs,
+            "model": model_name,
+            "engine": engine_used,
+        }
+    except Exception as exc:
+        logger.error(f"[CEFR Embed] Erro ao reindexar embeddings: {exc}", exc_info=True)
+        return {"success": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+
+
+def _build_didactic_flashcard_prompt(card) -> str:
+    """Constrói prompt didático padronizado e sem texto para geração em lote no Colab GPU."""
+    term = (getattr(card, "front", "") or "").strip()
+    back = (getattr(card, "back", "") or "").strip()
+    topic = (getattr(card, "topic", "") or "").strip()
+    clean_lower = f"{term} {back} {topic}".lower()
+
+    is_food = any(
+        k in clean_lower
+        for k in ("diet", "food", "nutrition", "salad", "meal", "eating", "fruit", "vegetable", "snack", "breakfast", "dinner", "lunch")
+    )
+    if is_food:
+        return (
+            f"Clean bright editorial photograph illustrating '{term}' with fresh healthy food on a wooden table, "
+            "natural daylight, sharp focus, minimalist background, educational flashcard illustration, "
+            "no text, no letters, no watermark, no medical equipment"
+        )
+    context_hint = f" (topic: {topic})" if topic else ""
+    return (
+        f"Clean bright realistic educational photograph clearly illustrating '{term}'{context_hint}, "
+        "single clear subject centered, natural daylight, uncluttered background, high clarity, "
+        "strictly no text, no letters, no words, no labels, no watermark"
+    )
+
+
+@shared_task(name="apps.activities.tasks.generate_flashcard_images_colab_task")
+def generate_flashcard_images_colab_task(
+    card_ids: list[str],
+    overwrite: bool = True,
+):
+    """
+    Gera imagens didáticas padronizadas (sem texto) em lote para flashcards selecionados
+    usando GPU T4 no Google Colab (`stabilityai/sdxl-turbo`, ~1.5s/card) e salva em
+    `MEDIA_ROOT/flashcard_images/{card_id}.webp` (com upload opcional para Cloudinary).
+    """
+    import json
+    import tarfile
+    from .models import Flashcard
+    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+
+    if not card_ids:
+        return {"success": False, "error": "Nenhum flashcard informado."}
+
+    # Limite de segurança por lote (<= 40 cards ≈ ~1 min na T4)
+    limited_ids = [str(cid) for cid in card_ids[:40]]
+    cards = list(Flashcard.objects.filter(id__in=limited_ids))
+    if not overwrite:
+        cards = [
+            c
+            for c in cards
+            if not c.image_url or "flashcard_images/" not in str(c.image_url)
+        ]
+
+    if not cards:
+        return {"success": True, "updated": 0, "message": "Nenhum card elegível para geração."}
+
+    if not ColabRunner.is_available():
+        return {
+            "success": False,
+            "error": "Google Colab CLI não está habilitado/disponível neste ambiente.",
+        }
+
+    work_dir = tempfile.mkdtemp(prefix="tati_fc_img_")
+    try:
+        prompt_items = [
+            {"id": str(c.id), "prompt": _build_didactic_flashcard_prompt(c)}
+            for c in cards
+            if (c.front or "").strip()
+        ]
+        if not prompt_items:
+            return {"success": True, "updated": 0}
+
+        prompts_json = os.path.join(work_dir, "flashcard_prompts.json")
+        output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
+        with open(prompts_json, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
+                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
+                    "width": 512,
+                    "height": 512,
+                    "quality": 82,
+                    "items": prompt_items,
+                },
+                f,
+                ensure_ascii=False,
+            )
+
+        gpu = os.getenv("COLAB_CEFR_GPU", "T4").strip() or "T4"
+        timeout_sec = int(os.getenv("COLAB_CEFR_TIMEOUT_SEC", "900"))
+        ColabRunner.run_ephemeral_job(
+            job_name="flashcard-imgs",
+            script_path=get_colab_script_path("flashcard_images_job.py"),
+            uploads={prompts_json: "/content/flashcard_prompts.json"},
+            remote_output_path="/content/flashcard_images.tar.gz",
+            local_output_path=output_tar,
+            gpu=gpu,
+            high_mem=True,
+            timeout_sec=timeout_sec,
+        )
+
+        media_root = getattr(settings, "MEDIA_ROOT", "/app/media")
+        dest_dir = os.path.join(media_root, "flashcard_images")
+        os.makedirs(dest_dir, exist_ok=True)
+
+        api_base = (os.getenv("API_URL") or "").strip().rstrip("/")
+        extracted_files: dict[str, str] = {}
+        with tarfile.open(output_tar, "r:gz") as tar:
+            for member in tar.getmembers():
+                base = os.path.basename(member.name)
+                if not member.isfile() or not base.endswith(".webp"):
+                    continue
+                card_id = base[:-5]
+                src_f = tar.extractfile(member)
+                if not src_f:
+                    continue
+                img_bytes = src_f.read()
+                if not img_bytes:
+                    continue
+                local_out = os.path.join(dest_dir, base)
+                with open(local_out, "wb") as out_f:
+                    out_f.write(img_bytes)
+                extracted_files[card_id] = local_out
+
+        # Atualiza banco (tenta Cloudinary se configurado; caso contrário serve via /media/flashcard_images/)
+        use_cloudinary = bool(
+            os.getenv("CLOUDINARY_URL")
+            or (os.getenv("CLOUDINARY_CLOUD_NAME") and os.getenv("CLOUDINARY_API_KEY"))
+        )
+        updated = 0
+        version_ts = int(time.time())
+        cards_by_id = {str(c.id): c for c in cards}
+
+        for card_id, local_path in extracted_files.items():
+            card = cards_by_id.get(card_id)
+            if not card:
+                continue
+            final_url = (
+                f"{api_base}/media/flashcard_images/{card_id}.webp?v={version_ts}"
+                if api_base
+                else f"/media/flashcard_images/{card_id}.webp?v={version_ts}"
+            )
+            if use_cloudinary:
+                try:
+                    from .assets_service import CloudinaryService
+
+                    with open(local_path, "rb") as img_f:
+                        cdn_url = CloudinaryService.upload_file(
+                            img_f.read(), f"colab_fc_{card_id}.webp"
+                        )
+                    if cdn_url:
+                        final_url = cdn_url
+                except Exception as cdn_err:
+                    logger.debug(f"[Colab Flashcard Img] Cloudinary opcional falhou ({cdn_err}); usando /media/.")
+
+            card.image_url = final_url
+            card.save(update_fields=["image_url"])
+            updated += 1
+
+        try:
+            from .api import _broadcast_cefr_content_updated, _invalidate_cefr_admin_caches
+
+            _invalidate_cefr_admin_caches()
+            _broadcast_cefr_content_updated(
+                "flashcard_images_generated",
+                {"updated": updated, "total_requested": len(prompt_items), "engine": f"colab-gpu-{gpu}"},
+            )
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "updated": updated,
+            "total_requested": len(prompt_items),
+            "engine": f"colab-gpu-{gpu}",
+        }
+    except ColabUnavailableError as exc:
+        logger.warning(f"[Colab Flashcard Img] Colab indisponível: {exc}")
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.error(f"[Colab Flashcard Img] Erro inesperado: {exc}", exc_info=True)
+        return {"success": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+
+
 @shared_task(name="apps.activities.tasks.run_cefr_schedules_task")
 def run_cefr_schedules_task():
     """

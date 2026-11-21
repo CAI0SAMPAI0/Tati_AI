@@ -10,54 +10,83 @@ logger = logging.getLogger(__name__)
 
 class EmbeddingService:
     """
-    Serviço de geração e cache consistente de Embeddings para o RAG.
-    - Utiliza o modelo configurado via EMBEDDING_MODEL (ex: 'BAAI/bge-large-en-v1.5').
+    Serviço de geração e cache consistente de Embeddings (384d) para o RAG e `pgvector`.
+    - Padrão: `BAAI/bge-small-en-v1.5` (384 dimensões — compatível 1:1 com `cefr_documents.embedding vector(384)`).
     - Conecta-se diretamente ao AICache para nunca recalcular o mesmo vetor.
-    - Suporta HuggingFace Inference API, OpenAI embeddings e fallback algorítmico determinístico.
+    - Suporta HuggingFace Inference Router (`router.huggingface.co`) e fallback algorítmico 384d determinístico.
     """
+
+    DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
+    TARGET_DIMENSION = 384
 
     def __init__(self, model_name: Optional[str] = None):
         try:
-            default_model = getattr(settings, "EMBEDDING_MODEL", "BAAI/bge-large-en-v1.5") if settings.configured else "BAAI/bge-large-en-v1.5"
+            default_model = getattr(settings, "EMBEDDING_MODEL", self.DEFAULT_MODEL) if settings.configured else self.DEFAULT_MODEL
         except Exception:
-            default_model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-large-en-v1.5")
+            default_model = os.getenv("EMBEDDING_MODEL", self.DEFAULT_MODEL)
+
+        # Mantém compatibilidade com a coluna `vector(384)` do PostgreSQL pgvector
+        if default_model == "BAAI/bge-large-en-v1.5":
+            default_model = self.DEFAULT_MODEL
 
         self.model_name = model_name or default_model
 
+    @staticmethod
+    def _l2_normalize(vec: List[float]) -> List[float]:
+        norm = math.sqrt(sum(x * x for x in vec))
+        if norm > 0:
+            return [x / norm for x in vec]
+        return vec
+
+    @staticmethod
+    def format_pgvector(vec: List[float]) -> str:
+        """Formata lista de floats no literal SQL aceito pelo PostgreSQL pgvector."""
+        return "[" + ",".join(f"{float(x):.6f}" for x in vec) + "]"
+
     def get_embedding(self, text: str) -> List[float]:
-        """Gera vetor para um texto com consulta prévia ao cache."""
+        """Gera vetor 384d normalizado para um texto com consulta prévia ao cache."""
         clean_text = text.strip()
         if not clean_text:
-            return [0.0] * 384
+            return [0.0] * self.TARGET_DIMENSION
 
         # 1. Checa Cache
         cached = AICache.get_embedding(clean_text, self.model_name)
-        if cached:
+        if cached and len(cached) == self.TARGET_DIMENSION:
             return cached
 
         vector = None
 
-        # 2. Tentativa via HuggingFace API
+        # 2. Tentativa via HuggingFace Inference Router (substitui api-inference.huggingface.co)
         hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_KEY")
         if hf_token and not vector:
             try:
                 import httpx
 
-                url = f"https://api-inference.huggingface.co/pipeline/feature-extraction/{self.model_name}"
+                url = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
                 headers = {"Authorization": f"Bearer {hf_token}"}
                 with httpx.Client(timeout=10.0) as client:
-                    resp = client.post(url, headers=headers, json={"inputs": [clean_text[:1000]]})
+                    resp = client.post(url, headers=headers, json={"inputs": clean_text[:1000]})
                     if resp.status_code == 200:
                         data = resp.json()
                         if isinstance(data, list) and len(data) > 0:
                             raw_v = data[0] if isinstance(data[0], list) else data
-                            vector = [float(x) for x in raw_v]
+                            if isinstance(raw_v, list) and raw_v and isinstance(raw_v[0], list):
+                                # Mean pooling caso o modelo devolva vetores por token
+                                token_count = len(raw_v)
+                                dim = len(raw_v[0])
+                                raw_v = [
+                                    sum(float(tok[i]) for tok in raw_v) / token_count
+                                    for i in range(dim)
+                                ]
+                            candidate = [float(x) for x in raw_v]
+                            if len(candidate) == self.TARGET_DIMENSION:
+                                vector = self._l2_normalize(candidate)
             except Exception as e:
-                logger.debug(f"[Embeddings] HF API falhou: {e}")
+                logger.debug(f"[Embeddings] HF Router falhou: {e}")
 
-        # 3. Fallback algorítmico determinístico normalizado (Dense Hash Vector)
+        # 3. Fallback algorítmico determinístico normalizado (Dense Hash Vector 384d)
         if not vector:
-            vector = self._generate_dense_hash_embedding(clean_text, dimension=384)
+            vector = self._generate_dense_hash_embedding(clean_text, dimension=self.TARGET_DIMENSION)
 
         # Salva no cache
         if vector:
