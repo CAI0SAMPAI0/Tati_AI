@@ -30,8 +30,10 @@ jobs:
             cd /home/deploy/Tati_AI
             echo ">>> [GitHub Actions] Sincronizando commits recentes da main..."
             git config core.fileMode false || true
+            PREV_HEAD="$(git rev-parse HEAD 2>/dev/null || echo '')"
             git fetch "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" main
             git reset --hard FETCH_HEAD
-            
+            export PREV_HEAD
+
             echo ">>> [GitHub Actions] Executando atualizacao dos servicos..."
             bash scripts/deploy_vps_autocommit.sh

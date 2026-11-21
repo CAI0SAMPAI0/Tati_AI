@@ -8,6 +8,15 @@ cd "$REPO_DIR"
 # 1. Garante permissão de execução nos scripts
 chmod +x scripts/*.sh backend/*.sh 2>/dev/null || true
 
+# 1.1 Se Dockerfile, requirements.txt ou docker-stack.yml mudaram desde PREV_HEAD,
+#     executa deploy completo (rebuild zero-downtime + stack reconcile) automaticamente.
+if [ -n "${PREV_HEAD:-}" ] && [ "$PREV_HEAD" != "$(git rev-parse HEAD 2>/dev/null || echo '')" ]; then
+    if git diff --name-only "$PREV_HEAD" HEAD | grep -qE '^(Dockerfile|backend/requirements\.txt|docker-stack\.yml)$'; then
+        echo "Alteração em Dockerfile / requirements.txt / docker-stack.yml detectada — executando ./scripts/deploy.sh (zero-downtime)..."
+        exec bash "$REPO_DIR/scripts/deploy.sh"
+    fi
+fi
+
 # Garante porta 5432 publicada no serviço db (adicionando rede egress/bridge caso necessário)
 docker service update --network-add tati_ai_egress --publish-add mode=host,target=5432,published=5432 tati_ai_db >/dev/null 2>&1 || true
 sudo -n ufw allow 5432/tcp >/dev/null 2>&1 || true

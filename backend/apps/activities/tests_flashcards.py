@@ -63,7 +63,7 @@ class FlashcardValidationTests(TestCase):
 
 
 class FlashcardDeckSerializationTests(TestCase):
-    def test_cefr_deck_details_strips_legacy_back_and_options(self):
+    def test_cefr_deck_details_serializes_card_fields_for_player(self):
         fc = Flashcard.objects.create(
             level="A1",
             topic="Kitchen Objects",
@@ -80,15 +80,15 @@ class FlashcardDeckSerializationTests(TestCase):
         card = deck["flashcards"][0]
         self.assertEqual(card["id"], str(fc.id))
         self.assertEqual(card["front"], "Kettle")
+        self.assertEqual(card["back"], "Chaleira")
+        self.assertEqual(card["explanation"], "Used to boil water")
+        self.assertEqual(card["options"], ["A", "B", "C", "D"])
         self.assertEqual(
             card["image_url"],
             "https://images.unsplash.com/photo-1594212699903-ec8a3eca50f5",
         )
-        self.assertNotIn("back", card)
-        self.assertNotIn("options", card)
-        self.assertNotIn("explanation", card)
 
-    def test_module_deck_details_strips_legacy_fields(self):
+    def test_module_deck_details_serializes_card_fields_for_player(self):
         mod = Module.objects.create(
             title="Weather Vocabulary",
             description="Visual deck",
@@ -111,6 +111,9 @@ class FlashcardDeckSerializationTests(TestCase):
         self.assertEqual(card, {
             "id": "c1",
             "front": "Rainbow",
+            "back": "Arco-íris",
+            "explanation": "",
+            "options": ["1", "2", "3", "4"],
             "image_url": "https://res.cloudinary.com/demo/image/upload/rainbow.jpg",
         })
 

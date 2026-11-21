@@ -97,6 +97,7 @@ services:
     env_file: .env
     environment:
       ENVIRONMENT: "production"
+      MALLOC_ARENA_MAX: "2"
       DJANGO_SETTINGS_MODULE: "app.settings.production"
       DEBUG: "False"
       ENABLE_DEBUG_TOOLBAR: "false"
@@ -252,6 +253,7 @@ services:
     env_file: .env
     environment:
       ENVIRONMENT: "production"
+      MALLOC_ARENA_MAX: "2"
       DJANGO_SETTINGS_MODULE: "app.settings.production"
       DEBUG: "False"
       ENABLE_DEBUG_TOOLBAR: "false"
@@ -320,6 +322,7 @@ services:
     env_file: .env
     environment:
       ENVIRONMENT: "production"
+      MALLOC_ARENA_MAX: "2"
       DJANGO_SETTINGS_MODULE: "app.settings.production"
       DEBUG: "False"
       ENABLE_DEBUG_TOOLBAR: "false"

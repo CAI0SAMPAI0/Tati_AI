@@ -19,6 +19,7 @@ export class NotificationWebSocket {
   private beforeUnloadHandler: (() => void) | null = null;
   private onlineHandler: (() => void) | null = null;
   private visibilityHandler: (() => void) | null = null;
+  private tokenRefreshedHandler: (() => void) | null = null;
 
   constructor(
     private readonly onMessage: (message: NotificationMessage) => void
@@ -104,9 +105,13 @@ export class NotificationWebSocket {
           this.connect();
         }
       };
+      this.tokenRefreshedHandler = () => {
+        this.reconnectWithFreshToken();
+      };
       window.addEventListener('beforeunload', this.beforeUnloadHandler);
       window.addEventListener('pagehide', this.beforeUnloadHandler);
       window.addEventListener('online', this.onlineHandler);
+      window.addEventListener('tati_auth_token_refreshed', this.tokenRefreshedHandler);
       document.addEventListener('visibilitychange', this.visibilityHandler);
     }
 
@@ -184,6 +189,28 @@ export class NotificationWebSocket {
     return false;
   }
 
+  reconnectWithFreshToken(): void {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (!token) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    this.shouldReconnect = true;
+    if (this.socket) {
+      const stale = this.socket;
+      this.socket = null;
+      this.stopPing();
+      try {
+        if (stale.readyState === WebSocket.OPEN) {
+          stale.close(1000, 'Token refreshed');
+        }
+      } catch {}
+    }
+    this.connect();
+  }
+
   disconnect(): void {
     this.shouldReconnect = false;
     this.stopPing();
@@ -197,6 +224,10 @@ export class NotificationWebSocket {
       if (this.onlineHandler) {
         window.removeEventListener('online', this.onlineHandler);
         this.onlineHandler = null;
+      }
+      if (this.tokenRefreshedHandler) {
+        window.removeEventListener('tati_auth_token_refreshed', this.tokenRefreshedHandler);
+        this.tokenRefreshedHandler = null;
       }
       if (this.visibilityHandler) {
         document.removeEventListener('visibilitychange', this.visibilityHandler);

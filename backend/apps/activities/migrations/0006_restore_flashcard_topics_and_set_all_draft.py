@@ -74,26 +74,19 @@ TOPIC_RESTORATION_MAP = {
 
 
 def restore_topics_and_set_all_flashcards_draft(apps, schema_editor):
+    existing_tables = set(schema_editor.connection.introspection.table_names())
     Flashcard = apps.get_model("activities", "Flashcard")
     Module = apps.get_model("activities", "Module")
 
-    for card_id, original_topic in TOPIC_RESTORATION_MAP.items():
-        try:
+    if Flashcard._meta.db_table in existing_tables:
+        for card_id, original_topic in TOPIC_RESTORATION_MAP.items():
             Flashcard.objects.filter(id=card_id, topic="Novo Baralho").update(
                 topic=original_topic
             )
-        except Exception:
-            pass
-
-    try:
         Flashcard.objects.all().update(is_published=False)
-    except Exception:
-        pass
 
-    try:
+    if Module._meta.db_table in existing_tables:
         Module.objects.all().update(is_published=False)
-    except Exception:
-        pass
 
 
 class Migration(migrations.Migration):

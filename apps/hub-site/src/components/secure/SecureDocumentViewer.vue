@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { Shield, Maximize, Minimize } from 'lucide-vue-next';
 import type { SecureViewerAccess } from '@tati/hub-core';
 
@@ -13,6 +13,8 @@ const isEmulatedFullscreen = ref(false);
 const viewerRef = ref<HTMLDivElement | null>(null);
 const aspectRatios = ref<Record<number, number>>({});
 const loadedPages = ref<Record<number, boolean>>({});
+const visiblePages = ref<Record<number, boolean>>({ 0: true, 1: true });
+let lazyObserver: IntersectionObserver | null = null;
 
 const watermarkTiles = Array.from({ length: 24 });
 
@@ -106,11 +108,54 @@ function handleKeyDown(e: KeyboardEvent) {
   }
 }
 
+function setupLazyObserver() {
+  if (lazyObserver) {
+    lazyObserver.disconnect();
+    lazyObserver = null;
+  }
+  visiblePages.value = { 0: true, 1: true };
+  if (typeof IntersectionObserver === 'undefined') {
+    (props.access?.pages || []).forEach((_, idx) => {
+      visiblePages.value[idx] = true;
+    });
+    return;
+  }
+  lazyObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          const idx = parseInt(entry.target.getAttribute('data-page-idx') || '', 10);
+          if (!isNaN(idx)) {
+            visiblePages.value[idx] = true;
+            visiblePages.value[idx + 1] = true;
+            lazyObserver?.unobserve(entry.target);
+          }
+        }
+      }
+    },
+    { rootMargin: '900px 0px', threshold: 0.01 }
+  );
+  setTimeout(() => {
+    const figs = viewerRef.value?.querySelectorAll('figure[data-page-idx]');
+    figs?.forEach((fig) => lazyObserver?.observe(fig));
+  }, 100);
+}
+
+watch(
+  () => props.access?.pages,
+  () => {
+    loadedPages.value = {};
+    setupLazyObserver();
+  },
+  { immediate: true }
+);
+
 onMounted(() => {
   document.addEventListener('contextmenu', blockContext);
   document.addEventListener('fullscreenchange', handleFullscreenChange);
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
   document.addEventListener('keydown', handleKeyDown);
+  setupLazyObserver();
 });
 
 onUnmounted(() => {
@@ -118,6 +163,10 @@ onUnmounted(() => {
   document.removeEventListener('fullscreenchange', handleFullscreenChange);
   document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
   document.removeEventListener('keydown', handleKeyDown);
+  if (lazyObserver) {
+    lazyObserver.disconnect();
+    lazyObserver = null;
+  }
 });
 </script>
 
@@ -166,6 +215,7 @@ onUnmounted(() => {
       <figure
         v-for="(url, index) in (access.pages || [])"
         :key="`${url}-${index}`"
+        :data-page-idx="index"
         :class="[
           'relative overflow-hidden rounded-hub border border-line bg-white shadow-sm mx-auto transition-all duration-200',
           activeFullscreen ? 'max-w-5xl my-4 shadow-xl' : 'w-full max-w-4xl',
@@ -188,10 +238,13 @@ onUnmounted(() => {
             <span class="text-xs font-semibold text-ink">Carregando página {{ index + 1 }}...</span>
           </div>
 
-          <!-- Imagem da Página do Documento (Preenchimento Completo 100% da Folha) -->
+          <!-- Imagem da Página do Documento (Lazy-load via IntersectionObserver) -->
           <img
+            v-if="visiblePages[index]"
             :src="getSafeUrl(url)"
             :alt="`Página ${index + 1}`"
+            loading="lazy"
+            decoding="async"
             :class="[
               'absolute inset-0 w-full h-full object-contain bg-white select-none transition-opacity duration-300',
               loadedPages[index] ? 'opacity-100' : 'opacity-0',

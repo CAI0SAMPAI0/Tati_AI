@@ -36,11 +36,14 @@ const loadedPages = ref<Record<number, boolean>>({});
 const pageErrors = ref<Record<number, boolean>>({});
 const retryAttempts = ref<Record<number, number>>({});
 const cachedUrls = ref<Record<number, string>>({});
+const activePages = ref<Record<number, boolean>>({});
+const loadingPages = new Set<number>();
 
 const watermarkTiles = computed(() => Array.from({ length: 24 }));
 const lastPageStorageKey = computed(() => (props.contentId ? `tati_reader_last_page_${props.contentId}` : null));
 
 let pageObserver: IntersectionObserver | null = null;
+let lazyLoadObserver: IntersectionObserver | null = null;
 
 function blockEvent(e: Event) {
   e.preventDefault();
@@ -60,18 +63,31 @@ function getSafePageUrl(url: string, index: number) {
   return `${base}${sep}retry=${attempt}`;
 }
 
-async function preloadAndCachePage(url: string, index: number) {
-  const directUrl = getSafePageUrl(url, index);
-  if (!cachedUrls.value[index]) {
-    cachedUrls.value[index] = directUrl;
+async function preloadAndCachePage(url: string, index: number, force = false) {
+  if (!url) return;
+  if (!force && (cachedUrls.value[index] || loadingPages.has(index))) {
+    return;
   }
+  activePages.value[index] = true;
+  loadingPages.add(index);
+  const directUrl = getSafePageUrl(url, index);
   try {
     const cached = await getCachedMediaUrl(directUrl);
-    if (cached) {
-      cachedUrls.value[index] = cached;
-    }
+    cachedUrls.value[index] = cached || directUrl;
   } catch {
-    // Mantém directUrl caso falhe
+    cachedUrls.value[index] = directUrl;
+  } finally {
+    loadingPages.delete(index);
+  }
+}
+
+function activatePageWindow(centerIndex: number) {
+  const pages = props.access?.pages;
+  if (!Array.isArray(pages) || pages.length === 0) return;
+  const start = Math.max(0, centerIndex);
+  const end = Math.min(pages.length - 1, centerIndex + 2);
+  for (let i = start; i <= end; i++) {
+    preloadAndCachePage(pages[i], i);
   }
 }
 
@@ -90,7 +106,7 @@ function retryPage(index: number) {
   pageErrors.value[index] = false;
   loadedPages.value[index] = false;
   if (props.access?.pages?.[index]) {
-    preloadAndCachePage(props.access.pages[index], index);
+    preloadAndCachePage(props.access.pages[index], index, true);
   }
 }
 
@@ -150,11 +166,53 @@ function setupPageObserver() {
   }, 400);
 }
 
+function setupLazyLoadObserver() {
+  if (lazyLoadObserver) {
+    lazyLoadObserver.disconnect();
+    lazyLoadObserver = null;
+  }
+  const pages = props.access?.pages;
+  if (!Array.isArray(pages) || pages.length === 0) return;
+
+  // Carrega apenas as primeiras 2 páginas de imediato; restante entra sob demanda via IntersectionObserver
+  activatePageWindow(0);
+
+  if (typeof IntersectionObserver === 'undefined') {
+    pages.forEach((pUrl, idx) => preloadAndCachePage(pUrl, idx));
+    return;
+  }
+
+  lazyLoadObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          const p = parseInt(entry.target.getAttribute('data-page') || '', 10);
+          if (!isNaN(p) && p >= 1) {
+            activatePageWindow(p - 1);
+            lazyLoadObserver?.unobserve(entry.target);
+          }
+        }
+      }
+    },
+    { rootMargin: '900px 0px', threshold: 0.01 }
+  );
+
+  setTimeout(() => {
+    const figures = viewerRef.value?.querySelectorAll('figure[data-page]');
+    figures?.forEach((fig) => lazyLoadObserver?.observe(fig));
+  }, 100);
+}
+
 watch(
   () => props.access?.pages,
   (pages) => {
     if (Array.isArray(pages)) {
-      pages.forEach((pUrl, idx) => preloadAndCachePage(pUrl, idx));
+      activePages.value = {};
+      cachedUrls.value = {};
+      loadedPages.value = {};
+      pageErrors.value = {};
+      loadingPages.clear();
+      setupLazyLoadObserver();
       setupPageObserver();
       restoreLastReadPage();
     }
@@ -165,6 +223,7 @@ watch(
 onMounted(() => {
   document.addEventListener('contextmenu', blockEvent);
   document.addEventListener('fullscreenchange', handleFullscreenChange);
+  setupLazyLoadObserver();
   setupPageObserver();
   restoreLastReadPage();
 });
@@ -175,6 +234,10 @@ onUnmounted(() => {
   if (pageObserver) {
     pageObserver.disconnect();
     pageObserver = null;
+  }
+  if (lazyLoadObserver) {
+    lazyLoadObserver.disconnect();
+    lazyLoadObserver = null;
   }
 });
 </script>
@@ -223,10 +286,12 @@ onUnmounted(() => {
           class="relative w-full mx-auto min-h-[500px] flex items-center justify-center bg-white"
           :style="{ maxWidth: isFullscreen ? '1024px' : '768px' }"
         >
-          <!-- Page Image (Using cached Object URL when available) -->
+          <!-- Page Image (Lazy-loaded via IntersectionObserver + CacheStorage, zero duplicate requests) -->
           <img
-            :src="cachedUrls[index] || getSafePageUrl(url, index)"
+            v-if="cachedUrls[index]"
+            :src="cachedUrls[index]"
             :alt="`Página ${index + 1}`"
+            decoding="async"
             :class="[
               'w-full h-auto object-contain transition-opacity duration-300',
               loadedPages[index] ? 'opacity-100' : 'opacity-0 absolute inset-0'

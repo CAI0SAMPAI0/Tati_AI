@@ -121,6 +121,14 @@ async function request<T>(
           const data = await refreshRes.json();
           if (data.access_token) {
             localStorage.setItem('token', data.access_token);
+            if (typeof window !== 'undefined') {
+              document.cookie = `auth_token=${data.access_token}; path=/; max-age=2592000; SameSite=Lax`;
+              window.dispatchEvent(
+                new CustomEvent('tati_auth_token_refreshed', {
+                  detail: { token: data.access_token },
+                })
+              );
+            }
             return request<T>(method, path, body, { ...options, _retried: true });
           }
         }
@@ -152,7 +160,17 @@ async function request<T>(
     let message = `Request failed with status ${response.status}`;
     if (responseData) {
       if (typeof responseData === 'string') {
-        message = responseData;
+        const trimmed = responseData.trim();
+        if (/^<!doctype\s+html|^<html\b/i.test(trimmed)) {
+          message =
+            response.status === 404
+              ? 'Service endpoint not found (404). Please refresh or try again shortly.'
+              : response.status >= 500
+              ? `Server temporarily unavailable (${response.status}). Please try again.`
+              : `Request failed with status ${response.status}`;
+        } else {
+          message = trimmed.slice(0, 300);
+        }
       } else if (typeof responseData.detail === 'string') {
         message = responseData.detail;
       } else if (typeof responseData.message === 'string') {

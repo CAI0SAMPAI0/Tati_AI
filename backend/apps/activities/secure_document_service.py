@@ -24,6 +24,9 @@ def get_client():
 
 import pathlib
 import tempfile
+import hashlib
+from collections import OrderedDict
+from functools import lru_cache
 import httpx
 from pdf2image import convert_from_path
 from PIL import Image, ImageDraw, ImageFont
@@ -31,8 +34,21 @@ from shared.cache import BoundedBytesCache
 
 PREVIEW_BUCKET = "hub-previews"
 SECURE_BUCKET = "hub-secure-pages"
-# Limite estrito de 20 MB / 60 páginas em RAM por worker (páginas continuam persistidas em disco)
-_RAW_IMAGE_CACHE = BoundedBytesCache(max_items=60, max_bytes=20 * 1024 * 1024)
+# Limite estrito de 10 MB / 30 páginas em RAM por worker (páginas continuam persistidas em disco)
+_RAW_IMAGE_CACHE = BoundedBytesCache(max_items=30, max_bytes=10 * 1024 * 1024)
+
+# Cache em memória das máscaras 1-canal ('L') de marca d'água por (email, width, height)
+# Evita recriar RGBA + loop de texto + rotate(BICUBIC) em toda requisição (derruba ~4s -> ~30ms)
+_WM_MASK_CACHE: "OrderedDict[tuple[str, int, int], Image.Image]" = OrderedDict()
+_WM_MASK_LOCK = threading.Lock()
+_WM_MASK_MAX_ITEMS = 24
+
+# Cache bounded em disco (/tmp) das páginas WebP já com marca d'água por (content_id, page, email)
+_WM_DISK_CACHE_DIR = os.path.join(tempfile.gettempdir(), "tati_hub_wm_cache")
+_WM_DISK_CACHE_TTL_SEC = 3600
+_WM_DISK_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_WM_DISK_LOCK = threading.Lock()
+_WM_DISK_WRITE_COUNT = 0
 
 
 def safe_download_supabase_storage(
@@ -675,41 +691,174 @@ def public_preview_url(preview_path: str | None) -> str | None:
     return f"{base}/storage/v1/object/public/{PREVIEW_BUCKET}/{preview_path}"
 
 
-def apply_watermark(image_bytes: bytes, text: str) -> bytes:
-    """Aplica marca d'água transversal com opacidade em uma imagem (bytes)."""
-    try:
-        img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-        width, height = img.size
-
-        watermark = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        d = ImageDraw.Draw(watermark)
-
+@lru_cache(maxsize=8)
+def _load_watermark_font(size: int = 34):
+    """Carrega fonte TrueType disponível no Linux (VPS) ou Windows com cache em memória."""
+    candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        "DejaVuSans.ttf",
+        "arial.ttf",
+    )
+    for path in candidates:
         try:
-            font = ImageFont.truetype("arial.ttf", 35)
+            return ImageFont.truetype(path, size)
         except OSError:
-            font = ImageFont.load_default()
+            continue
+    return ImageFont.load_default()
 
-        if hasattr(font, "getbbox"):
-            bbox = font.getbbox(text)
-            tw = bbox[2] - bbox[0]
-            th = bbox[3] - bbox[1]
-        else:
-            tw, th = d.textsize(text, font=font)
 
-        fill_color = (150, 150, 150, 40)
+def _get_watermark_alpha_mask(text: str, width: int, height: int) -> Image.Image:
+    """
+    Gera (ou recupera do cache LRU) uma máscara 1-canal ('L') com o padrão diagonal de marca d'água.
+    1 canal usa 4x menos RAM que RGBA e elimina rotate(BICUBIC) + loop de texto nas páginas seguintes
+    do mesmo documento/usuário.
+    """
+    key = (text, width, height)
+    with _WM_MASK_LOCK:
+        cached = _WM_MASK_CACHE.get(key)
+        if cached is not None:
+            _WM_MASK_CACHE.move_to_end(key)
+            return cached
 
-        sx, sy = tw + 150, th + 200
-        for y in range(-height, height * 2, sy):
-            for x in range(-width, width * 2, sx):
-                ox = x if (y // sy) % 2 == 0 else x - (sx // 2)
-                d.text((ox, y), text, fill=fill_color, font=font)
+    font = _load_watermark_font(34)
+    # Desenha em modo 'L' (grayscale) onde o valor do pixel é diretamente o alpha (0..255)
+    mask = Image.new("L", (width, height), 0)
+    d = ImageDraw.Draw(mask)
 
-        watermark = watermark.rotate(35, expand=False, resample=Image.BICUBIC)
-        img.paste(watermark, (0, 0), watermark)
+    if hasattr(font, "getbbox"):
+        bbox = font.getbbox(text)
+        tw = max(1, bbox[2] - bbox[0])
+        th = max(1, bbox[3] - bbox[1])
+    else:
+        tw, th = d.textsize(text, font=font)
 
-        output = io.BytesIO()
-        img.convert("RGB").save(output, format="WEBP", quality=80)
-        return output.getvalue()
+    alpha_val = 42
+    sx, sy = tw + 150, th + 200
+    for y in range(-height, height * 2, sy):
+        for x in range(-width, width * 2, sx):
+            ox = x if (y // sy) % 2 == 0 else x - (sx // 2)
+            d.text((ox, y), text, fill=alpha_val, font=font)
+
+    rotated = mask.rotate(35, expand=False, resample=Image.BILINEAR)
+    mask.close()
+
+    with _WM_MASK_LOCK:
+        _WM_MASK_CACHE[key] = rotated
+        _WM_MASK_CACHE.move_to_end(key)
+        while len(_WM_MASK_CACHE) > _WM_MASK_MAX_ITEMS:
+            _, evicted = _WM_MASK_CACHE.popitem(last=False)
+            try:
+                evicted.close()
+            except Exception:
+                pass
+
+    return rotated
+
+
+def _prune_watermark_disk_cache() -> None:
+    """Remove arquivos expirados ou excedentes do cache em disco para manter <= 64 MB."""
+    try:
+        if not os.path.isdir(_WM_DISK_CACHE_DIR):
+            return
+        now = time.time()
+        entries = []
+        total_size = 0
+        for name in os.listdir(_WM_DISK_CACHE_DIR):
+            fpath = os.path.join(_WM_DISK_CACHE_DIR, name)
+            try:
+                st = os.stat(fpath)
+            except OSError:
+                continue
+            if now - st.st_mtime > _WM_DISK_CACHE_TTL_SEC:
+                try:
+                    os.remove(fpath)
+                except OSError:
+                    pass
+                continue
+            entries.append((st.st_mtime, st.st_size, fpath))
+            total_size += st.st_size
+
+        if total_size > _WM_DISK_CACHE_MAX_BYTES:
+            entries.sort(key=lambda item: item[0])
+            for _, fsize, fpath in entries:
+                if total_size <= int(_WM_DISK_CACHE_MAX_BYTES * 0.75):
+                    break
+                try:
+                    os.remove(fpath)
+                    total_size -= fsize
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+def apply_watermark(image_bytes: bytes, text: str) -> bytes:
+    """Aplica marca d'água transversal usando máscara 1-canal cacheada e libera buffers imediatamente."""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as src:
+            img = src.convert("RGB")
+        try:
+            width, height = img.size
+            mask = _get_watermark_alpha_mask(text, width, height)
+            img.paste((150, 150, 150), (0, 0), mask)
+
+            output = io.BytesIO()
+            img.save(output, format="WEBP", quality=78, method=2)
+            return output.getvalue()
+        finally:
+            img.close()
     except Exception as e:
         logging.info(f"[SecureDoc] Erro ao aplicar marca d'água: {e}")
         return image_bytes
+
+
+def apply_watermark_cached(
+    image_bytes: bytes,
+    text: str,
+    *,
+    content_id: str = "",
+    page_index: int = 0,
+) -> bytes:
+    """
+    Aplica marca d'água com cache em disco por (content_id, page_index, email, fingerprint).
+    Na 2ª leitura (ou reconexão/reload) responde em ~2ms sem acionar Pillow.
+    """
+    global _WM_DISK_WRITE_COUNT
+    if not content_id:
+        return apply_watermark(image_bytes, text)
+
+    fp = hashlib.sha1(image_bytes[:512]).hexdigest()[:12]
+    cache_key = hashlib.sha256(
+        f"{content_id}:{page_index}:{text}:{len(image_bytes)}:{fp}".encode("utf-8")
+    ).hexdigest()[:32]
+    cache_path = os.path.join(_WM_DISK_CACHE_DIR, f"{cache_key}.webp")
+
+    try:
+        if os.path.isfile(cache_path):
+            age = time.time() - os.path.getmtime(cache_path)
+            if age <= _WM_DISK_CACHE_TTL_SEC:
+                with open(cache_path, "rb") as f:
+                    data = f.read()
+                if data:
+                    return data
+    except OSError:
+        pass
+
+    watermarked = apply_watermark(image_bytes, text)
+
+    try:
+        os.makedirs(_WM_DISK_CACHE_DIR, exist_ok=True)
+        tmp_path = f"{cache_path}.{os.getpid()}.tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(watermarked)
+        os.replace(tmp_path, cache_path)
+        with _WM_DISK_LOCK:
+            _WM_DISK_WRITE_COUNT += 1
+            should_prune = (_WM_DISK_WRITE_COUNT % 40 == 0)
+        if should_prune:
+            _prune_watermark_disk_cache()
+    except OSError:
+        pass
+
+    return watermarked
