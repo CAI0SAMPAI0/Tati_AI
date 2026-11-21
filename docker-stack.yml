@@ -117,8 +117,17 @@ services:
       FORWARD_WEBHOOK_URL: ""
       GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-https://tati-ai.vercel.app/auth/google/callback}"
       API_URL: "https://${DOMAIN}"
+      COLAB_CLI_ENABLED: "${COLAB_CLI_ENABLED:-false}"
+      COLAB_HUB_MIN_PAGES: "${COLAB_HUB_MIN_PAGES:-15}"
+      COLAB_HUB_MIN_MB: "${COLAB_HUB_MIN_MB:-5}"
+      COLAB_CEFR_MIN_PAGES: "${COLAB_CEFR_MIN_PAGES:-30}"
+      COLAB_CEFR_OCR_MIN_CHARS_PER_PAGE: "${COLAB_CEFR_OCR_MIN_CHARS_PER_PAGE:-120}"
+      COLAB_CEFR_GPU: "${COLAB_CEFR_GPU:-T4}"
+      COLAB_JOB_TIMEOUT_SEC: "${COLAB_JOB_TIMEOUT_SEC:-600}"
+      COLAB_CEFR_TIMEOUT_SEC: "${COLAB_CEFR_TIMEOUT_SEC:-900}"
     volumes:
       - tati_ai_media_data:/app/media
+      - tati_ai_colab_auth:/home/appuser/.config/colab
       - tati_ai_static_data:/app/staticfiles
     networks:
       - traefik_public
@@ -260,8 +269,17 @@ services:
       FORWARD_WEBHOOK_URL: ""
       GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-https://tati-ai.vercel.app/auth/google/callback}"
       API_URL: "https://${DOMAIN}"
+      COLAB_CLI_ENABLED: "${COLAB_CLI_ENABLED:-false}"
+      COLAB_HUB_MIN_PAGES: "${COLAB_HUB_MIN_PAGES:-15}"
+      COLAB_HUB_MIN_MB: "${COLAB_HUB_MIN_MB:-5}"
+      COLAB_CEFR_MIN_PAGES: "${COLAB_CEFR_MIN_PAGES:-30}"
+      COLAB_CEFR_OCR_MIN_CHARS_PER_PAGE: "${COLAB_CEFR_OCR_MIN_CHARS_PER_PAGE:-120}"
+      COLAB_CEFR_GPU: "${COLAB_CEFR_GPU:-T4}"
+      COLAB_JOB_TIMEOUT_SEC: "${COLAB_JOB_TIMEOUT_SEC:-600}"
+      COLAB_CEFR_TIMEOUT_SEC: "${COLAB_CEFR_TIMEOUT_SEC:-900}"
     volumes:
       - tati_ai_media_data:/app/media
+      - tati_ai_colab_auth:/home/appuser/.config/colab
     healthcheck:
       disable: true
     networks:
@@ -388,3 +406,4 @@ volumes:
     external: true
   tati_ai_waha_sessions:
     external: true
+  tati_ai_colab_auth:

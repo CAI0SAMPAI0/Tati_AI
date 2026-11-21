@@ -10,12 +10,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     WORKERS=1
 
-# Instalar dependências de sistema para compilação e conversão de documentos
+# Instalar dependências de sistema para compilação, conversão de documentos e Google Colab CLI (SSH)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     gcc \
     libpq-dev \
     curl \
+    openssh-client \
     ffmpeg \
     libreoffice \
     poppler-utils \
@@ -34,6 +35,7 @@ RUN if [ -f "/tmp/build/backend/requirements.txt" ]; then \
     && rm -rf /tmp/build \
     && pip install --upgrade pip && pip --version \
     && pip install --no-cache-dir -r requirements.txt \
+    && (pip install --no-cache-dir google-colab-cli || true) \
     && playwright install --with-deps chromium \
     && chmod -R 755 /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
@@ -41,10 +43,10 @@ RUN if [ -f "/tmp/build/backend/requirements.txt" ]; then \
 # Coleta arquivos estaticos
 RUN python manage.py collectstatic --noinput || true
 
-# Cria usuário não-privilegiado para isolamento de segurança
+# Cria usuário não-privilegiado para isolamento de segurança e prepara diretório de auth do Colab CLI
 RUN useradd -m -u 1000 appuser \
-    && mkdir -p /app/media /app/staticfiles \
-    && chown -R appuser:appuser /app
+    && mkdir -p /app/media /app/staticfiles /home/appuser/.config/colab /home/appuser/.ssh \
+    && chown -R appuser:appuser /app /home/appuser/.config /home/appuser/.ssh
 
 USER appuser
 

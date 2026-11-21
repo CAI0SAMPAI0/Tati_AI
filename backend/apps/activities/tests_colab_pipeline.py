@@ -1,0 +1,170 @@
+import os
+import subprocess
+import tempfile
+from unittest.mock import MagicMock, patch
+
+from django.core.cache import cache
+from django.test import SimpleTestCase
+
+from apps.activities.tasks import _should_offload_hub_to_colab
+from shared.colab_runner import (
+    COLAB_LOCK_KEY,
+    ColabRunner,
+    ColabUnavailableError,
+    get_colab_script_path,
+)
+
+
+class ColabRunnerTests(SimpleTestCase):
+    def setUp(self):
+        cache.delete(COLAB_LOCK_KEY)
+
+    def tearDown(self):
+        cache.delete(COLAB_LOCK_KEY)
+
+    def test_disabled_by_default(self):
+        with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "false"}, clear=False):
+            self.assertFalse(ColabRunner.is_available())
+
+    def test_enabled_without_binary_returns_false(self):
+        with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+            with patch("shared.colab_runner.shutil.which", return_value=None):
+                self.assertFalse(ColabRunner.is_available())
+
+    def test_ephemeral_job_happy_path_cpu_high_mem_and_teardown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script_file = os.path.join(tmp, "job.py")
+            input_file = os.path.join(tmp, "input.pdf")
+            output_file = os.path.join(tmp, "out.tar.gz")
+            with open(script_file, "w", encoding="utf-8") as f:
+                f.write("print('ok')")
+            with open(input_file, "wb") as f:
+                f.write(b"%PDF-1.4 sample")
+
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                if "download" in cmd:
+                    with open(output_file, "wb") as out_f:
+                        out_f.write(b"bundle-bytes")
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+                with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
+                    with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
+                        res = ColabRunner.run_ephemeral_job(
+                            job_name="hub-test",
+                            script_path=script_file,
+                            uploads={input_file: "/content/source.pdf"},
+                            remote_output_path="/content/hub_output.tar.gz",
+                            local_output_path=output_file,
+                            gpu=None,
+                            high_mem=True,
+                        )
+
+            self.assertEqual(res.accelerator, "CPU:high-mem")
+            self.assertTrue(os.path.exists(res.output_path))
+            # Verifica ciclo completo: new --high-mem -> upload -> exec -> download -> stop
+            subcommands = [c[1] for c in calls]
+            self.assertEqual(subcommands, ["new", "upload", "exec", "download", "stop"])
+            self.assertIn("--high-mem", calls[0])
+            self.assertNotIn("--gpu", calls[0])
+            # Lock deve estar liberado ao final
+            self.assertIsNone(cache.get(COLAB_LOCK_KEY))
+
+    def test_gpu_job_stops_vm_even_on_exec_timeout_and_alerts_telegram(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script_file = os.path.join(tmp, "cefr.py")
+            input_file = os.path.join(tmp, "book.pdf")
+            output_file = os.path.join(tmp, "cefr_chunks.json")
+            with open(script_file, "w", encoding="utf-8") as f:
+                f.write("print('ocr')")
+            with open(input_file, "wb") as f:
+                f.write(b"%PDF-1.4 scanned")
+
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                if cmd[1] == "exec":
+                    raise subprocess.TimeoutExpired(cmd=cmd, timeout=10)
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+                with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
+                    with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
+                        with patch("shared.colab_runner.send_colab_telegram_alert") as mock_alert:
+                            with self.assertRaises(ColabUnavailableError):
+                                ColabRunner.run_ephemeral_job(
+                                    job_name="cefr-ocr",
+                                    script_path=script_file,
+                                    uploads={input_file: "/content/cefr_source.pdf"},
+                                    remote_output_path="/content/cefr_chunks.json",
+                                    local_output_path=output_file,
+                                    gpu="T4",
+                                    high_mem=True,
+                                    timeout_sec=10,
+                                )
+
+            # Garante que `colab stop` FOI chamado no finally mesmo após timeout!
+            self.assertEqual([c[1] for c in calls], ["new", "upload", "exec", "stop"])
+            self.assertIn("--gpu", calls[0])
+            self.assertIn("T4", calls[0])
+            mock_alert.assert_called_once()
+            self.assertIsNone(cache.get(COLAB_LOCK_KEY))
+
+    def test_auth_error_detected_and_alerts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script_file = os.path.join(tmp, "job.py")
+            with open(script_file, "w", encoding="utf-8") as f:
+                f.write("print(1)")
+
+            def fake_run(cmd, **kwargs):
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr="Error 401: Not authenticated. Login required."
+                )
+
+            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+                with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
+                    with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
+                        with patch("shared.colab_runner.send_colab_telegram_alert") as mock_alert:
+                            with self.assertRaises(ColabUnavailableError) as ctx:
+                                ColabRunner.run_ephemeral_job(
+                                    job_name="hub-render",
+                                    script_path=script_file,
+                                    uploads={},
+                                    remote_output_path="/content/x",
+                                    local_output_path=os.path.join(tmp, "x"),
+                                )
+            self.assertTrue(ctx.exception.is_auth_or_quota)
+            mock_alert.assert_called_once()
+            self.assertIn("autenticação/cota", mock_alert.call_args[0][0])
+
+    def test_hub_offload_routing_thresholds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            small_pdf = os.path.join(tmp, "small.pdf")
+            docx_file = os.path.join(tmp, "slides.pptx")
+            with open(small_pdf, "wb") as f:
+                f.write(b"x" * 1024)
+            with open(docx_file, "wb") as f:
+                f.write(b"x" * 1024)
+
+            with patch("shared.colab_runner.ColabRunner.is_available", return_value=True):
+                with patch("apps.activities.tasks._count_pdf_pages_fast", return_value=5):
+                    use_colab, pages, _ = _should_offload_hub_to_colab(small_pdf, ".pdf")
+                    self.assertFalse(use_colab)
+                    self.assertEqual(pages, 5)
+
+                with patch("apps.activities.tasks._count_pdf_pages_fast", return_value=42):
+                    use_colab, pages, _ = _should_offload_hub_to_colab(small_pdf, ".pdf")
+                    self.assertTrue(use_colab)
+                    self.assertEqual(pages, 42)
+
+                # DOCX / PPTX sempre vão para o Colab quando habilitado (evita LibreOffice na VPS)
+                use_colab_pptx, _, _ = _should_offload_hub_to_colab(docx_file, ".pptx")
+                self.assertTrue(use_colab_pptx)
+
+    def test_bundled_colab_job_scripts_exist(self):
+        self.assertTrue(os.path.isfile(get_colab_script_path("hub_render_job.py")))
+        self.assertTrue(os.path.isfile(get_colab_script_path("cefr_extract_job.py")))

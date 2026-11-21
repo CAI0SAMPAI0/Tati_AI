@@ -36,6 +36,7 @@ interface PremiumContent {
   thumbnail_url?: string;
   emoji?: string;
   is_active: boolean;
+  processing_status?: string;
   created_at?: string;
 }
 
@@ -217,6 +218,18 @@ onUnmounted(() => {
                 <h4 class="font-bold text-sm text-text truncate">{{ item.title }}</h4>
                 <span class="text-[0.65rem] font-bold text-primary uppercase tracking-wider block">
                   {{ item.category || item.type }}
+                </span>
+                <span
+                  v-if="item.processing_status === 'processing'"
+                  class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse"
+                >
+                  Processando páginas...
+                </span>
+                <span
+                  v-else-if="item.processing_status === 'error'"
+                  class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-danger/10 text-danger border border-danger/30"
+                >
+                  Erro no processamento
                 </span>
               </div>
             </div>

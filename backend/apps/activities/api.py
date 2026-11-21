@@ -1246,6 +1246,7 @@ def list_admin_premium(request: HttpRequest):
             "thumbnail_url": m.thumbnail_url or "",
             "emoji": m.emoji or "✨",
             "is_active": m.is_active,
+            "processing_status": getattr(m, "processing_status", "ready") or "ready",
             "created_at": m.created_at.isoformat() if m.created_at else "",
         }
         for m in materials
@@ -1277,20 +1278,60 @@ def sync_all_premium_materials(request: HttpRequest):
     return {"success": True, "result": result}
 
 
+def _enqueue_hub_material_sync(content_id: str, force: bool = True) -> str:
+    """
+    Marca o material como 'processing' e dispara sincronização assíncrona via Celery
+    (com fallback em thread daemon caso o broker Celery não esteja ativo em ambiente local).
+    """
+    from django.db import connection
+    from .tasks import sync_single_material_task
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE premium_content SET processing_status = 'processing' WHERE id = %s",
+                [str(content_id)],
+            )
+    except Exception:
+        pass
+
+    try:
+        sync_single_material_task.delay(str(content_id), force=force)
+        return "celery"
+    except Exception as exc:
+        logger.warning(
+            f"[Admin] Broker Celery indisponível ao enfileirar sync de {content_id} ({exc}); usando thread local."
+        )
+        import threading
+
+        threading.Thread(
+            target=sync_single_material_task,
+            args=(str(content_id), force),
+            daemon=True,
+            name=f"hub-sync-{str(content_id)[:8]}",
+        ).start()
+        return "thread"
+
+
 @admin_premium_router.post("/{content_id}/sync", auth=auth_required)
 def sync_single_premium_material(request: HttpRequest, content_id: str):
     """
-    Força a sincronização e extração de links de um material específico.
+    Força a sincronização e extração de links de um material específico em background (Celery/Colab).
     """
     require_teacher(request.auth)
     from .models import PremiumContent
-    from .tasks import sync_material_pages
 
     m = PremiumContent.objects.filter(id=content_id).first()
     if not m:
         raise HttpError(404, "Material não encontrado.")
-    ok = sync_material_pages(m, force=True)
-    return {"success": ok, "id": str(m.id), "title": m.title}
+    mode = _enqueue_hub_material_sync(str(m.id), force=True)
+    return {
+        "success": True,
+        "id": str(m.id),
+        "title": m.title,
+        "processing_status": "processing",
+        "dispatch_mode": mode,
+    }
 
 
 @admin_premium_router.post("", auth=auth_required)
@@ -1302,6 +1343,7 @@ def create_admin_premium(request: HttpRequest, payload: AdminPremiumIn):
     title = (payload.title or "").strip()
     if not title:
         raise HttpError(400, "Title is required")
+    has_source = bool((payload.content_source or "").startswith("http"))
     m = PremiumContent.objects.create(
         id=str(uuid.uuid4()),
         title=title,
@@ -1315,16 +1357,17 @@ def create_admin_premium(request: HttpRequest, payload: AdminPremiumIn):
         thumbnail_url=payload.thumbnail_url,
         emoji=payload.emoji or "✨",
         is_active=payload.is_active if payload.is_active is not None else True,
+        processing_status="processing" if has_source else "ready",
     )
-    if m.content_source and m.content_source.startswith("http"):
-        try:
-            from .tasks import sync_material_pages
+    if has_source:
+        _enqueue_hub_material_sync(str(m.id), force=True)
 
-            sync_material_pages(m, force=True)
-        except Exception as sync_err:
-            logger.warning(f"[Admin] Erro ao sincronizar material novo: {sync_err}")
-
-    return {"success": True, "id": str(m.id), "title": m.title}
+    return {
+        "success": True,
+        "id": str(m.id),
+        "title": m.title,
+        "processing_status": m.processing_status,
+    }
 
 
 @admin_premium_router.put("/{content_id}", auth=auth_required)
@@ -1337,23 +1380,22 @@ def update_admin_premium(
     m = PremiumContent.objects.filter(id=content_id).first()
     if not m:
         raise HttpError(404, "Material não encontrado.")
+    previous_source = m.content_source or ""
     data = payload.dict(exclude_unset=True)
     for k, v in data.items():
         if v is not None and hasattr(m, k):
             setattr(m, k, v)
     m.save()
 
-    if m.content_source and m.content_source.startswith("http"):
-        try:
-            from .tasks import sync_material_pages
+    if m.content_source and m.content_source.startswith("http") and m.content_source != previous_source:
+        _enqueue_hub_material_sync(str(m.id), force=True)
 
-            sync_material_pages(m, force=True)
-        except Exception as sync_err:
-            logger.warning(
-                f"[Admin] Erro ao sincronizar material atualizado: {sync_err}"
-            )
-
-    return {"success": True, "id": str(m.id), "title": m.title}
+    return {
+        "success": True,
+        "id": str(m.id),
+        "title": m.title,
+        "processing_status": getattr(m, "processing_status", "ready"),
+    }
 
 
 @admin_premium_router.delete("/{content_id}", auth=auth_required)
@@ -1516,6 +1558,11 @@ def get_cefr_references(request: HttpRequest):
                     "level": r_lvl,
                 }
             )
+        is_processing = False
+        try:
+            is_processing = bool(cache.get(f"cefr:ref_processing:{rid}"))
+        except Exception:
+            pass
         ref_list.append(
             {
                 "id": rid,
@@ -1525,6 +1572,7 @@ def get_cefr_references(request: HttpRequest):
                 "file_type": r.file_type,
                 "file_size": r.file_size,
                 "chunks_indexed": r.chunks_indexed,
+                "processing_status": "processing" if is_processing else "ready",
                 "topics_cached": len(enriched_topics) > 0,
                 "cached_topics_count": len(enriched_topics),
                 "cached_topics": enriched_topics,
@@ -1936,29 +1984,42 @@ def upload_cefr_material(
     request: HttpRequest,
     files: List[UploadedFile] = File(...),
     level: Optional[str] = None,
+    use_ocr: bool = False,
 ):
     """
     Faz upload e indexação de arquivos de referência didática (PDF, DOCX, TXT).
-    Extrai e indexa os chunks imediatamente no banco (cefr_documents) para extração de tópicos com IA.
+    PDFs pequenos com texto nativo são indexados imediatamente; PDFs grandes (> 30 págs) ou
+    escaneados (< 120 chars/pág) são encaminhados de forma assíncrona ao Celery + Google Colab GPU (T4).
     """
     require_teacher(request.auth)
+    from django.core.cache import cache
     from .models import CEFRReference
     from .assets_service import CloudinaryService
+    from .tasks import process_cefr_reference_task
+    from shared.colab_runner import ColabRunner
     from django.db import connection
     from psycopg2.extras import Json
     import uuid, io, pypdf
 
     results = []
+    sync_ref_ids: List[str] = []
+    colab_ready = ColabRunner.is_available()
+
     for f in files:
         content = f.read()
         storage_url = CloudinaryService.upload_file(content, f.name)
         ref_level = extract_cefr_level_from_filename(f.name, fallback_level=level)
 
         full_text = ""
-        if f.name.lower().endswith(".pdf"):
+        page_count = 0
+        is_pdf = f.name.lower().endswith(".pdf")
+        if is_pdf:
             try:
                 reader = pypdf.PdfReader(io.BytesIO(content))
-                full_text = "\n".join(p.extract_text() or "" for p in reader.pages)
+                page_count = len(reader.pages)
+                # Se for PDF muito grande e Colab disponível, evita extrair todas as páginas no request HTTP
+                if not (colab_ready and (use_ocr or page_count > ColabRunner.cefr_min_pages())):
+                    full_text = "\n".join(p.extract_text() or "" for p in reader.pages)
             except Exception as e:
                 logger.warning(f"Erro ao extrair PDF {f.name}: {e}")
         else:
@@ -1967,12 +2028,27 @@ def upload_cefr_material(
             except Exception:
                 pass
 
+        avg_chars_per_page = (len(full_text.strip()) / page_count) if page_count > 0 else 0.0
+        needs_colab_ocr = bool(
+            is_pdf
+            and colab_ready
+            and (
+                use_ocr
+                or page_count > ColabRunner.cefr_min_pages()
+                or (page_count > 0 and avg_chars_per_page < ColabRunner.cefr_min_chars_per_page())
+            )
+        )
+
         chunk_size = 1200
-        chunks = [
-            full_text[i : i + chunk_size]
-            for i in range(0, len(full_text), chunk_size)
-            if full_text[i : i + chunk_size].strip()
-        ]
+        chunks = (
+            []
+            if needs_colab_ocr
+            else [
+                full_text[i : i + chunk_size]
+                for i in range(0, len(full_text), chunk_size)
+                if full_text[i : i + chunk_size].strip()
+            ]
+        )
 
         ref_id = uuid.uuid4()
         ref = CEFRReference.objects.create(
@@ -1995,7 +2071,23 @@ def upload_cefr_material(
         except Exception as write_err:
             logger.warning(f"Erro ao salvar arquivo CEFR no volume local: {write_err}")
 
-        if chunks:
+        if needs_colab_ocr:
+            try:
+                cache.set(f"cefr:ref_processing:{ref.id}", "processing", timeout=1800)
+            except Exception:
+                pass
+            try:
+                process_cefr_reference_task.delay(str(ref.id), force_colab=True)
+            except Exception as q_err:
+                logger.warning(f"[CEFR Upload] Broker Celery indisponível ({q_err}); usando thread local.")
+                import threading
+
+                threading.Thread(
+                    target=process_cefr_reference_task,
+                    args=(str(ref.id), True),
+                    daemon=True,
+                ).start()
+        elif chunks:
             try:
                 with connection.cursor() as cur:
                     for idx, chunk in enumerate(chunks):
@@ -2020,6 +2112,7 @@ def upload_cefr_material(
                         )
             except Exception as e:
                 logger.warning(f"Erro ao salvar chunks de {f.name} em cefr_documents: {e}")
+            sync_ref_ids.append(str(ref.id))
 
         results.append(
             {
@@ -2029,24 +2122,23 @@ def upload_cefr_material(
                 "url": storage_url,
                 "cefr_level": ref.cefr_level,
                 "chunks_indexed": len(chunks),
+                "processing_status": "processing" if needs_colab_ocr else "ready",
             }
         )
 
-    # Dispara extração e pré-aquecimento de cache em background para que a seleção posterior seja instantânea
+    # Dispara extração e pré-aquecimento de cache em background para os itens já indexados sincronamente
     try:
         import threading
         from .generator import CEFRGeneratorService
 
-        new_ref_ids = [r["id"] for r in results if r.get("id")]
-
         def _prewarm_topics():
             try:
-                CEFRGeneratorService.extract_topics_from_references(new_ref_ids)
+                CEFRGeneratorService.extract_topics_from_references(sync_ref_ids)
                 _invalidate_cefr_admin_caches()
             except Exception as exc:
                 logger.warning(f"[CEFR Upload] Erro ao pré-cachear tópicos em background: {exc}")
 
-        if new_ref_ids:
+        if sync_ref_ids:
             threading.Thread(target=_prewarm_topics, daemon=True).start()
     except Exception:
         pass

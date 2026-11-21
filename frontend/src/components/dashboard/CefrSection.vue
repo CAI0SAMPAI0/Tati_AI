@@ -46,6 +46,7 @@ interface CefrReference {
   file_size: number;
   chunks_indexed?: number;
   total_chunks?: number;
+  processing_status?: string;
   storage_url?: string;
   topics_cached?: boolean;
   cached_topics_count?: number;
@@ -1344,7 +1345,13 @@ onUnmounted(() => {
                     <div class="flex items-center gap-2">
                       <span class="truncate">{{ ref.filename }}</span>
                       <span
-                        v-if="ref.topics_cached || (ref.cached_topics && ref.cached_topics.length > 0)"
+                        v-if="ref.processing_status === 'processing'"
+                        class="shrink-0 px-2 py-0.5 text-[0.62rem] font-bold rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse"
+                        title="Extraindo texto / OCR em background (Celery / Colab)">
+                        ⏳ Processando OCR...
+                      </span>
+                      <span
+                        v-else-if="ref.topics_cached || (ref.cached_topics && ref.cached_topics.length > 0)"
                         class="shrink-0 px-1.5 py-0.5 text-[0.62rem] font-bold rounded-full bg-success/10 text-success border border-success/25"
                         :title="`${ref.cached_topics_count || ref.cached_topics?.length || 0} topics cached for instant extraction`">
                         ⚡ {{ ref.cached_topics_count || ref.cached_topics?.length }} topics cached
