@@ -415,6 +415,131 @@ class StaffIntegrationsService:
         return payload
 
     @classmethod
+    def get_setup_video_upload_signature(cls) -> Dict[str, Any]:
+        """
+        Generates a short-lived signed Cloudinary direct-upload payload so large recorded
+        tutorial videos upload directly from the browser to Cloudinary CDN (0 VPS RAM,
+        no proxy body limit, resilient progress bar).
+        """
+        cloud_name = (os.getenv("CLOUDINARY_CLOUD_NAME") or "").strip()
+        api_key = (os.getenv("CLOUDINARY_API_KEY") or "").strip()
+        api_secret = (os.getenv("CLOUDINARY_API_SECRET") or "").strip()
+        if not (cloud_name and api_key and api_secret):
+            return {"ok": True, "direct_upload": False}
+        import time as _time
+
+        timestamp = int(_time.time())
+        folder = "tati_ai/setup_videos"
+        # Official Cloudinary signature: sha1 of sorted params + api_secret
+        to_sign = f"folder={folder}&timestamp={timestamp}{api_secret}"
+        signature = hashlib.sha1(to_sign.encode("utf-8")).hexdigest()
+        return {
+            "ok": True,
+            "direct_upload": True,
+            "cloud_name": cloud_name,
+            "api_key": api_key,
+            "timestamp": timestamp,
+            "folder": folder,
+            "signature": signature,
+            "upload_url": f"https://api.cloudinary.com/v1_1/{cloud_name}/video/upload",
+        }
+
+    @classmethod
+    def upload_setup_tutorial_video_streaming(
+        cls,
+        staff_user,
+        *,
+        uploaded_file,
+        title: str = "",
+        description: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Streams an uploaded video file directly to disk in 1 MB chunks (constant RAM, safe on 1 GB VPS),
+        immediately saves & returns the playable video URL, and offloads Cloudinary CDN persistence
+        to a background Celery task so the upload completes even if the user leaves/closes the system!
+        """
+        filename = getattr(uploaded_file, "name", "tutorial.mp4") or "tutorial.mp4"
+        ext = os.path.splitext(filename)[1].lower() or ".mp4"
+        if ext not in cls.ALLOWED_VIDEO_EXTENSIONS:
+            raise ValueError(f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V.")
+
+        media_root = str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
+        out_dir = os.path.join(media_root, "setup_videos")
+        os.makedirs(out_dir, exist_ok=True)
+        safe_name = f"setup_tutorial_{uuid.uuid4().hex[:10]}{ext}"
+        out_path = os.path.join(out_dir, safe_name)
+
+        total_bytes = 0
+        try:
+            with open(out_path, "wb") as dst:
+                chunks_fn = getattr(uploaded_file, "chunks", None)
+                if callable(chunks_fn):
+                    for chunk in chunks_fn(chunk_size=1024 * 1024):
+                        total_bytes += len(chunk)
+                        if total_bytes > cls.MAX_VIDEO_UPLOAD_BYTES:
+                            raise ValueError(
+                                "Video file exceeds the 150 MB upload limit. For larger videos, paste a YouTube/Loom/Drive link."
+                            )
+                        dst.write(chunk)
+                else:
+                    data = uploaded_file.read()
+                    total_bytes = len(data or b"")
+                    if total_bytes > cls.MAX_VIDEO_UPLOAD_BYTES:
+                        raise ValueError("Video file exceeds the 150 MB upload limit.")
+                    dst.write(data)
+            if total_bytes == 0:
+                raise ValueError("Empty video file.")
+        except Exception:
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError:
+                pass
+            raise
+
+        local_url = f"/media/setup_videos/{safe_name}"
+        saved = cls.save_setup_tutorial_video(
+            staff_user,
+            video_url=local_url,
+            title=title,
+            description=description,
+            enabled=True,
+            source_type="upload",
+        )
+
+        # Offload Cloudinary CDN persistence asynchronously so the response is instant
+        # and finishes safely even if the user closes the browser right away!
+        has_cloudinary = bool(
+            (os.getenv("CLOUDINARY_CLOUD_NAME") or "").strip()
+            and (os.getenv("CLOUDINARY_API_KEY") or "").strip()
+            and (os.getenv("CLOUDINARY_API_SECRET") or "").strip()
+        )
+        if has_cloudinary:
+            use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+            uname = str(getattr(staff_user, "username", "") or "programador")
+            try:
+                from apps.activities.tasks import upload_setup_video_to_cloudinary_task
+
+                if use_celery:
+                    upload_setup_video_to_cloudinary_task.delay(
+                        out_path, safe_name, saved["title"], saved["description"], uname
+                    )
+                else:
+                    import threading
+
+                    threading.Thread(
+                        target=upload_setup_video_to_cloudinary_task,
+                        args=(out_path, safe_name, saved["title"], saved["description"], uname),
+                        name="setup-video-cdn",
+                        daemon=True,
+                    ).start()
+                saved["cdn_sync_queued"] = True
+            except Exception as bg_err:
+                logger.warning(f"[Integrations] Background Cloudinary setup video dispatch skipped: {bg_err}")
+
+        return saved
+
+    @classmethod
     def upload_setup_tutorial_video(
         cls,
         staff_user,

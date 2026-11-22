@@ -1708,6 +1708,15 @@ def update_config_setup_video(request: HttpRequest, payload: SetupVideoUpdateInp
     return {"ok": True, "setup_video": saved}
 
 
+@dashboard_router.get("/config/setup-video/upload-signature", auth=auth_required)
+def get_config_setup_video_upload_signature(request: HttpRequest):
+    """Returns signed Cloudinary direct-upload parameters for fast, zero-VPS-RAM tutorial video uploads (Programmer only)."""
+    require_programmer_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return StaffIntegrationsService.get_setup_video_upload_signature()
+
+
 @dashboard_router.post("/config/setup-video/upload", auth=auth_required)
 def upload_config_setup_video(
     request: HttpRequest,
@@ -1715,16 +1724,14 @@ def upload_config_setup_video(
     title: str = Form(""),
     description: str = Form(""),
 ):
-    """Uploads a recorded setup tutorial video (.mp4/.webm/.mov) pinned at top of Config (Programmer/Admin only)."""
+    """Streams a recorded setup tutorial video (.mp4/.webm/.mov) to disk and offloads CDN sync to Celery (Programmer only)."""
     prog = require_programmer_user(request)
     from shared.integrations_service import StaffIntegrationsService
 
     try:
-        file_bytes = file.read()
-        saved = StaffIntegrationsService.upload_setup_tutorial_video(
+        saved = StaffIntegrationsService.upload_setup_tutorial_video_streaming(
             prog,
-            file_bytes=file_bytes,
-            filename=getattr(file, "name", "tutorial.mp4") or "tutorial.mp4",
+            uploaded_file=file,
             title=title or "",
             description=description or "",
         )
@@ -1824,7 +1831,7 @@ def delete_config_hermes_session(request: HttpRequest, session_id: str):
 def sync_config_hermes(request: HttpRequest):
     """
     Syncs the authenticated staff user's saved Notion pages, AI provider/model,
-    API key, and Telegram settings into their isolated Hermes profile.
+    API key, Telegram settings, and Tati_AI Telegram Bridge skill into Hermes.
     """
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
@@ -1836,6 +1843,89 @@ def sync_config_hermes(request: HttpRequest):
         notify_user(staff.username, "dashboard_updated", {"section": "config", "action": "hermes_synced"})
     except Exception:
         pass
+    return res
+
+
+@dashboard_router.post("/config/hermes/tool-bridge", auth=None)
+def hermes_telegram_tool_bridge(request: HttpRequest):
+    """
+    Authenticated internal tool bridge called by Hermes Agent from Telegram (via tati_bridge.py skill)
+    so Telegram conversations can directly list, inspect, create, edit Tati_AI flashcard decks,
+    regenerate Colab GPU SDXL images, create Learning Trails/Simulations, and read selected Notion pages
+    using the exact same per-account isolation & guardrails as Dashboard Chat.
+    """
+    import hmac
+    from shared.hermes_service import HermesAgentService
+    from shared.hermes_tati_tools import HermesTatiToolExecutor
+    from shared.integrations_service import StaffIntegrationsService
+
+    expected_key = HermesAgentService._get_api_key()
+    if not expected_key:
+        raise HttpError(503, "HERMES_API_KEY is not configured on the server.")
+
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    provided_key = ""
+    if auth_hdr.lower().startswith("bearer "):
+        provided_key = auth_hdr[7:].strip()
+    if not provided_key:
+        provided_key = (request.headers.get("X-Hermes-Key") or "").strip()
+
+    if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+        raise HttpError(401, "Invalid Hermes bridge API key.")
+
+    try:
+        raw_body = json.loads((request.body or b"{}").decode("utf-8"))
+        action_obj = dict(raw_body) if isinstance(raw_body, dict) else {}
+    except Exception:
+        raise HttpError(400, "Invalid JSON payload.")
+    profile_req = str(action_obj.pop("profile", "") or request.headers.get("X-Hermes-Profile") or "programador").strip().lower()
+
+    # Resolve isolated staff account matching requested profile
+    staff_user = None
+    candidates = list(User.objects.filter(role__in=["programador", "professor", "teacher", "admin"]))
+    for u in candidates:
+        try:
+            if HermesAgentService._resolve_profile_name(u) == profile_req:
+                staff_user = u
+                break
+        except Exception:
+            continue
+    if not staff_user:
+        if profile_req in ("tatiana", "professor", "teacher"):
+            staff_user = User.objects.filter(role__in=["professor", "teacher"]).first()
+        else:
+            staff_user = User.objects.filter(role__in=["programador", "admin"]).first() or User.objects.filter(is_superuser=True).first()
+    if not staff_user:
+        raise HttpError(404, f"No Tati_AI staff account found for profile '{profile_req}'.")
+
+    cfg = StaffIntegrationsService.get_public_config(staff_user)
+    notion_cfg = cfg.get("notion") or {}
+    notion_token = StaffIntegrationsService.get_decrypted_secret(staff_user, "notion_api_key")
+    live_items = []
+    if notion_token and str(action_obj.get("action") or "").lower().startswith("notion_"):
+        try:
+            from shared.notion_client import NotionClient
+
+            all_items = NotionClient.list_all_accessible_items(
+                token=notion_token, max_items=200, cache_key_user=staff_user.username
+            )
+            sel_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            live_items = (
+                NotionClient.filter_items_by_selected_roots(all_items, sel_ids)
+                if sel_ids
+                else all_items
+            )
+        except Exception:
+            live_items = []
+
+    res = HermesTatiToolExecutor.execute(
+        user=staff_user,
+        action_obj=action_obj,
+        notion_token=notion_token,
+        notion_cfg=notion_cfg,
+        live_items=live_items,
+    )
+    res["profile"] = HermesAgentService._resolve_profile_name(staff_user)
     return res
 
 

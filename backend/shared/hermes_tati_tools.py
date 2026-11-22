@@ -28,6 +28,52 @@ _STEP_ROUTE_DEFAULTS = {
 }
 
 
+_VALID_CEFR_ORDER = ("A1", "A2", "B1", "B2", "C1", "C2")
+
+
+def _parse_cefr_levels(
+    raw_levels: Any = None,
+    raw_level: Any = None,
+    default: str = "A2",
+) -> tuple[str, List[str]]:
+    """
+    Parses one or multiple CEFR levels from either a list (`["A1", "A2", "B1"]`)
+    or a string (`"A1, A2 e B1"`, `"A1/A2/B1"`, `"ALL"`).
+    Returns `(primary_level, levels_list)` preserving CEFR order without duplicates.
+    """
+    tokens: List[str] = []
+
+    def _collect(val: Any) -> None:
+        if val is None:
+            return
+        if isinstance(val, (list, tuple, set)):
+            for item in val:
+                _collect(item)
+            return
+        text = str(val).strip().upper()
+        if not text:
+            return
+        # Extract explicit CEFR codes (A1..C2) anywhere in the string
+        found_codes = re.findall(r"\b(A1|A2|B1|B2|C1|C2)\b", text)
+        if found_codes:
+            tokens.extend(found_codes)
+        elif any(w in text for w in ("ALL", "TODOS", "TODAS", "ANY")):
+            tokens.append("ALL")
+
+    _collect(raw_levels)
+    _collect(raw_level)
+
+    specific = [lvl for lvl in _VALID_CEFR_ORDER if lvl in tokens]
+    if specific:
+        return specific[0], specific
+    if "ALL" in tokens:
+        return "ALL", ["ALL"]
+    clean_default = str(default or "A2").strip().upper()
+    if clean_default not in (*_VALID_CEFR_ORDER, "ALL"):
+        clean_default = "A2"
+    return clean_default, [clean_default]
+
+
 def _clean_flashcard_text(text: Any) -> str:
     """
     Removes any Markdown images (![alt](url)), HTML <img> tags, or raw URLs
@@ -710,9 +756,17 @@ class HermesTatiToolExecutor:
             }
 
         new_title = _clean_flashcard_text(payload.get("new_title") or "")[:180]
-        new_level = str(payload.get("level") or "").strip().upper()
-        if new_level and new_level not in ("A1", "A2", "B1", "B2", "C1", "C2", "ALL"):
-            new_level = ""
+        parsed_new_level = ""
+        parsed_new_levels: List[str] | None = None
+        if payload.get("levels") is not None or payload.get("level") is not None:
+            primary_lvl, lvl_list = _parse_cefr_levels(
+                raw_levels=payload.get("levels"),
+                raw_level=payload.get("level"),
+                default=meta.get("level") or "A2",
+            )
+            parsed_new_level = primary_lvl
+            parsed_new_levels = lvl_list
+        new_level = parsed_new_level
         new_description = (
             _clean_flashcard_text(payload.get("description"))[:500]
             if payload.get("description") is not None
@@ -832,7 +886,7 @@ class HermesTatiToolExecutor:
             update_payload["title"] = new_title
         if new_level:
             update_payload["level"] = new_level
-            update_payload["levels"] = [new_level]
+            update_payload["levels"] = parsed_new_levels or [new_level]
         if new_description is not None:
             update_payload["description"] = new_description
         if is_published is not None:
@@ -968,9 +1022,11 @@ class HermesTatiToolExecutor:
         from apps.dashboard.services import DashboardService
 
         title = _clean_flashcard_text(payload.get("title") or "Vocabulary Flashcards")[:180]
-        level = str(payload.get("level") or "A2").strip().upper()
-        if level not in ("A1", "A2", "B1", "B2", "C1", "C2", "ALL"):
-            level = "A2"
+        level, levels_list = _parse_cefr_levels(
+            raw_levels=payload.get("levels"),
+            raw_level=payload.get("level"),
+            default="A2",
+        )
         description = _clean_flashcard_text(payload.get("description") or "")[:500]
         # Default to draft (is_published=False) for teacher review unless explicitly published
         is_published = bool(payload.get("is_published", False))
@@ -994,7 +1050,7 @@ class HermesTatiToolExecutor:
             {
                 "title": title,
                 "level": level,
-                "levels": [level],
+                "levels": levels_list,
                 "description": description,
                 "flashcards": cards,
                 "cards": cards,
@@ -1006,12 +1062,14 @@ class HermesTatiToolExecutor:
         if generate_images and module_id:
             colab_info = _dispatch_module_colab_images_background(module_id)
 
+        levels_label = ", ".join(levels_list)
         return {
             "ok": True,
             "action": "tati_create_flashcard_deck",
             "id": module_id,
             "title": created.get("title") or title,
-            "level": level,
+            "level": levels_label,
+            "levels": levels_list,
             "card_count": created.get("card_count", len(cards)),
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
@@ -1027,8 +1085,11 @@ class HermesTatiToolExecutor:
         from apps.dashboard.services import DashboardService
 
         name = str(payload.get("name") or payload.get("title") or "English Roleplay Simulation").strip()[:180]
-        level = str(payload.get("level") or payload.get("difficulty") or "B1").strip().upper()
-        levels = payload.get("levels") if isinstance(payload.get("levels"), list) and payload.get("levels") else [level]
+        level, levels = _parse_cefr_levels(
+            raw_levels=payload.get("levels"),
+            raw_level=payload.get("level") or payload.get("difficulty"),
+            default="B1",
+        )
         is_published = bool(payload.get("is_published", False))
 
         created = DashboardService.create_simulation(
@@ -1048,7 +1109,8 @@ class HermesTatiToolExecutor:
             "action": "tati_create_simulation",
             "id": created.get("id"),
             "title": created.get("name") or name,
-            "level": level,
+            "level": ", ".join(levels),
+            "levels": levels,
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
             "dashboard_url": "/dashboard?tab=simulations",
@@ -1067,13 +1129,18 @@ class HermesTatiToolExecutor:
                 "action": "tati_create_game",
                 "error": "Both 'title' and 'wordwall_url' are required to create a game.",
             }
+        _, levels = _parse_cefr_levels(
+            raw_levels=payload.get("levels"),
+            raw_level=payload.get("level"),
+            default="ALL",
+        )
         is_published = bool(payload.get("is_published", False))
         created = DashboardService.create_game(
             {
                 "title": title,
                 "description": str(payload.get("description") or "").strip(),
                 "wordwall_url": url,
-                "levels": payload.get("levels") or [payload.get("level") or "ALL"],
+                "levels": levels,
                 "is_published": is_published,
             }
         )
@@ -1082,6 +1149,7 @@ class HermesTatiToolExecutor:
             "action": "tati_create_game",
             "id": created.get("id"),
             "title": created.get("title") or title,
+            "levels": levels,
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
             "dashboard_url": "/dashboard?tab=games",
@@ -1100,13 +1168,18 @@ class HermesTatiToolExecutor:
                 "action": "tati_create_news",
                 "error": "Both 'title' and 'url' are required to create a news item.",
             }
+        _, levels = _parse_cefr_levels(
+            raw_levels=payload.get("levels"),
+            raw_level=payload.get("level"),
+            default="ALL",
+        )
         is_published = bool(payload.get("is_published", False))
         created = DashboardService.create_news(
             {
                 "title": title,
                 "url": url,
                 "description": str(payload.get("description") or "").strip(),
-                "levels": payload.get("levels") or [payload.get("level") or "ALL"],
+                "levels": levels,
                 "is_published": is_published,
             }
         )
@@ -1115,6 +1188,7 @@ class HermesTatiToolExecutor:
             "action": "tati_create_news",
             "id": created.get("id"),
             "title": created.get("title") or title,
+            "levels": levels,
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
             "dashboard_url": "/dashboard?tab=news",
@@ -1270,7 +1344,16 @@ class HermesTatiToolExecutor:
         User = get_user_model()
 
         target_username = str(payload.get("username") or payload.get("student_username") or "").strip()
-        target_level = str(payload.get("level") or "").strip().upper()
+        target_level = ""
+        target_levels: List[str] = []
+        if payload.get("levels") is not None or payload.get("level") is not None:
+            t_primary, t_list = _parse_cefr_levels(
+                raw_levels=payload.get("levels"),
+                raw_level=payload.get("level"),
+                default="A2",
+            )
+            target_level = ", ".join(t_list)
+            target_levels = [lvl for lvl in t_list if lvl in _VALID_CEFR_ORDER]
         raw_phases = payload.get("phases") if isinstance(payload.get("phases"), list) else []
 
         if not raw_phases:
@@ -1291,19 +1374,24 @@ class HermesTatiToolExecutor:
                 }
             students = [st]
             target_level = target_level or (st.level or "A2").upper()
-        elif target_level in ("A1", "A2", "B1", "B2", "C1", "C2"):
-            students = list(User.objects.filter(role="student", level__iexact=target_level).order_by("name")[:50])
+        elif target_levels:
+            from django.db.models import Q
+
+            lvl_q = Q()
+            for lvl in target_levels:
+                lvl_q |= Q(level__iexact=lvl)
+            students = list(User.objects.filter(role="student").filter(lvl_q).order_by("name")[:100])
             if not students:
                 return {
                     "ok": False,
                     "action": "tati_propose_learning_trail",
-                    "error": f"No active students found at CEFR level {target_level}. Specify a student 'username' or check available students with tati_list_students.",
+                    "error": f"No active students found at CEFR level(s) {', '.join(target_levels)}. Specify a student 'username' or check available students with tati_list_students.",
                 }
         else:
             return {
                 "ok": False,
                 "action": "tati_propose_learning_trail",
-                "error": "Provide either a student 'username' or a valid CEFR 'level' (A1, A2, B1, B2, C1, C2).",
+                "error": "Provide either a student 'username' or valid CEFR 'level'/'levels' (A1, A2, B1, B2, C1, C2).",
             }
 
         trail_title = str(payload.get("title") or f"{target_level} English Learning Trail").strip()[:180]

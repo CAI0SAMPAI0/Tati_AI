@@ -649,12 +649,12 @@ class HermesAgentService:
             "2. ENGLISH-ONLY STUDENT CONTENT: ALL student-facing titles, descriptions, flashcard `front`, `explanation`, `distractors`, `image_prompt`, simulation `name`/`description`/`system_prompt`/`initial_message`, and learning trail `title`/`phases`/`steps` MUST be written strictly in natural ENGLISH (CEFR-aligned), even when the user writes in Portuguese!\n"
             "3. HIGH-QUALITY VISUAL `image_prompt` FOR COLAB GPU (SDXL 1.0): NEVER put Markdown images (`![...](...)`), HTML `<img>`, or URLs in `explanation`/`back`/`image_url`. ALWAYS set `\"generate_images\": true` (or `\"regenerate_images\": true, \"overwrite_images\": true` when updating existing cards so Colab GPU regenerates the photos automatically in background!). Write concrete, text-free English visual scenes in `image_prompt`: NEVER ask for scoreboards, ranking lists, tables, charts, terminals, consoles, labels, or icons with words. For physical/daily vocabulary use clean bright studio/lifestyle photography; for abstract/technical terms (e.g. RAG, Chunking, Top-K, Reranker) use clean modern isometric 3D editorial visual metaphors (e.g. glowing translucent glass document cards splitting neatly into ordered tiles, soft studio lighting, light minimalist background, zero text).\n"
             "4. SAFETY & AUTONOMY: Default new creations to draft/locked (`\"is_published\": false`, `\"is_unlocked_for_student\": false`) for teacher approval. Never alter student CEFR levels, never touch payments, and NEVER overwrite content that a human manually edited unless explicitly asked by the user right now. Only use `notion_create_page` if explicitly asked to create a page in Notion.\n"
-            "5. EDITING EXISTING DECKS: To inspect/edit any existing Tati_AI flashcard deck (like improving its `image_prompt`s and regenerating Colab GPU images), FIRST call `tati_get_flashcard_deck` (using `deck_id` or `title`), then in the next step emit `tati_update_flashcard_deck` with `card_updates` (each having `index` and improved `image_prompt`/`explanation`/`distractors`) plus `\"regenerate_images\": true, \"overwrite_images\": true`.\n"
-            "Emit ONE action block using EXACTLY [TATI_ACTION]{...}[/TATI_ACTION]:\n"
+            "5. MULTI-LEVEL & EDITING EXISTING DECKS: When the user requests ONE deck/simulation/game/news/trail for multiple CEFR levels (e.g. 'níveis A1, A2 e B1'), ALWAYS pass ALL levels in `\"levels\":[\"A1\",\"A2\",\"B1\"]` (NEVER collapse to a single level!). If the user explicitly asks for SEPARATE level-specific decks (e.g. 'um baralho separado para A1, outro para A2 e outro para B1'), you may emit multiple `[TATI_ACTION]{...}[/TATI_ACTION]` blocks (up to 6) in the same reply. To inspect/edit any existing Tati_AI flashcard deck, use `tati_get_flashcard_deck` / `tati_update_flashcard_deck` with `card_updates` + `\"regenerate_images\": true, \"overwrite_images\": true`.\n"
+            "Emit action block(s) using EXACTLY [TATI_ACTION]{...}[/TATI_ACTION]:\n"
             '- Inspect Existing Flashcards: [TATI_ACTION]{"action":"tati_get_flashcard_deck","deck_id":"<id>","title":"Deck Title"}[/TATI_ACTION]\n'
-            '- Edit Existing Flashcard Deck & Regenerate Colab GPU Images: [TATI_ACTION]{"action":"tati_update_flashcard_deck","deck_id":"<id>","regenerate_images":true,"overwrite_images":true,"card_updates":[{"index":0,"image_prompt":"Isometric 3D editorial illustration of ..., soft studio lighting, light minimalist background, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
+            '- Edit Existing Flashcard Deck & Regenerate Colab GPU Images: [TATI_ACTION]{"action":"tati_update_flashcard_deck","deck_id":"<id>","levels":["A1","A2","B1"],"regenerate_images":true,"overwrite_images":true,"card_updates":[{"index":0,"image_prompt":"Isometric 3D editorial illustration of ..., soft studio lighting, light minimalist background, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
             '- Regenerate Images Only: [TATI_ACTION]{"action":"tati_regenerate_deck_images","deck_id":"<id>","overwrite":true}[/TATI_ACTION]\n'
-            '- Create Flashcards: [TATI_ACTION]{"action":"tati_create_flashcard_deck","title":"English Deck Title","level":"B1","description":"Short English description","is_published":false,"generate_images":true,"cards":[{"front":"English Term","explanation":"Concise English definition","distractors":["EnglishWrong1","EnglishWrong2","EnglishWrong3"],"image_prompt":"Concrete text-free English visual scene or isometric 3D studio metaphor, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
+            '- Create Flashcards (supports single OR multiple CEFR levels in `levels`): [TATI_ACTION]{"action":"tati_create_flashcard_deck","title":"English Deck Title","levels":["A1","A2","B1"],"description":"Short English description","is_published":false,"generate_images":true,"cards":[{"front":"English Term","explanation":"Concise English definition","distractors":["EnglishWrong1","EnglishWrong2","EnglishWrong3"],"image_prompt":"Concrete text-free English visual scene or isometric 3D studio metaphor, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
             '- Learning Trail (by CEFR level or username, grounded in platform materials + Notion): [TATI_ACTION]{"action":"tati_propose_learning_trail","level":"A2","title":"A2 Core Communication Trail","teacher_notes":"Summary for teacher","is_unlocked_for_student":false,"phases":[{"title":"Module 1: Everyday Routines","description":"...","duration_days":14,"steps":[{"category":"grammar","title":"Present Simple Review","description":"...","route":"/activities?tab=grammar"},{"category":"flashcards","title":"Daily Routines Vocabulary","description":"...","route":"/activities?tab=flashcards"},{"category":"simulations","title":"Coffee Shop Small Talk","description":"...","route":"/voice"}]}]}[/TATI_ACTION]\n'
             "- Notion Tools: notion_search(query) | notion_list_subpages(page_id) | notion_read_page(page_id, include_subpages) | notion_create_page(parent_page_id,title,markdown)\n"
             "- Tati_AI Tools: tati_list_flashcard_decks(level,search) | tati_get_flashcard_deck(deck_id,title) | tati_update_flashcard_deck(deck_id,title,card_updates,cards,regenerate_images,overwrite_images) | tati_regenerate_deck_images(deck_id,title,overwrite) | tati_get_catalog(level) | tati_create_simulation(name,description,level,system_prompt,initial_message,emoji,is_published) | tati_create_game(title,wordwall_url,description,levels,is_published) | tati_create_news(title,url,description,levels,is_published) | tati_list_students(level,search) | tati_get_student_context(username) | tati_generate_student_exam(username)\n"
@@ -1304,6 +1304,12 @@ class HermesAgentService:
             # Hermes v0.23 requires profile-scoped API_SERVER_KEY inside profiles/<name>/.env
             # once the profile directory exists, otherwise /p/<profile>/* rejects with HTTP 401!
             updates["API_SERVER_KEY"] = gateway_api_key
+            updates["HERMES_API_KEY"] = gateway_api_key
+        tati_api_url = (os.getenv("API_URL") or "").strip().rstrip("/")
+        if not tati_api_url:
+            tati_api_url = "http://backend:8000"
+        updates["TATI_API_URL"] = tati_api_url
+        updates["TATI_PROFILE"] = profile
 
         if updates:
             new_lines: List[str] = []
@@ -1383,6 +1389,102 @@ class HermesAgentService:
         )
         with open(os.path.join(profile_dir, "TATI_CONTEXT.md"), "w", encoding="utf-8", newline="\n") as f:
             f.write(context_md)
+
+        # Install the Tati_AI Telegram Bridge script & Hermes skill into BOTH the profile dir
+        # AND root hermes_home so Telegram conversations can directly read/create/edit flashcards,
+        # regenerate Colab GPU images, inspect students, and read selected Notion pages!
+        try:
+            bridge_script = (
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys, urllib.request, urllib.error\n"
+                "def _load_env(path):\n"
+                "    out = {}\n"
+                "    if os.path.isfile(path):\n"
+                "        with open(path, 'r', encoding='utf-8', errors='ignore') as f:\n"
+                "            for line in f:\n"
+                "                line = line.strip()\n"
+                "                if not line or line.startswith('#') or '=' not in line:\n"
+                "                    continue\n"
+                "                k, v = line.split('=', 1)\n"
+                "                out[k.strip()] = v.strip().strip('\"').strip(\"'\")\n"
+                "    return out\n"
+                "def main():\n"
+                "    here = os.path.dirname(os.path.abspath(__file__))\n"
+                "    env = _load_env(os.path.join(here, '.env'))\n"
+                "    api_url = (os.getenv('TATI_API_URL') or env.get('TATI_API_URL') or 'http://backend:8000').rstrip('/')\n"
+                "    api_key = os.getenv('HERMES_API_KEY') or os.getenv('API_SERVER_KEY') or env.get('HERMES_API_KEY') or env.get('API_SERVER_KEY') or ''\n"
+                "    profile = os.getenv('TATI_PROFILE') or env.get('TATI_PROFILE') or 'programador'\n"
+                "    raw = sys.argv[1] if len(sys.argv) > 1 else sys.stdin.read()\n"
+                "    payload = json.loads(raw)\n"
+                "    payload.setdefault('profile', profile)\n"
+                "    req = urllib.request.Request(\n"
+                "        f'{api_url}/dashboard/config/hermes/tool-bridge',\n"
+                "        data=json.dumps(payload).encode('utf-8'),\n"
+                "        headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {api_key}', 'X-Hermes-Profile': str(payload['profile'])},\n"
+                "        method='POST',\n"
+                "    )\n"
+                "    try:\n"
+                "        with urllib.request.urlopen(req, timeout=60) as resp:\n"
+                "            print(resp.read().decode('utf-8'))\n"
+                "    except urllib.error.HTTPError as e:\n"
+                "        print(json.dumps({'ok': False, 'status': e.code, 'error': e.read().decode('utf-8', errors='ignore')[:400]}))\n"
+                "        sys.exit(1)\n"
+                "if __name__ == '__main__':\n"
+                "    main()\n"
+            )
+            skill_md = (
+                "---\n"
+                "name: tati-ai\n"
+                "description: Direct authorized access to Tati_AI platform (list/inspect/create/edit flashcards with Colab GPU SDXL 1.0 images, multi-level CEFR decks, Learning Trails, Simulations, Students, and selected Notion pages). Use this ALWAYS when the user asks to work with Tati_AI from Telegram or CLI.\n"
+                "---\n\n"
+                "# Tati_AI Platform Direct Bridge\n\n"
+                "You are **ALREADY FULLY AUTHORIZED** in Tati_AI! NEVER mention `manage_connections` or ask for external authorization.\n"
+                "To execute ANY Tati_AI or Notion action from Telegram/CLI, run `tati_bridge.py` via terminal:\n\n"
+                "```bash\n"
+                "python3 ~/.hermes/tati_bridge.py '<JSON_PAYLOAD>'\n"
+                "```\n\n"
+                "## Available Actions\n"
+                "- List flashcard decks: `{\"action\":\"tati_list_flashcard_decks\",\"search\":\"RAG\"}`\n"
+                "- Inspect existing deck cards & image_prompts: `{\"action\":\"tati_get_flashcard_deck\",\"title\":\"RAG System for Student Support\"}`\n"
+                "- Edit existing deck & regenerate Colab GPU SDXL images: `{\"action\":\"tati_update_flashcard_deck\",\"deck_id\":\"<id>\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"regenerate_images\":true,\"overwrite_images\":true,\"card_updates\":[{\"index\":0,\"image_prompt\":\"Isometric 3D editorial illustration of ..., soft studio lighting, light minimalist background, no text, no letters, no numbers\"}]}`\n"
+                "- Regenerate images only: `{\"action\":\"tati_regenerate_deck_images\",\"title\":\"<title>\",\"overwrite\":true}`\n"
+                "- Create flashcard deck (single OR multi-level `levels:[\"A1\",\"A2\",\"B1\"]`): `{\"action\":\"tati_create_flashcard_deck\",\"title\":\"English Title\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"is_published\":false,\"generate_images\":true,\"cards\":[...]}`\n"
+                "- Learning Trail: `{\"action\":\"tati_propose_learning_trail\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"title\":\"...\",\"is_unlocked_for_student\":false,\"phases\":[...]}`\n"
+                "- Other Tati_AI tools: `tati_get_catalog`, `tati_list_students`, `tati_get_student_context`, `tati_create_simulation`, `tati_create_game`, `tati_create_news`, `tati_generate_student_exam`\n"
+                "- Notion (scoped to selected pages + automatic subpages): `notion_search`, `notion_list_subpages`, `notion_read_page`\n\n"
+                "## Pedagogical Rules\n"
+                "1. ALL student-facing titles, terms, explanations, distractors, and `image_prompt`s MUST be in natural ENGLISH.\n"
+                "2. For tech/programming concepts (RAG, Embeddings, Vector DB, Chunking, Top-K, Reranker), write clean modern **isometric 3D editorial visual metaphors** (glowing glass nodes, pipelines, document tiles, soft studio lighting, ZERO text/letters/numbers/consoles/scoreboards).\n"
+                "3. Always default creations to draft/locked (`is_published: false`, `is_unlocked_for_student: false`).\n"
+            )
+            install_dirs = [profile_dir]
+            if profile != "default" and hermes_home and os.path.isdir(hermes_home):
+                install_dirs.append(hermes_home)
+            for target_dir in install_dirs:
+                bpath = os.path.join(target_dir, "tati_bridge.py")
+                with open(bpath, "w", encoding="utf-8", newline="\n") as bf:
+                    bf.write(bridge_script)
+                try:
+                    os.chmod(bpath, 0o755)
+                except Exception:
+                    pass
+                sdir = os.path.join(target_dir, "skills", "tati-ai")
+                os.makedirs(sdir, exist_ok=True)
+                with open(os.path.join(sdir, "SKILL.md"), "w", encoding="utf-8", newline="\n") as sf:
+                    sf.write(skill_md)
+            # Also ensure root hermes_home/.env has TATI_API_URL so root-profile Telegram bots can reach Tati_AI
+            if profile != "default" and hermes_home and os.path.isdir(hermes_home):
+                root_env_path = os.path.join(hermes_home, ".env")
+                root_lines = []
+                if os.path.isfile(root_env_path):
+                    with open(root_env_path, "r", encoding="utf-8", errors="ignore") as rf:
+                        root_lines = rf.read().splitlines()
+                if not any(l.startswith("TATI_API_URL=") for l in root_lines):
+                    root_lines.append(f"TATI_API_URL={tati_api_url}")
+                    with open(root_env_path, "w", encoding="utf-8", newline="\n") as rf:
+                        rf.write("\n".join(root_lines) + "\n")
+        except Exception as bridge_err:
+            logger.debug(f"[Hermes] Tati_AI bridge skill install skipped: {bridge_err}")
 
         StaffIntegrationsService.mark_hermes_synced(user, now_iso)
 
@@ -2093,9 +2195,12 @@ class HermesAgentService:
                                 colab_note = " — Google Colab GPU images queued in background (~40-60s)."
                             elif act_res.get("colab_images_status") == "colab_disabled_in_env":
                                 colab_note = " — English image prompts saved (Colab CLI disabled in local env; auto-runs on VPS)."
+                            lvls_list = act_res.get("levels") or []
+                            lvl_str = ", ".join(lvls_list) if len(lvls_list) > 1 else str(act_res.get("level") or "")
+                            lvl_lbl = "levels" if len(lvls_list) > 1 else "level"
                             return (
                                 f"Flashcard deck created in Tati_AI ({act_res.get('status_label', 'Draft')}): "
-                                f"\"{act_res.get('title')}\" ({act_res.get('card_count', 0)} cards, level {act_res.get('level')}){colab_note}"
+                                f"\"{act_res.get('title')}\" ({act_res.get('card_count', 0)} cards, {lvl_lbl} {lvl_str}){colab_note}"
                             )
                         if act_type == "tati_update_flashcard_deck":
                             colab_note = ""
@@ -2149,7 +2254,7 @@ class HermesAgentService:
                         vis = _ACTION_TAG_RE.sub("", raw_text).strip()
                         summaries: List[str] = []
                         followups: List[str] = []
-                        for m in matches[:3]:
+                        for m in matches[:6]:
                             try:
                                 action_obj = json.loads(m.group(1))
                             except Exception:

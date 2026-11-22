@@ -46,6 +46,7 @@ import { API_BASE, apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { useSetupVideoUpload } from '@/composables/useSetupVideoUpload';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 interface NotionPageItem {
@@ -238,6 +239,14 @@ const setupVideoDescInput = ref(
 const setupVideoUrlInput = ref('');
 const setupVideoSelectedFile = ref<File | null>(null);
 const isSavingSetupVideo = ref(false);
+const {
+  isUploading: isBackgroundVideoUploading,
+  progress: backgroundVideoProgress,
+  fileName: backgroundVideoFileName,
+  stageLabel: backgroundVideoStageLabel,
+  startVideoUpload,
+  cancelVideoUpload,
+} = useSetupVideoUpload();
 
 function toggleSetupVideoExpanded() {
   isSetupVideoExpanded.value = !isSetupVideoExpanded.value;
@@ -278,40 +287,49 @@ function handleSetupVideoFileChange(event: Event) {
 }
 
 async function handleSaveSetupVideo() {
-  if (isSavingSetupVideo.value) return;
+  if (isSavingSetupVideo.value || isBackgroundVideoUploading.value) return;
+  if (setupVideoMode.value === 'upload') {
+    if (!setupVideoSelectedFile.value) {
+      toast.error('Selecione um arquivo de vídeo (.mp4, .webm ou .mov) primeiro.');
+      return;
+    }
+    const fileToUpload = setupVideoSelectedFile.value;
+    const titleVal = setupVideoTitleInput.value.trim();
+    const descVal = setupVideoDescInput.value.trim();
+    setupVideoSelectedFile.value = null;
+    showSetupVideoEditor.value = false;
+    toast.info('Envio iniciado em segundo plano — você pode navegar ou sair desta tela normalmente!');
+    // Runs in singleton composable so navigating away or leaving Config never interrupts upload!
+    startVideoUpload({
+      file: fileToUpload,
+      title: titleVal,
+      description: descVal,
+    }).then((saved) => {
+      if (saved) {
+        setupVideo.value = saved;
+        isSetupVideoExpanded.value = true;
+      }
+    });
+    return;
+  }
+
   isSavingSetupVideo.value = true;
   try {
-    let res: any;
-    if (setupVideoMode.value === 'upload') {
-      if (!setupVideoSelectedFile.value) {
-        toast.error('Selecione um arquivo de vídeo (.mp4, .webm ou .mov) primeiro.');
-        return;
-      }
-      const fd = new FormData();
-      fd.append('file', setupVideoSelectedFile.value);
-      fd.append('title', setupVideoTitleInput.value.trim());
-      fd.append('description', setupVideoDescInput.value.trim());
-      res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO_UPLOAD, fd, {
-        timeoutMs: 180000,
-      });
-    } else {
-      const cleanUrl = setupVideoUrlInput.value.trim();
-      if (!cleanUrl) {
-        toast.error('Cole o link do vídeo (YouTube, Loom, Vimeo, Google Drive ou MP4).');
-        return;
-      }
-      res = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO, {
-        title: setupVideoTitleInput.value.trim(),
-        description: setupVideoDescInput.value.trim(),
-        video_url: cleanUrl,
-        enabled: true,
-      });
+    const cleanUrl = setupVideoUrlInput.value.trim();
+    if (!cleanUrl) {
+      toast.error('Cole o link do vídeo (YouTube, Loom, Vimeo, Google Drive ou MP4).');
+      return;
     }
+    const res = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO, {
+      title: setupVideoTitleInput.value.trim(),
+      description: setupVideoDescInput.value.trim(),
+      video_url: cleanUrl,
+      enabled: true,
+    });
     if (res?.setup_video) {
       setupVideo.value = res.setup_video;
       isSetupVideoExpanded.value = true;
       showSetupVideoEditor.value = false;
-      setupVideoSelectedFile.value = null;
       toast.success('Vídeo tutorial salvo! A Professora Tatiana já pode assistir no topo das Configurações.');
     }
   } catch (err: any) {
@@ -1427,6 +1445,9 @@ function switchTab(tab: 'setup' | 'hermes' | 'prompts') {
 function handleConfigWsUpdate(event?: any) {
   const sec = event?.detail?.section;
   if (sec === 'config') {
+    if (event?.detail?.setup_video) {
+      setupVideo.value = event.detail.setup_video;
+    }
     loadIntegrations(true);
     if (activeTab.value === 'hermes') {
       loadHermesStatus(true);
@@ -1571,6 +1592,38 @@ onUnmounted(() => {
               {{ isSetupVideoExpanded ? 'Ocultar' : 'Assistir Vídeo' }}
             </button>
           </div>
+        </div>
+
+        <!-- Background Upload Live Progress Banner (survives leaving Config!) -->
+        <div
+          v-if="isBackgroundVideoUploading"
+          class="rounded-xl border border-primary bg-bg-secondary p-3.5 space-y-2"
+        >
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 font-bold text-primary min-w-0">
+              <RefreshCw class="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span class="truncate">{{ backgroundVideoStageLabel || 'Enviando vídeo...' }} ({{ backgroundVideoFileName }})</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="font-mono font-extrabold text-primary">{{ backgroundVideoProgress }}%</span>
+              <button
+                type="button"
+                @click="cancelVideoUpload"
+                class="text-[0.68rem] font-semibold text-red-500 hover:underline cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface border border-border overflow-hidden">
+            <div
+              class="h-full bg-primary transition-all duration-300"
+              :style="{ width: `${backgroundVideoProgress}%` }"
+            />
+          </div>
+          <p class="text-[0.68rem] text-text-muted">
+            O envio continua automaticamente em segundo plano mesmo se você mudar de aba ou sair desta tela.
+          </p>
         </div>
 
         <!-- Programmer-Only Upload / Link Editor -->

@@ -5,6 +5,7 @@ import { useAuthStore } from './stores/auth';
 import { useThemeStore } from './stores/theme';
 import { useNotificationStore } from './stores/notifications';
 import { usePresence } from './composables/usePresence';
+import { useSetupVideoUpload } from './composables/useSetupVideoUpload';
 import { registerServiceWorker, subscribeToPush } from './services/pushNotifications';
 import { isApkOrStandalone } from './router';
 import { NotificationWebSocket, setGlobalNotificationSocket } from './ws/notificationSocket';
@@ -16,6 +17,7 @@ const router = useRouter();
 
 // Keep user presence alive across the whole application
 usePresence();
+const setupVideoUpload = useSetupVideoUpload();
 
 let notifPollTimer: any = null;
 let pushInitTimer: any = null;
@@ -185,4 +187,34 @@ onUnmounted(() => {
 
 <template>
   <router-view />
+  <!-- Global persistent upload indicator so tutorial video upload continues smoothly even after leaving Config or logging out -->
+  <div
+    v-if="setupVideoUpload.isUploading.value"
+    class="fixed bottom-4 right-4 z-[9999] w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-primary bg-surface shadow-2xl p-3.5 space-y-2 text-text"
+  >
+    <div class="flex items-center justify-between gap-2 text-xs">
+      <span class="font-bold text-primary truncate">
+        {{ setupVideoUpload.stageLabel.value || 'Enviando vídeo tutorial...' }}
+      </span>
+      <span class="font-mono font-extrabold text-primary shrink-0">
+        {{ setupVideoUpload.progress.value }}%
+      </span>
+    </div>
+    <div class="w-full h-2 rounded-full bg-bg-secondary border border-border overflow-hidden">
+      <div
+        class="h-full bg-primary transition-all duration-300"
+        :style="{ width: `${setupVideoUpload.progress.value}%` }"
+      />
+    </div>
+    <div class="flex items-center justify-between gap-2 text-[0.68rem] text-text-muted">
+      <span class="truncate">{{ setupVideoUpload.fileName.value }}</span>
+      <button
+        type="button"
+        @click="setupVideoUpload.cancelVideoUpload()"
+        class="text-red-500 font-semibold hover:underline cursor-pointer shrink-0"
+      >
+        Cancelar
+      </button>
+    </div>
+  </div>
 </template>

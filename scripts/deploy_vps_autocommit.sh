@@ -64,7 +64,7 @@ for cid in $APP_CONTAINERS; do
     echo "Copiando código atualizado para o contêiner de aplicação $cid..."
     docker cp "$REPO_DIR/backend/." "$cid:/app/" || continue
     docker exec -u 0 "$cid" chown -R 1000:1000 /app 2>/dev/null || true
-    docker exec "$cid" python -m compileall /app/apps/ >/dev/null 2>&1 || true
+    docker exec "$cid" python -m compileall -f /app/app /app/apps /app/shared >/dev/null 2>&1 || true
 done
 
 # 5. Persiste o código atualizado na imagem local do Swarm para evitar regressão em restarts
@@ -79,60 +79,37 @@ fi
 echo "Verificando e aplicando migrações de banco de dados..."
 docker exec "$FIRST_APP" python manage.py migrate --noinput || echo "Aviso: Erro ao rodar migrate, continuando..."
 
-# 7. Recarrega os workers Gunicorn/Uvicorn com atualização progressiva (zero-downtime)
-for cid in $APP_CONTAINERS; do
-    if ! docker inspect --format '{{.State.Running}}' "$cid" 2>/dev/null | grep -q "true"; then
-        continue
-    fi
-    docker exec "$cid" kill -HUP 1 2>/dev/null || docker kill -s HUP "$cid" 2>/dev/null || true
-    echo "Contêiner $cid recebeu sinal HUP. Aguardando resposta saudável..."
-
-    CONTAINER_READY=0
-    for attempt in $(seq 1 12); do
-        sleep 2
-        if docker exec "$cid" curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
-            echo "Contêiner $cid está saudável e respondendo 200 OK!"
-            CONTAINER_READY=1
-            break
-        fi
-    done
-    if [ "$CONTAINER_READY" -eq 0 ]; then
-        echo "Aviso: Contêiner $cid demorou para responder ao healthcheck interno."
-    fi
-done
+# 7. Rolling update zero-downtime (order: start-first) no Swarm usando a imagem local recém-atualizada.
+#    Diferente de `kill -HUP` (que pode não recarregar rotas Django-Ninja/ASGI em UvicornWorker),
+#    este rolling update sobe réplicas novas com o código novo, valida /health e troca sem downtime!
+echo "Executando rolling update zero-downtime em tati_ai_app com imagem $CURRENT_IMG..."
+docker service update --force --image "$CURRENT_IMG" --resolve-image=never --detach=false tati_ai_app \
+    || docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_app \
+    || true
 
 # 8. Atualiza e recicla o celery worker usando a imagem local já atualizada
-WORKER_CONTAINERS="$(docker ps --filter "name=tati_ai_celery_worker" --filter "status=running" -q || true)"
-if [ -n "$WORKER_CONTAINERS" ]; then
-    for wid in $WORKER_CONTAINERS; do
-        if ! docker inspect --format '{{.State.Running}}' "$wid" 2>/dev/null | grep -q "true"; then
-            echo "Worker $wid não está mais em execução. Pulando..."
-            continue
-        fi
-        echo "Atualizando código no worker $wid..."
-        docker cp "$REPO_DIR/backend/." "$wid:/app/" || continue
-        docker exec -u 0 "$wid" chown -R 1000:1000 /app 2>/dev/null || true
-        docker exec "$wid" python -m compileall /app/apps/ >/dev/null 2>&1 || true
-        echo "Celery worker $wid atualizado!"
-    done
-    echo "Reciclando o serviço tati_ai_celery_worker no Swarm (com imagem persistida) para liberar memória RAM e Swap..."
-    docker service update --force --detach=false tati_ai_celery_worker || docker service update --force tati_ai_celery_worker || true
+if docker service inspect tati_ai_celery_worker >/dev/null 2>&1; then
+    echo "Reciclando o serviço tati_ai_celery_worker no Swarm com imagem $CURRENT_IMG..."
+    docker service update --force --image "$CURRENT_IMG" --resolve-image=never --detach=false tati_ai_celery_worker \
+        || docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_celery_worker \
+        || true
 fi
 
 # 8.1 Recicla também o celery_beat para aplicar novos agendamentos periódicos (ex.: revisão autônoma CEFR)
 if docker service inspect tati_ai_celery_beat >/dev/null 2>&1; then
-    echo "Reciclando o serviço tati_ai_celery_beat no Swarm..."
-    docker service update --force tati_ai_celery_beat || true
+    echo "Reciclando o serviço tati_ai_celery_beat no Swarm com imagem $CURRENT_IMG..."
+    docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_celery_beat || true
 fi
 
-# 7. Teste de saúde da API
-echo "Testando endpoint de saúde na aplicação..."
+# 9. Teste de saúde da API e validação das novas rotas no OpenAPI
+echo "Testando endpoint de saúde e rotas atualizadas na aplicação..."
 sleep 3
 HEALTH_OK=0
-for _ in $(seq 1 15); do
+for _ in $(seq 1 20); do
     CURRENT_APP="$(docker ps --filter "name=tati_ai_app" --filter "status=running" -q | head -n1 || true)"
     if [ -n "$CURRENT_APP" ] && docker exec "$CURRENT_APP" curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
-        echo "API está respondendo perfeitamente com status 200 OK!"
+        ROUTES_COUNT="$(docker exec "$CURRENT_APP" python -c "import urllib.request, json; d=json.loads(urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=10).read()); print(len(d.get('paths',{})))" 2>/dev/null || echo "?")"
+        echo "API está respondendo perfeitamente com status 200 OK! (OpenAPI paths: $ROUTES_COUNT)"
         HEALTH_OK=1
         break
     fi

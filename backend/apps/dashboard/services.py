@@ -641,7 +641,7 @@ class DashboardService:
                 NotificationDispatcher.notify_students_for_activity(
                     activity_type="Flashcards",
                     title=m.title,
-                    levels=m.level,
+                    levels=m.levels or m.level,
                     is_published=True,
                     url="/activities",
                 )
@@ -808,7 +808,7 @@ class DashboardService:
                 NotificationDispatcher.notify_students_for_activity(
                     activity_type="Flashcards",
                     title=m.title,
-                    levels=m.level,
+                    levels=m.levels or m.level,
                     is_published=True,
                     url="/activities",
                 )

@@ -113,6 +113,7 @@ export const ENDPOINTS = {
   DASHBOARD_CONFIG_NOTION_PAGES: '/dashboard/config/integrations/notion/pages',
   DASHBOARD_CONFIG_SETUP_VIDEO: '/dashboard/config/setup-video',
   DASHBOARD_CONFIG_SETUP_VIDEO_UPLOAD: '/dashboard/config/setup-video/upload',
+  DASHBOARD_CONFIG_SETUP_VIDEO_SIGNATURE: '/dashboard/config/setup-video/upload-signature',
   DASHBOARD_CONFIG_HERMES_STATUS: '/dashboard/config/hermes/status',
   DASHBOARD_CONFIG_HERMES_SYNC: '/dashboard/config/hermes/sync',
   DASHBOARD_CONFIG_HERMES_CHAT: '/dashboard/config/hermes/chat',

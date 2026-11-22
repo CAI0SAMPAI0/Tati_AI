@@ -1496,3 +1496,108 @@ class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
             self.assertTrue(st["gateway_online"])
             self.assertEqual(st["gateway_status"], "online")
             self.assertEqual(len(st["sessions"]), 1)
+
+    def test_hermes_multilevel_flashcard_deck_and_streaming_video_upload(self):
+        import io
+        from apps.activities.models import Module
+        from apps.activities.services import FlashcardService
+        from shared.hermes_tati_tools import HermesTatiToolExecutor, _parse_cefr_levels
+
+        # 1. Multi-level parsing supports lists AND natural Portuguese/English strings
+        self.assertEqual(_parse_cefr_levels(raw_level="A1, A2 e B1"), ("A1", ["A1", "A2", "B1"]))
+        self.assertEqual(_parse_cefr_levels(raw_levels=["B1", "A1", "A2"]), ("A1", ["A1", "A2", "B1"]))
+
+        with patch("shared.colab_runner.ColabRunner.is_enabled", return_value=False), \
+             patch("shared.colab_runner.ColabRunner.is_available", return_value=False):
+            res = HermesTatiToolExecutor.execute(
+                user=self.programmer,
+                action_obj={
+                    "action": "tati_create_flashcard_deck",
+                    "title": "RAG System for Student Support",
+                    "level": "A1, A2 e B1",
+                    "is_published": True,
+                    "cards": [
+                        {"front": "Chunking", "explanation": "Splitting large text into parts.", "distractors": ["Sorting", "Hiding", "Printing"]},
+                        {"front": "Embedding", "explanation": "Numeric vector for text meaning.", "distractors": ["Picture", "Button", "Folder"]},
+                    ],
+                },
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["levels"], ["A1", "A2", "B1"])
+        self.assertEqual(res["level"], "A1, A2, B1")
+
+        mod = Module.objects.get(id=res["id"])
+        self.assertEqual(mod.levels, ["A1", "A2", "B1"])
+
+        # Visible to students across ALL 3 CEFR levels (A1, A2, B1) and NOT C1
+        for lvl in ("A1", "A2", "B1"):
+            titles = [d["title"] for d in FlashcardService.get_my_decks(lvl)]
+            self.assertIn("RAG System for Student Support", titles)
+        self.assertNotIn("RAG System for Student Support", [d["title"] for d in FlashcardService.get_my_decks("C1")])
+
+        # 2. Cloudinary upload signature + streaming chunk video upload
+        with patch.dict(
+            os.environ,
+            {"CLOUDINARY_CLOUD_NAME": "demo_cloud", "CLOUDINARY_API_KEY": "key123", "CLOUDINARY_API_SECRET": "sec456"},
+        ):
+            sig = StaffIntegrationsService.get_setup_video_upload_signature()
+            self.assertTrue(sig["direct_upload"])
+            self.assertEqual(sig["upload_url"], "https://api.cloudinary.com/v1_1/demo_cloud/video/upload")
+            self.assertTrue(len(sig["signature"]) == 40)
+
+        class _FakeUploadedFile:
+            name = "tutorial_demo.mp4"
+
+            def chunks(self, chunk_size=1024):
+                yield b"\x00\x00\x00\x18ftypmp42"
+                yield b"video_payload_chunk"
+
+        with tempfile.TemporaryDirectory() as tmp_media, override_settings(MEDIA_ROOT=tmp_media), \
+             patch.dict(os.environ, {"CLOUDINARY_CLOUD_NAME": "", "CLOUDINARY_API_KEY": "", "CLOUDINARY_API_SECRET": ""}):
+            saved = StaffIntegrationsService.upload_setup_tutorial_video_streaming(
+                self.programmer,
+                uploaded_file=_FakeUploadedFile(),
+                title="Guia Rápido",
+                description="Passo a passo",
+            )
+            self.assertEqual(saved["player_type"], "video")
+            self.assertTrue(saved["video_url"].startswith("/media/setup_videos/"))
+            fname = os.path.basename(saved["video_url"])
+            self.assertTrue(os.path.isfile(os.path.join(tmp_media, "setup_videos", fname)))
+
+        # 3. Telegram -> Tati_AI bridge skill installation + authenticated endpoint check
+        with tempfile.TemporaryDirectory() as tmp_hermes:
+            with patch.dict(
+                os.environ,
+                {
+                    "HERMES_HOME_DIR": tmp_hermes,
+                    "HERMES_API_URL": "http://hermes.local:8642",
+                    "HERMES_API_KEY": "bridge_secret_xyz",
+                    "API_URL": "https://tati-ai-api.duckdns.org",
+                },
+            ):
+                sync_res = HermesAgentService.sync_profile_to_hermes(self.programmer)
+                self.assertTrue(sync_res["ok"])
+                self.assertTrue(os.path.isfile(os.path.join(tmp_hermes, "profiles", "programador", "tati_bridge.py")))
+                self.assertTrue(os.path.isfile(os.path.join(tmp_hermes, "profiles", "programador", "skills", "tati-ai", "SKILL.md")))
+                self.assertTrue(os.path.isfile(os.path.join(tmp_hermes, "tati_bridge.py")))
+                self.assertTrue(os.path.isfile(os.path.join(tmp_hermes, "skills", "tati-ai", "SKILL.md")))
+
+                # Direct HTTP call to /dashboard/config/hermes/tool-bridge
+                resp_unauth = self.client.post(
+                    "/dashboard/config/hermes/tool-bridge",
+                    data='{"action":"tati_list_flashcard_decks"}',
+                    content_type="application/json",
+                )
+                self.assertEqual(resp_unauth.status_code, 401)
+
+                resp_ok = self.client.post(
+                    "/dashboard/config/hermes/tool-bridge",
+                    data='{"profile":"programador","action":"tati_list_flashcard_decks","search":"RAG"}',
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer bridge_secret_xyz",
+                )
+                self.assertEqual(resp_ok.status_code, 200)
+                body = resp_ok.json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["decks"][0]["title"], "RAG System for Student Support")
