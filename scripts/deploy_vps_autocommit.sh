@@ -51,54 +51,52 @@ if [ -z "$APP_CONTAINERS" ]; then
     exit 1
 fi
 
-# 4. Atualiza o código backend nos contêineres de produção ANTES das migrações
+# 4. Atualiza o código backend no primeiro contêiner para gerar uma nova imagem imutável
 FIRST_APP="$(echo "$APP_CONTAINERS" | head -n1)"
-CURRENT_IMG="$(docker service inspect tati_ai_app --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || echo 'ghcr.io/cai0sampai0/tati_ai:latest')"
-CURRENT_IMG="${CURRENT_IMG%%@*}"
+GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo manual)"
+IMAGE_REPO="ghcr.io/cai0sampai0/tati_ai"
+NEW_IMG="${IMAGE_REPO}:${GIT_SHA}_$(date +%Y%m%d%H%M%S)"
 
-for cid in $APP_CONTAINERS; do
-    if ! docker inspect --format '{{.State.Running}}' "$cid" 2>/dev/null | grep -q "true"; then
-        echo "Contêiner $cid não está mais em execução. Pulando..."
-        continue
-    fi
-    echo "Copiando código atualizado para o contêiner de aplicação $cid..."
-    docker cp "$REPO_DIR/backend/." "$cid:/app/" || continue
-    docker exec -u 0 "$cid" chown -R 1000:1000 /app 2>/dev/null || true
-    docker exec "$cid" python -m compileall -f /app/app /app/apps /app/shared >/dev/null 2>&1 || true
-done
+echo "Preparando nova imagem $NEW_IMG a partir do contêiner $FIRST_APP..."
+docker cp "$REPO_DIR/backend/." "$FIRST_APP:/app/"
+docker exec -u 0 "$FIRST_APP" sh -c "sed -i 's/\r$//' /app/entrypoint.sh /app/worker-entrypoint.sh && chmod +x /app/entrypoint.sh /app/worker-entrypoint.sh"
+docker exec "$FIRST_APP" python -m compileall -q -f /app/app /app/apps /app/shared || true
 
-# 5. Persiste o código atualizado na imagem local do Swarm para evitar regressão em restarts
+# 5. Persiste o código atualizado em uma tag nova e imutável (preserva a tag anterior para rollback automático do Swarm)
 #    (HEALTHCHECK NONE impede que o healthcheck HTTP :8000 do app seja herdado por celery_worker/celery_beat)
-if [ -n "$FIRST_APP" ]; then
-    echo "Persistindo código atualizado na imagem local ($CURRENT_IMG e ghcr.io/cai0sampai0/tati_ai:latest)..."
-    docker commit --change 'HEALTHCHECK NONE' "$FIRST_APP" "$CURRENT_IMG" >/dev/null 2>&1 || true
-    docker commit --change 'HEALTHCHECK NONE' "$FIRST_APP" "ghcr.io/cai0sampai0/tati_ai:latest" >/dev/null 2>&1 || true
-fi
+echo "Persistindo código atualizado na imagem local ($NEW_IMG e ${IMAGE_REPO}:latest)..."
+docker commit --change 'HEALTHCHECK NONE' "$FIRST_APP" "$NEW_IMG"
+docker tag "$NEW_IMG" "${IMAGE_REPO}:latest"
 
 # 6. Executa migrações pendentes dentro do primeiro contêiner já atualizado
 echo "Verificando e aplicando migrações de banco de dados..."
 docker exec "$FIRST_APP" python manage.py migrate --noinput || echo "Aviso: Erro ao rodar migrate, continuando..."
 
-# 7. Rolling update zero-downtime (order: start-first) no Swarm usando a imagem local recém-atualizada.
-#    Diferente de `kill -HUP` (que pode não recarregar rotas Django-Ninja/ASGI em UvicornWorker),
-#    este rolling update sobe réplicas novas com o código novo, valida /health e troca sem downtime!
-echo "Executando rolling update zero-downtime em tati_ai_app com imagem $CURRENT_IMG..."
-docker service update --force --image "$CURRENT_IMG" --resolve-image=never --detach=false tati_ai_app \
-    || docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_app \
-    || true
+# 7. Rolling update zero-downtime (order: start-first) no Swarm usando a nova imagem local.
+#    --no-resolve-image evita consulta ao GHCR e usa a imagem local recém-criada no nó Swarm.
+echo "Executando rolling update zero-downtime em tati_ai_app com imagem $NEW_IMG..."
+docker service update --no-resolve-image --force --image "$NEW_IMG" --detach=false tati_ai_app
 
-# 8. Atualiza e recicla o celery worker usando a imagem local já atualizada
+# 8. Atualiza e recicla o celery worker usando a mesma imagem nova
 if docker service inspect tati_ai_celery_worker >/dev/null 2>&1; then
-    echo "Reciclando o serviço tati_ai_celery_worker no Swarm com imagem $CURRENT_IMG..."
-    docker service update --force --image "$CURRENT_IMG" --resolve-image=never --detach=false tati_ai_celery_worker \
-        || docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_celery_worker \
+    echo "Reciclando o serviço tati_ai_celery_worker no Swarm com imagem $NEW_IMG..."
+    docker service update --no-resolve-image --force --image "$NEW_IMG" --detach=false tati_ai_celery_worker \
+        || docker service update --no-resolve-image --force --image "$NEW_IMG" tati_ai_celery_worker \
         || true
 fi
 
 # 8.1 Recicla também o celery_beat para aplicar novos agendamentos periódicos (ex.: revisão autônoma CEFR)
 if docker service inspect tati_ai_celery_beat >/dev/null 2>&1; then
-    echo "Reciclando o serviço tati_ai_celery_beat no Swarm com imagem $CURRENT_IMG..."
-    docker service update --force --image "$CURRENT_IMG" --resolve-image=never tati_ai_celery_beat || true
+    echo "Reciclando o serviço tati_ai_celery_beat no Swarm com imagem $NEW_IMG..."
+    docker service update --no-resolve-image --force --image "$NEW_IMG" tati_ai_celery_beat || true
+fi
+
+# 8.2 Limpa tags antigas mantendo sempre as 5 mais recentes para rollback seguro e economia de disco
+OLD_TAGS="$(docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -v '^latest$' | grep -v '^<none>$' | tail -n +6 || true)"
+if [ -n "$OLD_TAGS" ]; then
+    for old_t in $OLD_TAGS; do
+        docker rmi "${IMAGE_REPO}:${old_t}" >/dev/null 2>&1 || true
+    done
 fi
 
 # 9. Teste de saúde da API e validação das novas rotas no OpenAPI
