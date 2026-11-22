@@ -298,7 +298,12 @@ class FlashcardService:
 
         deck_id = str(payload.get("deck_id", "") or "").strip()
         card_front = payload.get("card_front", "")
-        status = payload.get("status", "correct")
+        raw_status = str(payload.get("status", "correct") or "correct").strip().lower()
+        status = (
+            raw_status
+            if raw_status in ("correct", "wrong", "unknown")
+            else "unknown"
+        )
 
         if not deck_id:
             return {"ok": True}

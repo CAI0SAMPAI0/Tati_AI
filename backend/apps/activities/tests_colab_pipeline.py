@@ -50,7 +50,11 @@ class ColabRunnerTests(SimpleTestCase):
                         out_f.write(b"bundle-bytes")
                 return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 
-            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+            with patch.dict(
+                os.environ,
+                {"COLAB_CLI_ENABLED": "true", "COLAB_AUTH_MODE": "", "GOOGLE_APPLICATION_CREDENTIALS": ""},
+                clear=False,
+            ):
                 with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
                     with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
                         res = ColabRunner.run_ephemeral_job(
@@ -91,7 +95,11 @@ class ColabRunnerTests(SimpleTestCase):
                     raise subprocess.TimeoutExpired(cmd=cmd, timeout=10)
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+            with patch.dict(
+                os.environ,
+                {"COLAB_CLI_ENABLED": "true", "COLAB_AUTH_MODE": "", "GOOGLE_APPLICATION_CREDENTIALS": ""},
+                clear=False,
+            ):
                 with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
                     with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
                         with patch("shared.colab_runner.send_colab_telegram_alert") as mock_alert:
@@ -125,7 +133,11 @@ class ColabRunnerTests(SimpleTestCase):
                     cmd, 1, stdout="", stderr="Error 401: Not authenticated. Login required."
                 )
 
-            with patch.dict(os.environ, {"COLAB_CLI_ENABLED": "true"}, clear=False):
+            with patch.dict(
+                os.environ,
+                {"COLAB_CLI_ENABLED": "true", "COLAB_AUTH_MODE": "", "GOOGLE_APPLICATION_CREDENTIALS": ""},
+                clear=False,
+            ):
                 with patch("shared.colab_runner.shutil.which", return_value="/usr/local/bin/colab"):
                     with patch("shared.colab_runner.subprocess.run", side_effect=fake_run):
                         with patch("shared.colab_runner.send_colab_telegram_alert") as mock_alert:

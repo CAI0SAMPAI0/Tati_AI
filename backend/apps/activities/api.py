@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import uuid
 import logging
 import httpx
 from typing import List, Optional, Any, Dict
@@ -1149,6 +1150,7 @@ class ColabCustomImagePayload(Schema):
     back: Optional[str] = None
     topic: Optional[str] = None
     card_id: Optional[str] = None
+    module_id: Optional[str] = None
     items: Optional[List[ColabCustomImageItem]] = None
 
 
@@ -1163,8 +1165,7 @@ def enqueue_colab_manual_flashcard_images(
     Retorna `job_id` imediato para polling em `GET /flashcard-assets/ai-image/colab/{job_id}`.
     """
     require_teacher(request.auth)
-    from django.core.cache import cache
-    from .tasks import generate_custom_flashcard_images_colab_task
+    from .tasks import _set_colab_fc_job_state, generate_custom_flashcard_images_colab_task
     from shared.colab_runner import ColabRunner
 
     if not ColabRunner.is_available():
@@ -1204,15 +1205,18 @@ def enqueue_colab_manual_flashcard_images(
         raise HttpError(400, "Informe o prompt ou o texto da frente do card.")
 
     job_id = uuid.uuid4().hex
-    cache.set(
-        f"tati:colab:fc_img_job:{job_id}",
+    _set_colab_fc_job_state(
+        job_id,
         {"status": "processing", "total": len(items_list), "results": {}},
         timeout=1800,
     )
 
+    module_id_clean = (payload.module_id or "").strip() or None
     dispatched_via = "celery"
     try:
-        generate_custom_flashcard_images_colab_task.delay(job_id=job_id, items=items_list)
+        generate_custom_flashcard_images_colab_task.delay(
+            job_id=job_id, items=items_list, module_id=module_id_clean
+        )
     except Exception as q_err:
         logger.warning(f"[Colab Manual Img] Broker Celery indisponível ({q_err}); usando thread local.")
         import threading
@@ -1220,7 +1224,7 @@ def enqueue_colab_manual_flashcard_images(
         dispatched_via = "thread"
         threading.Thread(
             target=generate_custom_flashcard_images_colab_task,
-            kwargs={"job_id": job_id, "items": items_list},
+            kwargs={"job_id": job_id, "items": items_list, "module_id": module_id_clean},
             daemon=True,
         ).start()
 
@@ -1237,9 +1241,9 @@ def enqueue_colab_manual_flashcard_images(
 def get_colab_manual_flashcard_image_status(request: HttpRequest, job_id: str):
     """Consulta o status de um job de geração manual de imagens de flashcards no Colab GPU."""
     require_teacher(request.auth)
-    from django.core.cache import cache
+    from .tasks import _get_colab_fc_job_state
 
-    data = cache.get(f"tati:colab:fc_img_job:{job_id}")
+    data = _get_colab_fc_job_state(job_id)
     if not isinstance(data, dict):
         raise HttpError(404, "Job de geração de imagem não encontrado ou expirado.")
     return data

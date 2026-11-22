@@ -273,18 +273,26 @@ async function handleGenerateCardImageColab(index: number) {
   generatingColabCardMap.value[index] = true;
   toast.info('Generating photo on Colab GPU T4 (~40–60s on cold boot)...');
   try {
-    const res = await generateFlashcardImagesViaColab([
-      {
-        key: String(index),
-        prompt,
-        front,
-        back: card.back || '',
-        topic: formData.value.title || '',
-      },
-    ]);
+    const res = await generateFlashcardImagesViaColab(
+      [
+        {
+          key: String(index),
+          prompt,
+          front,
+          back: card.back || '',
+          topic: formData.value.title || '',
+        },
+      ],
+      { moduleId: editingDeck.value?.id },
+    );
     const url = res.results?.[String(index)];
     if (url) {
       card.image_url = url;
+      if (editingDeck.value?.id) {
+        removeActivityCache(`tati_flashcard_deck_${editingDeck.value.id}`);
+        removeActivityCache(CACHE_DECKS_KEY);
+        loadDecks(true);
+      }
       toast.success(`Photo generated on Colab GPU for "${front || 'card'}"!`);
     } else {
       toast.error('Colab GPU finished without returning an image URL.');
@@ -315,7 +323,9 @@ async function handleGenerateAllDeckImagesColab() {
   isGeneratingAllColabImages.value = true;
   toast.info(`Generating ${validItems.length} photo(s) in batch on Colab GPU T4...`);
   try {
-    const res = await generateFlashcardImagesViaColab(validItems);
+    const res = await generateFlashcardImagesViaColab(validItems, {
+      moduleId: editingDeck.value?.id,
+    });
     const urls = res.results || {};
     let updated = 0;
     for (const [k, url] of Object.entries(urls)) {
@@ -324,6 +334,11 @@ async function handleGenerateAllDeckImagesColab() {
         formData.value.flashcards[idx].image_url = url;
         updated++;
       }
+    }
+    if (updated > 0 && editingDeck.value?.id) {
+      removeActivityCache(`tati_flashcard_deck_${editingDeck.value.id}`);
+      removeActivityCache(CACHE_DECKS_KEY);
+      loadDecks(true);
     }
     toast.success(`Colab GPU generated ${updated}/${validItems.length} flashcard photo(s)!`);
   } catch (err: any) {
@@ -552,6 +567,10 @@ function handlePlayDeck(deck: FlashcardDeck) {
 function handleDashboardUpdated(event: any) {
   const data = event?.detail || event;
   if (!data?.section || data.section === 'flashcards' || data.section === 'cefr') {
+    removeActivityCache(CACHE_DECKS_KEY);
+    if (data?.id) {
+      removeActivityCache(`tati_flashcard_deck_${data.id}`);
+    }
     loadDecks(true);
   }
 }

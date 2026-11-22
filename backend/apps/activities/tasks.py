@@ -1163,6 +1163,49 @@ def generate_flashcard_images_colab_task(
             pass
 
 
+def _set_colab_fc_job_state(job_id: str, payload: dict, timeout: int = 1800) -> None:
+    """Persiste estado do job de imagem Colab em Redis compartilhado (entre backend e Celery worker) com fallback para cache Django."""
+    cache_key = f"tati:colab:fc_img_job:{job_id}"
+    try:
+        cache.set(cache_key, payload, timeout=timeout)
+    except Exception:
+        pass
+    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    if redis_url.startswith(("redis://", "rediss://")):
+        try:
+            import redis as _redis
+
+            r = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            r.setex(cache_key, timeout, json.dumps(payload, ensure_ascii=False))
+        except Exception as r_err:
+            logger.debug(f"[Colab Manual Img] Redis state write fallback ({r_err})")
+
+
+def _get_colab_fc_job_state(job_id: str) -> dict | None:
+    """Lê estado do job de imagem Colab priorizando Redis compartilhado entre containers."""
+    cache_key = f"tati:colab:fc_img_job:{job_id}"
+    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    if redis_url.startswith(("redis://", "rediss://")):
+        try:
+            import redis as _redis
+
+            r = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            raw = r.get(cache_key)
+            if raw:
+                parsed = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+                if isinstance(parsed, dict):
+                    return parsed
+        except Exception as r_err:
+            logger.debug(f"[Colab Manual Img] Redis state read fallback ({r_err})")
+    try:
+        data = cache.get(cache_key)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return None
+
+
 @shared_task(
     name="apps.activities.tasks.generate_custom_flashcard_images_colab_task",
     soft_time_limit=1080,
@@ -1171,6 +1214,7 @@ def generate_flashcard_images_colab_task(
 def generate_custom_flashcard_images_colab_task(
     job_id: str,
     items: list[dict],
+    module_id: str | None = None,
 ):
     """
     Gera 1 ou N imagens sob demanda no Google Colab GPU T4 a partir de prompts manuais
@@ -1183,15 +1227,14 @@ def generate_custom_flashcard_images_colab_task(
     from .models import Flashcard
     from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
 
-    cache_key = f"tati:colab:fc_img_job:{job_id}"
     limited = (items or [])[:40]
     if not limited:
-        cache.set(cache_key, {"status": "error", "error": "Nenhum item informado."}, timeout=1800)
+        _set_colab_fc_job_state(job_id, {"status": "error", "error": "Nenhum item informado."}, timeout=1800)
         return {"success": False, "error": "empty"}
 
     if not ColabRunner.is_available():
-        cache.set(
-            cache_key,
+        _set_colab_fc_job_state(
+            job_id,
             {"status": "error", "error": "Google Colab CLI não está ativo no servidor."},
             timeout=1800,
         )
@@ -1275,6 +1318,40 @@ def generate_custom_flashcard_images_colab_task(
                     except Exception:
                         pass
 
+        # Se a geração manual foi disparada de um deck existente (Module), persiste direto no banco
+        # para que as imagens nunca se percam mesmo se o usuário fechar o modal antes de clicar em Salvar
+        if module_id and results and not str(module_id).startswith("cefr_fc_"):
+            try:
+                from .models import Module
+
+                mod = Module.objects.filter(id=module_id).first()
+                if mod and isinstance(mod.flashcards, list):
+                    updated_cards = list(mod.flashcards)
+                    changed = False
+                    for k_str, img_url in results.items():
+                        try:
+                            idx_num = int(k_str)
+                        except (TypeError, ValueError):
+                            continue
+                        if 0 <= idx_num < len(updated_cards) and isinstance(updated_cards[idx_num], dict):
+                            updated_cards[idx_num]["image_url"] = img_url
+                            changed = True
+                    if changed:
+                        mod.flashcards = updated_cards
+                        mod.save(update_fields=["flashcards"])
+                        try:
+                            from apps.dashboard.services import _notify_dashboard_section
+
+                            _notify_dashboard_section(
+                                "flashcards",
+                                "updated",
+                                {"id": str(mod.id), "colab_images_updated": len(results)},
+                            )
+                        except Exception:
+                            pass
+            except Exception as mod_err:
+                logger.warning(f"[Colab Manual Img] Falha ao persistir imagens no Module {module_id}: {mod_err}")
+
         payload = {
             "status": "ready",
             "results": results,
@@ -1282,14 +1359,183 @@ def generate_custom_flashcard_images_colab_task(
             "total": len(prompt_items),
             "engine": f"colab-gpu-{gpu}",
         }
-        cache.set(cache_key, payload, timeout=1800)
+        _set_colab_fc_job_state(job_id, payload, timeout=1800)
         return {"success": True, **payload}
     except ColabUnavailableError as exc:
-        cache.set(cache_key, {"status": "error", "error": str(exc)}, timeout=1800)
+        _set_colab_fc_job_state(job_id, {"status": "error", "error": str(exc)}, timeout=1800)
         return {"success": False, "error": str(exc)}
     except Exception as exc:
         logger.error(f"[Colab Manual Img] Erro inesperado no job {job_id}: {exc}", exc_info=True)
-        cache.set(cache_key, {"status": "error", "error": str(exc)}, timeout=1800)
+        _set_colab_fc_job_state(job_id, {"status": "error", "error": str(exc)}, timeout=1800)
+        return {"success": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+
+
+@shared_task(
+    name="apps.activities.tasks.generate_module_flashcard_images_colab_task",
+    soft_time_limit=1080,
+    time_limit=1200,
+)
+def generate_module_flashcard_images_colab_task(
+    module_id: str,
+    overwrite: bool = False,
+):
+    """
+    Gera imagens didáticas padronizadas (sem texto) em segundo plano no Google Colab GPU T4
+    (`stabilityai/sdxl-turbo`) para todos os cards de um baralho `Module.flashcards`,
+    atualizando exclusivamente o campo `image_url` de cada card e notificando o Dashboard.
+    """
+    from .models import Module
+    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+
+    if not module_id:
+        return {"success": False, "error": "module_id obrigatório."}
+
+    module = Module.objects.filter(id=module_id).first()
+    if not module:
+        return {"success": False, "error": f"Module '{module_id}' não encontrado."}
+
+    cards = list(module.flashcards or [])
+    if not cards:
+        return {"success": True, "updated": 0, "message": "Baralho sem cards."}
+
+    if not ColabRunner.is_available():
+        logger.warning(
+            f"[Colab Module Img] Google Colab CLI indisponível para o baralho {module_id}."
+        )
+        return {
+            "success": False,
+            "error": "Google Colab CLI não está habilitado/disponível neste ambiente.",
+        }
+
+    work_dir = tempfile.mkdtemp(prefix="tati_mod_fc_img_")
+    try:
+        prompt_items = []
+        idx_by_file_id: dict[str, int] = {}
+        clean_mod = re.sub(r"[^a-zA-Z0-9]", "", str(module.id))[:12]
+
+        for idx, raw_card in enumerate(cards[:40]):
+            if not isinstance(raw_card, dict):
+                continue
+            existing_url = str(raw_card.get("image_url") or "").strip()
+            if not overwrite and existing_url and "flashcard_images/" in existing_url:
+                continue
+            front = str(raw_card.get("front") or "").strip()
+            custom_p = str(raw_card.get("image_prompt") or "").strip()
+            if not front and not custom_p:
+                continue
+            file_id = f"mod_{clean_mod}_{idx}"
+            prompt_items.append(
+                {
+                    "id": file_id,
+                    "prompt": _build_custom_colab_prompt(
+                        custom_prompt=custom_p,
+                        front=front,
+                        back=str(raw_card.get("explanation") or raw_card.get("back") or ""),
+                        topic=module.title or "",
+                    ),
+                }
+            )
+            idx_by_file_id[file_id] = idx
+
+        if not prompt_items:
+            return {"success": True, "updated": 0, "message": "Nenhum card elegível."}
+
+        prompts_json = os.path.join(work_dir, "flashcard_prompts.json")
+        output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
+        with open(prompts_json, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
+                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
+                    "width": 512,
+                    "height": 512,
+                    "quality": 82,
+                    "items": prompt_items,
+                },
+                f,
+                ensure_ascii=False,
+            )
+
+        gpu = os.getenv("COLAB_CEFR_GPU", "T4").strip() or "T4"
+        timeout_sec = int(os.getenv("COLAB_CEFR_TIMEOUT_SEC", "900"))
+        ColabRunner.run_ephemeral_job(
+            job_name="module-fc-imgs",
+            script_path=get_colab_script_path("flashcard_images_job.py"),
+            uploads={prompts_json: "/content/flashcard_prompts.json"},
+            remote_output_path="/content/flashcard_images.tar.gz",
+            local_output_path=output_tar,
+            gpu=gpu,
+            high_mem=True,
+            timeout_sec=timeout_sec,
+        )
+
+        # Re-read latest module state before saving so concurrent edits aren't clobbered
+        module.refresh_from_db(fields=["flashcards"])
+        latest_cards = list(module.flashcards or cards)
+        updated = 0
+        version_ts = int(time.time())
+
+        with tarfile.open(output_tar, "r:gz") as tar:
+            for member in tar.getmembers():
+                base = os.path.basename(member.name)
+                if not member.isfile() or not base.endswith(".webp"):
+                    continue
+                file_id = base[:-5]
+                idx = idx_by_file_id.get(file_id)
+                if idx is None or idx >= len(latest_cards) or not isinstance(latest_cards[idx], dict):
+                    continue
+                src_f = tar.extractfile(member)
+                if not src_f:
+                    continue
+                img_bytes = src_f.read()
+                if not img_bytes:
+                    continue
+                final_url = _persist_colab_generated_webp(
+                    file_id=file_id,
+                    img_bytes=img_bytes,
+                    version_ts=version_ts,
+                )
+                latest_cards[idx]["image_url"] = final_url
+                updated += 1
+
+        if updated > 0:
+            module.flashcards = latest_cards
+            module.save(update_fields=["flashcards"])
+            try:
+                from apps.dashboard.services import _notify_dashboard_section
+
+                _notify_dashboard_section(
+                    "flashcards",
+                    "updated",
+                    {
+                        "id": str(module.id),
+                        "colab_images_updated": updated,
+                        "engine": f"colab-gpu-{gpu}",
+                    },
+                )
+            except Exception:
+                pass
+
+        return {
+            "success": True,
+            "module_id": str(module.id),
+            "updated": updated,
+            "total_requested": len(prompt_items),
+            "engine": f"colab-gpu-{gpu}",
+        }
+    except ColabUnavailableError as exc:
+        logger.warning(f"[Colab Module Img] Colab indisponível: {exc}")
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.error(f"[Colab Module Img] Erro inesperado no baralho {module_id}: {exc}", exc_info=True)
         return {"success": False, "error": str(exc)}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

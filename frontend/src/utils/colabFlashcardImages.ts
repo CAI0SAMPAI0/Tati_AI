@@ -24,7 +24,7 @@ export interface ColabCardImageJobResult {
  */
 export async function generateFlashcardImagesViaColab(
   items: ColabCardImageRequestItem[],
-  options: { pollIntervalMs?: number; maxWaitMs?: number } = {}
+  options: { pollIntervalMs?: number; maxWaitMs?: number; moduleId?: string } = {}
 ): Promise<ColabCardImageJobResult> {
   const pollIntervalMs = options.pollIntervalMs ?? 3000;
   const maxWaitMs = options.maxWaitMs ?? 240000; // até 4 min (cold start VM + batch)
@@ -34,7 +34,10 @@ export async function generateFlashcardImagesViaColab(
     job_id: string;
     status: string;
     total: number;
-  }>('/flashcard-assets/ai-image/colab', { items });
+  }>('/flashcard-assets/ai-image/colab', {
+    items,
+    ...(options.moduleId ? { module_id: options.moduleId } : {}),
+  });
 
   if (!startRes?.job_id) {
     throw new Error('Failed to queue Colab GPU image job.');

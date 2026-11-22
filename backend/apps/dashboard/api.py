@@ -1572,18 +1572,22 @@ def grade_exam_by_teacher(
         raise HttpError(400, str(e))
 
 
-#    DASHBOARD CONFIG: PER-ACCOUNT INTEGRATIONS (NOTION & KEYS) + LIVE PROMPTS
+#    DASHBOARD CONFIG: PER-ACCOUNT NOTION + HERMES AGENT + LIVE PROMPTS
 
 
 class IntegrationsUpdateInput(BaseModel):
     notion: Optional[Dict[str, Any]] = None
-    other: Optional[Dict[str, Any]] = None
+    hermes: Optional[Dict[str, Any]] = None
     secrets: Optional[Dict[str, Optional[str]]] = None
     clear_secrets: Optional[List[str]] = None
 
 
 class NotionTestInput(BaseModel):
     api_key: Optional[str] = None
+
+
+class HermesChatInput(BaseModel):
+    message: str
 
 
 class PromptUpdateInput(BaseModel):
@@ -1593,7 +1597,7 @@ class PromptUpdateInput(BaseModel):
 @dashboard_router.get("/config/integrations", auth=auth_required)
 def get_config_integrations(request: HttpRequest):
     """
-    Returns the authenticated staff user's own isolated integrations config
+    Returns the authenticated staff user's own isolated Notion + Hermes Agent config
     (Tatiana's workspace vs Programmer's sandbox — strictly per-account).
     """
     staff = require_staff_user(request)
@@ -1605,8 +1609,8 @@ def get_config_integrations(request: HttpRequest):
 @dashboard_router.put("/config/integrations", auth=auth_required)
 def update_config_integrations(request: HttpRequest, payload: IntegrationsUpdateInput):
     """
-    Updates ONLY the authenticated staff user's own integrations, Notion pages,
-    and encrypted API keys.
+    Updates ONLY the authenticated staff user's own Notion pages/keys and
+    Hermes Agent model/provider/channel configuration.
     """
     staff = require_staff_user(request)
     from shared.integrations_service import StaffIntegrationsService
@@ -1625,6 +1629,57 @@ def test_config_notion(request: HttpRequest, payload: Optional[NotionTestInput] 
 
     override_token = payload.api_key if payload else None
     return StaffIntegrationsService.test_notion_connection(staff, override_token=override_token)
+
+
+@dashboard_router.get("/config/hermes/status", auth=auth_required)
+def get_config_hermes_status(request: HttpRequest):
+    """
+    Returns live Hermes Agent status, active profile, sessions, and scheduled jobs
+    for the authenticated staff user's isolated profile.
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    return HermesAgentService.get_status(staff)
+
+
+@dashboard_router.post("/config/hermes/sync", auth=auth_required)
+def sync_config_hermes(request: HttpRequest):
+    """
+    Syncs the authenticated staff user's saved Notion pages, AI provider/model,
+    API key, and WhatsApp/Telegram settings into their isolated Hermes profile.
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    return HermesAgentService.sync_profile_to_hermes(staff)
+
+
+@dashboard_router.post("/config/hermes/chat", auth=auth_required)
+def chat_with_hermes(request: HttpRequest, payload: HermesChatInput):
+    """
+    Sends a direct command/message from the Dashboard to the authenticated user's
+    Hermes Agent profile (allowing full management of Hermes + Notion directly from
+    the Dashboard instead of WhatsApp/Telegram).
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    try:
+        return HermesAgentService.send_chat_message(staff, payload.message)
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@dashboard_router.delete("/config/hermes/chat", auth=auth_required)
+def clear_hermes_chat(request: HttpRequest):
+    """
+    Clears the saved Dashboard Hermes chat transcript for the authenticated user.
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return {"ok": True, "history": StaffIntegrationsService.clear_hermes_chat_history(staff)}
 
 
 @dashboard_router.get("/config/prompts", auth=auth_required)

@@ -24,6 +24,7 @@ from apps.notifications.services import (
     resolve_notification_target_url,
 )
 from apps.users.models import UserError
+from shared.hermes_service import HERMES_PROVIDERS_CATALOG, HermesAgentService
 from shared.integrations_service import StaffIntegrationsService, extract_notion_id
 from shared.prompt_manager import PromptManager
 
@@ -126,6 +127,85 @@ class ConfigIntegrationsAndPromptsTestCase(TestCase):
         # Verify /profile serializer strips staff_integrations (never leaks secrets)
         user_out = AuthService._build_user_out(self.teacher)
         self.assertNotIn("staff_integrations", user_out.profile)
+
+    def test_hermes_per_account_config_sync_and_dashboard_chat(self):
+        self.assertGreaterEqual(len(HERMES_PROVIDERS_CATALOG), 10)
+        provider_ids = {p["id"] for p in HERMES_PROVIDERS_CATALOG}
+        self.assertIn("openrouter", provider_ids)
+        self.assertIn("gemini", provider_ids)
+        self.assertIn("anthropic", provider_ids)
+        self.assertIn("openai-api", provider_ids)
+
+        # Teacher configures Notion + Hermes model/provider/channel (Telegram)
+        cfg = StaffIntegrationsService.update_config(
+            self.teacher,
+            {
+                "notion": {
+                    "enabled": True,
+                    "workspace_name": "Tatiana Lessons",
+                    "pages": [
+                        {
+                            "title": "B1 Grammar",
+                            "url": "https://www.notion.so/B1-Grammar-0123456789abcdef0123456789abcdef",
+                            "category": "lesson_plans",
+                            "cefr_level": "B1",
+                        }
+                    ],
+                },
+                "hermes": {
+                    "provider": "openrouter",
+                    "model": "google/gemini-2.5-flash",
+                    "channel": "telegram",
+                    "telegram": {"chat_id": "99887766"},
+                },
+                "secrets": {
+                    "notion_api_key": "ntn_teacher_key_12345",
+                    "hermes_ai_api_key": "sk-or-v1-teacher-key-99999",
+                    "telegram_bot_token": "123456:ABC-teacher-bot",
+                },
+            },
+        )
+        self.assertEqual(cfg["hermes"]["profile_name"], "tatiana")
+        self.assertEqual(cfg["hermes"]["provider"], "openrouter")
+        self.assertEqual(cfg["hermes"]["model"], "google/gemini-2.5-flash")
+        self.assertEqual(cfg["hermes"]["channel"], "telegram")
+        self.assertTrue(cfg["hermes"]["ai_api_key_configured"])
+        self.assertIn("••••", cfg["hermes"]["ai_api_key_masked"])
+        self.assertTrue(cfg["hermes"]["telegram"]["bot_token_configured"])
+        self.assertNotIn("whatsapp", cfg["hermes"])
+        self.assertNotIn("other", cfg)
+
+        # Sync isolated profile to temporary HERMES_HOME_DIR
+        with tempfile.TemporaryDirectory() as tmp_hermes:
+            with patch.dict(os.environ, {"HERMES_HOME_DIR": tmp_hermes, "HERMES_API_URL": ""}):
+                sync_res = HermesAgentService.sync_profile_to_hermes(self.teacher)
+                self.assertTrue(sync_res["ok"])
+                self.assertTrue(sync_res["synced_to_disk"])
+                self.assertEqual(sync_res["profile"], "tatiana")
+
+                env_file = os.path.join(tmp_hermes, "profiles", "tatiana", ".env")
+                ctx_file = os.path.join(tmp_hermes, "profiles", "tatiana", "TATI_CONTEXT.md")
+                self.assertTrue(os.path.exists(env_file))
+                self.assertTrue(os.path.exists(ctx_file))
+                with open(env_file, "r", encoding="utf-8") as f:
+                    env_txt = f.read()
+                self.assertIn("OPENROUTER_API_KEY=sk-or-v1-teacher-key-99999", env_txt)
+                self.assertIn("NOTION_API_KEY=ntn_teacher_key_12345", env_txt)
+                self.assertIn("TELEGRAM_BOT_TOKEN=123456:ABC-teacher-bot", env_txt)
+                with open(ctx_file, "r", encoding="utf-8") as f:
+                    ctx_txt = f.read()
+                self.assertIn("B1 Grammar", ctx_txt)
+
+                # Dashboard chat gracefully handles offline gateway and records per-user history
+                chat_res = HermesAgentService.send_chat_message(self.teacher, "List my Notion pages")
+                self.assertEqual(chat_res["profile"], "tatiana")
+                self.assertEqual(len(chat_res["history"]), 2)
+
+                # Programmer has completely isolated history & profile
+                prog_cfg = StaffIntegrationsService.get_public_config(self.programmer)
+                self.assertEqual(prog_cfg["hermes"]["profile_name"], "programador")
+                self.assertEqual(len(prog_cfg["hermes_chat_history"]), 0)
+                self.assertFalse(prog_cfg["hermes"]["ai_api_key_configured"])
 
     def test_prompt_manager_variable_validation_save_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp_prompts, tempfile.TemporaryDirectory() as tmp_media:
@@ -379,3 +459,208 @@ class ChatGreetingFixAndStudentMemoryTestCase(TestCase):
         self.assertIn("Past Simple vs Present Perfect", dossier)
         self.assertIn("schedule", dossier)
         self.assertIn("I have 25 years", dossier)
+
+
+class HermesTatiToolsTestCase(TestCase):
+    def setUp(self):
+        self.teacher = User.objects.create_user(
+            username="tatiana_tools_test",
+            email="tatiana_tools@test.com",
+            password="Password123!",
+            name="Teacher Tatiana",
+            role=UserRole.PROFESSOR,
+        )
+        self.student_a2 = User.objects.create_user(
+            username="ana_a2_test",
+            email="ana_a2@test.com",
+            password="Password123!",
+            name="Ana Clara",
+            role=UserRole.STUDENT,
+            level="A2",
+        )
+
+    def test_flashcard_normalization_strips_markdown_images_and_queues_colab(self):
+        from apps.activities.models import Module
+        from shared.hermes_tati_tools import HermesTatiToolExecutor, _normalize_flashcard_items
+
+        cards = _normalize_flashcard_items(
+            [
+                {
+                    "front": "Boarding Pass",
+                    "explanation": "![Boarding Pass](https://images.unsplash.com/photo-123) A document allowing a passenger to board an airplane.",
+                    "distractors": ["Suitcase", "Boarding Pass", "Airport Gate", "Passport"],
+                    "image_url": "https://images.unsplash.com/photo-999",
+                    "image_prompt": "A paper airline boarding pass on an airport check-in counter, realistic photo, no text",
+                },
+                {
+                    "front": "Luggage",
+                    "explanation": "<img src='https://evil.test/x.png'/> Bags and suitcases packed for travel.",
+                    "distractors": ["Ticket"],
+                },
+            ],
+            topic="Airport Travel",
+            use_colab_images=True,
+        )
+        self.assertEqual(len(cards), 2)
+        # Markdown images & URLs stripped from explanation and back
+        self.assertNotIn("![", cards[0]["explanation"])
+        self.assertNotIn("unsplash", cards[0]["explanation"].lower())
+        self.assertNotIn("<img", cards[1]["explanation"].lower())
+        self.assertEqual(
+            cards[0]["explanation"],
+            "A document allowing a passenger to board an airplane.",
+        )
+        # Random Unsplash URL stripped so Colab GPU populates clean image_url
+        self.assertEqual(cards[0]["image_url"], "")
+        self.assertIn("boarding pass", cards[0]["image_prompt"].lower())
+        # Auto-generated fallback English image_prompt when omitted
+        self.assertIn("Luggage", cards[1]["image_prompt"])
+        # front is always first in options and never duplicated in distractors
+        self.assertEqual(cards[0]["options"][0], "Boarding Pass")
+        self.assertNotIn("Boarding Pass", cards[0]["distractors"])
+        self.assertEqual(len(cards[0]["options"]), 4)
+
+        # Executing tati_create_flashcard_deck queues background Colab Celery task when enabled
+        with patch.dict(os.environ, {"USE_CELERY": "true", "COLAB_CLI_ENABLED": "true"}), \
+             patch("apps.activities.tasks.generate_module_flashcard_images_colab_task.delay") as mock_delay, \
+             patch("apps.dashboard.services._notify_dashboard_section"):
+            mock_delay.return_value.id = "celery-task-123"
+            res = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_create_flashcard_deck",
+                    "title": "Airport Travel Vocabulary",
+                    "level": "A2",
+                    "is_published": False,
+                    "generate_images": True,
+                    "cards": [
+                        {
+                            "front": "Boarding Pass",
+                            "explanation": "A pass that lets you enter an airplane.",
+                            "distractors": ["Suitcase", "Passport", "Runway"],
+                            "image_prompt": "Passenger holding a travel folder at an airport gate, natural light, no text",
+                        }
+                    ],
+                },
+            )
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["is_published"])
+        self.assertTrue(res["colab_images_queued"])
+        self.assertEqual(res["colab_images_status"], "queued")
+        mock_delay.assert_called_once()
+        created_mod = Module.objects.filter(id=res["id"]).first()
+        self.assertIsNotNone(created_mod)
+        self.assertFalse(created_mod.is_published)
+
+    def test_catalog_and_learning_trail_proposal_preserves_progress_and_level(self):
+        from apps.activities.models import Module, ScrapedActivityContent
+        from apps.chat.models import CEFRSimulation
+        from apps.users.learning_trails import LearningTrailService
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+        Module.objects.create(
+            title="A2 Travel Essentials",
+            level="A2",
+            levels=["A2"],
+            flashcards=[{"front": "Ticket", "explanation": "A travel pass"}],
+            is_published=True,
+        )
+        CEFRSimulation.objects.create(
+            topic="Hotel Check-in",
+            level="A2",
+            scenario="Checking into a hotel reception desk in London.",
+            goal="Confirm your reservation and ask about breakfast times.",
+            roles={"student": "Guest", "ai": "Receptionist"},
+            is_published=True,
+        )
+        ScrapedActivityContent.objects.create(
+            url="https://test-english.com/grammar-points/a2/past-simple/",
+            slug="past-simple",
+            title="Past Simple Form and Use",
+            category="grammar",
+            level="A2",
+        )
+
+        # 1. Catalog returns real materials for A2
+        cat_res = HermesTatiToolExecutor.execute(
+            user=self.teacher,
+            action_obj={"action": "tati_get_catalog", "level": "A2"},
+        )
+        self.assertTrue(cat_res["ok"])
+        self.assertTrue(cat_res["needs_followup"])
+        self.assertEqual(len(cat_res["flashcard_decks"]), 1)
+        self.assertEqual(cat_res["flashcard_decks"][0]["title"], "A2 Travel Essentials")
+        self.assertEqual(len(cat_res["simulations"]), 1)
+        self.assertIn("grammar", cat_res["activities_by_category"])
+
+        # Seed existing completed step on student to ensure progress is preserved
+        self.student_a2.weekly_plan = {
+            "learning_trail": {
+                "is_unlocked_for_student": False,
+                "phases": [
+                    {
+                        "id": "phase-1",
+                        "steps": [
+                            {
+                                "id": "step-keep-1",
+                                "title": "Past Simple Form and Use",
+                                "status": "completed",
+                                "is_completed": True,
+                                "progress": 1,
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+        self.student_a2.save(update_fields=["weekly_plan"])
+
+        # 2. Propose locked English Learning Trail for level A2
+        with patch("apps.users.learning_trails.notify_teacher"), \
+             patch("apps.users.learning_trails.notify_user"):
+            trail_res = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_propose_learning_trail",
+                    "level": "A2",
+                    "title": "A2 Everyday Travel & Past Tense Trail",
+                    "teacher_notes": "Built from A2 grammar and hotel roleplay.",
+                    "phases": [
+                        {
+                            "title": "Travel Foundations",
+                            "description": "Core grammar and hotel dialogue.",
+                            "duration_days": 14,
+                            "steps": [
+                                {
+                                    "id": "step-keep-1",
+                                    "category": "grammar",
+                                    "title": "Past Simple Form and Use",
+                                    "description": "Review regular and irregular verbs.",
+                                    "route": "https://test-english.com/grammar-points/a2/past-simple/",
+                                },
+                                {
+                                    "category": "simulations",
+                                    "title": "Hotel Check-in",
+                                    "description": "Practice booking confirmation at reception.",
+                                },
+                            ],
+                        }
+                    ],
+                },
+            )
+
+        self.assertTrue(trail_res["ok"])
+        self.assertFalse(trail_res["is_unlocked_for_student"])
+        self.assertEqual(trail_res["dashboard_url"], "/dashboard?tab=learning_trails")
+        self.assertIn(self.student_a2.username, trail_res["updated_students"])
+
+        # Verify saved trail is locked, preserves existing completed step, and never alters student CEFR level
+        self.student_a2.refresh_from_db()
+        self.assertEqual(self.student_a2.level, "A2")
+        saved_trail = LearningTrailService.get_student_trail(self.student_a2)
+        self.assertFalse(saved_trail["is_unlocked_for_student"])
+        steps = saved_trail["phases"][0]["steps"]
+        self.assertEqual(steps[0]["status"], "completed")
+        self.assertTrue(steps[0]["is_completed"])
+        self.assertEqual(steps[1]["route"], "/voice")
+        self.assertEqual(steps[1]["status"], "pending")

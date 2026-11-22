@@ -104,7 +104,7 @@ function clearSavedProgress() {
   } catch {}
 }
 
-function restoreProgress(): boolean {
+function restoreProgress(freshCards?: Flashcard[], showToast = true): boolean {
   if (!deckId.value || typeof window === 'undefined') return false;
   try {
     const raw = window.localStorage.getItem(progressKey.value);
@@ -117,16 +117,50 @@ function restoreProgress(): boolean {
       typeof state.currentIndex === 'number' &&
       state.currentIndex < state.queue.length
     ) {
-      queue.value = state.queue;
-      if (Array.isArray(state.initialCards) && state.initialCards.length > 0) {
-        initialCards.value = state.initialCards;
+      // Merge fresh card fields (especially newly generated Colab image_url / options / explanation)
+      // so background-generated images are never masked by stale localStorage progress snapshots
+      const freshByFront = new Map<string, Flashcard>();
+      for (const fc of freshCards || []) {
+        if (fc?.front) {
+          freshByFront.set(fc.front.trim().toLowerCase(), fc);
+        }
+      }
+      const refreshCard = (card: Flashcard): Flashcard => {
+        if (!card?.front || freshByFront.size === 0) return card;
+        const fresh = freshByFront.get(card.front.trim().toLowerCase());
+        if (!fresh) return card;
+        return {
+          ...card,
+          image_url: fresh.image_url || card.image_url,
+          options: fresh.options?.length ? fresh.options : card.options,
+          explanation: fresh.explanation ?? card.explanation,
+          back: fresh.back ?? card.back,
+        };
+      };
+
+      const prevFront = currentCard.value?.front?.trim().toLowerCase() || '';
+      const wasSameIndex = currentIndex.value === state.currentIndex && queue.value.length > 0;
+
+      queue.value = state.queue.map(refreshCard);
+      if (freshCards && freshCards.length > 0) {
+        initialCards.value = freshCards;
+      } else if (Array.isArray(state.initialCards) && state.initialCards.length > 0) {
+        initialCards.value = state.initialCards.map(refreshCard);
       }
       currentIndex.value = state.currentIndex;
       firstTryCorrect.value = new Set(Array.isArray(state.firstTryCorrect) ? state.firstTryCorrect : []);
       retriedCards.value = new Set(Array.isArray(state.retriedCards) ? state.retriedCards : []);
       retrySessionCount.value = state.retrySessionCount || 0;
-      setupCurrentCard();
-      if (state.currentIndex > 0) {
+
+      const nextFront = currentCard.value?.front?.trim().toLowerCase() || '';
+      // Avoid resetting/re-shuffling the currently displayed card during silent background revalidation
+      if (!(wasSameIndex && prevFront && prevFront === nextFront && !showToast)) {
+        setupCurrentCard();
+      } else {
+        imageError.value = false;
+      }
+
+      if (showToast && state.currentIndex > 0) {
         toast.info(`Continuando da carta ${state.currentIndex + 1} de ${state.queue.length}`);
       }
       return true;
@@ -262,6 +296,7 @@ async function loadDeck() {
   if (!deckId.value) return;
 
   // 1. Verificação instantânea no cache local em memória (latência zero)
+  let resumedFromCache = false;
   const cachedDeck = peekActivityCache<Deck>(deckCacheKey.value);
   if (cachedDeck) {
     deck.value = cachedDeck;
@@ -270,8 +305,10 @@ async function loadDeck() {
     initialCards.value = normalized;
     queue.value = [...normalized];
     isLoading.value = false;
-    restoreProgress();
-    setupCurrentCard();
+    resumedFromCache = restoreProgress(normalized, true);
+    if (!resumedFromCache) {
+      setupCurrentCard();
+    }
   } else {
     isLoading.value = true;
   }
@@ -290,8 +327,8 @@ async function loadDeck() {
 
     initialCards.value = normalized;
 
-    // Retoma progresso se já havia uma rodada salva
-    const hasProgress = restoreProgress();
+    // Retoma progresso se já havia uma rodada salva (sem duplicar toast se já exibido no cache)
+    const hasProgress = restoreProgress(normalized, !resumedFromCache);
     if (!hasProgress) {
       queue.value = [...normalized];
       currentIndex.value = 0;

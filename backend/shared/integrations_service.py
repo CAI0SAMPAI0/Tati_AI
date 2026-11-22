@@ -17,14 +17,12 @@ NOTION_BASE_URL = "https://api.notion.com/v1"
 
 SECRET_FIELDS = (
     "notion_api_key",
-    "groq_api_key",
-    "gemini_api_key",
-    "openai_api_key",
+    "hermes_ai_api_key",
     "telegram_bot_token",
-    "webhook_secret",
 )
 
 VALID_NOTION_CATEGORIES = (
+    "wiki",
     "lesson_plans",
     "student_notes",
     "materials",
@@ -33,6 +31,8 @@ VALID_NOTION_CATEGORIES = (
     "exams",
     "general",
 )
+
+VALID_HERMES_CHANNELS = ("dashboard", "telegram", "both")
 
 
 def _get_fernet() -> Fernet:
@@ -82,7 +82,6 @@ def extract_notion_id(url_or_id: str) -> str:
     if not raw:
         return ""
 
-    # Match hyphenated UUID first
     uuid_match = re.search(
         r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
         raw,
@@ -90,7 +89,6 @@ def extract_notion_id(url_or_id: str) -> str:
     if uuid_match:
         return uuid_match.group(1).lower()
 
-    # Match 32 continuous hex chars (commonly at the end of Notion URLs before ?v=...)
     no_query = raw.split("?", 1)[0].split("#", 1)[0]
     hex_matches = re.findall(r"([0-9a-fA-F]{32})", no_query)
     if hex_matches:
@@ -102,9 +100,13 @@ def extract_notion_id(url_or_id: str) -> str:
 
 class StaffIntegrationsService:
     """
-    Per-account isolated integrations manager stored in User.profile['staff_integrations'].
-    Teacher Tatiana and Programmer (Caio) each have their own completely isolated Notion
-    API keys, structured Notion pages/databases, Drive folders, and test keys.
+    Per-account isolated Notion + Hermes Agent configuration manager stored in
+    User.profile['staff_integrations'].
+
+    - Teacher Tatiana ('professor') manages her own Notion pages/keys, her chosen
+      Hermes AI provider/model + API key, and her messaging channel (WhatsApp / Telegram / Dashboard).
+    - Programmer ('programador') sees the exact same interface bound strictly to
+      their own isolated sandbox profile & keys for testing.
     """
 
     PROFILE_KEY = "staff_integrations"
@@ -116,12 +118,19 @@ class StaffIntegrationsService:
         return dict(store) if isinstance(store, dict) else {}
 
     @classmethod
+    def _save_raw_store(cls, user, store: Dict[str, Any]) -> None:
+        prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
+        prof[cls.PROFILE_KEY] = store
+        user.profile = prof
+        user.save(update_fields=["profile"])
+
+    @classmethod
     def get_account_scope(cls, user) -> Dict[str, str]:
         is_prog = bool(getattr(user, "is_programmer", False))
         role = str(getattr(user, "role", "") or "").lower().strip()
         return {
             "scope": "programmer_sandbox" if is_prog else "teacher_workspace",
-            "label": "Programmer Sandbox (Isolated Test Keys)" if is_prog else "Teacher Tatiana Workspace",
+            "label": "Programmer Sandbox (Isolated Test Profile)" if is_prog else "Teacher Tatiana Workspace",
             "username": getattr(user, "username", ""),
             "name": getattr(user, "name", "") or getattr(user, "username", ""),
             "role": role,
@@ -173,13 +182,15 @@ class StaffIntegrationsService:
     @classmethod
     def get_public_config(cls, user) -> Dict[str, Any]:
         """
-        Returns the current authenticated staff user's own integration settings
+        Returns the current authenticated staff user's own Notion + Hermes Agent settings
         with all API keys strictly masked (never exposing raw secrets).
         """
+        from shared.hermes_service import HERMES_PROVIDERS_CATALOG
+
         store = cls._get_raw_store(user)
         secrets_map = store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
         notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
-        other_cfg = store.get("other") if isinstance(store.get("other"), dict) else {}
+        hermes_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
 
         masked_secrets: Dict[str, Dict[str, Any]] = {}
         for field in SECRET_FIELDS:
@@ -188,6 +199,13 @@ class StaffIntegrationsService:
                 "configured": bool(plain),
                 "masked": mask_secret(plain) if plain else "",
             }
+
+        default_profile = "programador" if getattr(user, "is_programmer", False) else "tatiana"
+        tg_cfg = hermes_cfg.get("telegram") if isinstance(hermes_cfg.get("telegram"), dict) else {}
+
+        channel = str(hermes_cfg.get("channel") or "dashboard").strip().lower()
+        if channel not in VALID_HERMES_CHANNELS:
+            channel = "dashboard"
 
         return {
             "account": cls.get_account_scope(user),
@@ -202,36 +220,58 @@ class StaffIntegrationsService:
                 "last_tested_at": notion_cfg.get("last_tested_at"),
                 "last_test_status": notion_cfg.get("last_test_status"),
             },
-            "other": {
-                "google_drive_folder_id": str(other_cfg.get("google_drive_folder_id") or ""),
-                "google_drive_folder_url": str(other_cfg.get("google_drive_folder_url") or ""),
-                "telegram_chat_id": str(other_cfg.get("telegram_chat_id") or ""),
-                "webhook_url": str(other_cfg.get("webhook_url") or ""),
-                "notes": str(other_cfg.get("notes") or ""),
+            "hermes": {
+                "enabled": bool(hermes_cfg.get("enabled", True)),
+                "profile_name": str(hermes_cfg.get("profile_name") or default_profile),
+                "provider": str(hermes_cfg.get("provider") or "openrouter"),
+                "model": str(hermes_cfg.get("model") or "google/gemini-2.5-flash"),
+                "custom_base_url": str(hermes_cfg.get("custom_base_url") or ""),
+                "ai_api_key_configured": masked_secrets["hermes_ai_api_key"]["configured"],
+                "ai_api_key_masked": masked_secrets["hermes_ai_api_key"]["masked"],
+                "channel": channel,
+                "sync_notion_to_hermes": bool(hermes_cfg.get("sync_notion_to_hermes", True)),
+                "persona_instructions": str(
+                    hermes_cfg.get("persona_instructions")
+                    or "Help organize English lesson plans, student materials, and CEFR activities in Notion."
+                ),
+                "telegram": {
+                    "bot_token_configured": masked_secrets["telegram_bot_token"]["configured"],
+                    "bot_token_masked": masked_secrets["telegram_bot_token"]["masked"],
+                    "chat_id": str(tg_cfg.get("chat_id") or ""),
+                    "allowed_users": str(tg_cfg.get("allowed_users") or ""),
+                },
+                "last_synced_at": hermes_cfg.get("last_synced_at"),
             },
+            "providers_catalog": HERMES_PROVIDERS_CATALOG,
             "secrets": masked_secrets,
+            "hermes_chat_history": cls.get_hermes_chat_history(user),
             "updated_at": store.get("updated_at"),
         }
 
     @classmethod
     def update_config(cls, user, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Updates ONLY the authenticated user's own staff_integrations config.
+        Updates ONLY the authenticated user's own Notion + Hermes Agent config.
         Existing encrypted secrets are preserved unless explicitly replaced or cleared.
         """
         store = cls._get_raw_store(user)
         secrets_map = dict(store.get("secrets") or {}) if isinstance(store.get("secrets"), dict) else {}
         notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
-        other_cfg = dict(store.get("other") or {}) if isinstance(store.get("other"), dict) else {}
+        hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
 
-        # 1. Update secrets safely (replace only on non-empty, non-masked values; support explicit clear)
+        # 1. Update secrets safely
         clear_keys = set(payload.get("clear_secrets") or [])
-        incoming_secrets = payload.get("secrets") if isinstance(payload.get("secrets"), dict) else {}
-        # Also allow top-level notion.api_key convenience
+        incoming_secrets = dict(payload.get("secrets") or {}) if isinstance(payload.get("secrets"), dict) else {}
+
         notion_in = payload.get("notion") if isinstance(payload.get("notion"), dict) else {}
+        hermes_in = payload.get("hermes") if isinstance(payload.get("hermes"), dict) else {}
+
         if "api_key" in notion_in and notion_in.get("api_key") is not None:
-            incoming_secrets = dict(incoming_secrets)
             incoming_secrets["notion_api_key"] = notion_in.get("api_key")
+        if "ai_api_key" in hermes_in and hermes_in.get("ai_api_key") is not None:
+            incoming_secrets["hermes_ai_api_key"] = hermes_in.get("ai_api_key")
+        if isinstance(hermes_in.get("telegram"), dict) and hermes_in["telegram"].get("bot_token") is not None:
+            incoming_secrets["telegram_bot_token"] = hermes_in["telegram"].get("bot_token")
 
         for field in SECRET_FIELDS:
             if field in clear_keys:
@@ -243,7 +283,7 @@ class StaffIntegrationsService:
                 if trimmed and "••••" not in trimmed:
                     secrets_map[field] = encrypt_secret(trimmed)
 
-        # 2. Update structured Notion workspace & pages
+        # 2. Update Notion workspace & structured pages
         if notion_in:
             if "enabled" in notion_in:
                 notion_cfg["enabled"] = bool(notion_in.get("enabled"))
@@ -260,43 +300,123 @@ class StaffIntegrationsService:
             if "pages" in notion_in and isinstance(notion_in.get("pages"), list):
                 notion_cfg["pages"] = cls._normalize_notion_pages(notion_in.get("pages"))
 
-        # 3. Update other integrations
-        other_in = payload.get("other") if isinstance(payload.get("other"), dict) else {}
-        if other_in:
-            for key, max_len in (
-                ("google_drive_folder_id", 200),
-                ("google_drive_folder_url", 500),
-                ("telegram_chat_id", 100),
-                ("webhook_url", 500),
-                ("notes", 2000),
-            ):
-                if key in other_in:
-                    other_cfg[key] = str(other_in.get(key) or "").strip()[:max_len]
+        # 3. Update Hermes Agent settings (provider, model, channel: whatsapp/telegram/dashboard)
+        if hermes_in:
+            if "enabled" in hermes_in:
+                hermes_cfg["enabled"] = bool(hermes_in.get("enabled"))
+            if "provider" in hermes_in:
+                hermes_cfg["provider"] = str(hermes_in.get("provider") or "openrouter").strip().lower()[:60]
+            if "model" in hermes_in:
+                hermes_cfg["model"] = str(hermes_in.get("model") or "").strip()[:160]
+            if "custom_base_url" in hermes_in:
+                hermes_cfg["custom_base_url"] = str(hermes_in.get("custom_base_url") or "").strip()[:300]
+            if "channel" in hermes_in:
+                ch = str(hermes_in.get("channel") or "dashboard").strip().lower()
+                hermes_cfg["channel"] = ch if ch in VALID_HERMES_CHANNELS else "dashboard"
+            if "sync_notion_to_hermes" in hermes_in:
+                hermes_cfg["sync_notion_to_hermes"] = bool(hermes_in.get("sync_notion_to_hermes"))
+            if "persona_instructions" in hermes_in:
+                hermes_cfg["persona_instructions"] = str(hermes_in.get("persona_instructions") or "").strip()[:1200]
+            # Programmers can optionally customize their test profile name; teacher stays on 'tatiana'
+            if "profile_name" in hermes_in and getattr(user, "is_programmer", False):
+                clean_prof = re.sub(r"[^a-z0-9_\-]", "", str(hermes_in.get("profile_name") or "").lower().strip())[:32]
+                if clean_prof:
+                    hermes_cfg["profile_name"] = clean_prof
+
+            if isinstance(hermes_in.get("telegram"), dict):
+                tg_in = hermes_in["telegram"]
+                tg_cur = dict(hermes_cfg.get("telegram") or {}) if isinstance(hermes_cfg.get("telegram"), dict) else {}
+                if "chat_id" in tg_in:
+                    tg_cur["chat_id"] = str(tg_in.get("chat_id") or "").strip()[:80]
+                if "allowed_users" in tg_in:
+                    tg_cur["allowed_users"] = str(tg_in.get("allowed_users") or "").strip()[:200]
+                hermes_cfg["telegram"] = tg_cur
+
+            # Remove legacy WhatsApp Hermes channel settings (Hermes uses Dashboard and/or Telegram only)
+            hermes_cfg.pop("whatsapp", None)
 
         now_iso = datetime.now(timezone.utc).isoformat()
         store["secrets"] = secrets_map
         store["notion"] = notion_cfg
-        store["other"] = other_cfg
+        store["hermes"] = hermes_cfg
+        # Clean up removed legacy keys if present
+        store.pop("other", None)
         store["updated_at"] = now_iso
 
-        prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
-        prof[cls.PROFILE_KEY] = store
-        user.profile = prof
-        user.save(update_fields=["profile"])
-
-        logger.info(f"[Integrations] Updated per-account config for '{user.username}' (role={user.role})")
+        cls._save_raw_store(user, store)
+        logger.info(f"[Integrations] Updated Notion+Hermes config for '{user.username}' (role={user.role})")
         return cls.get_public_config(user)
 
     @classmethod
+    def mark_hermes_synced(cls, user, synced_at_iso: str) -> None:
+        store = cls._get_raw_store(user)
+        hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
+        hermes_cfg["last_synced_at"] = synced_at_iso
+        store["hermes"] = hermes_cfg
+        cls._save_raw_store(user, store)
+
+    @classmethod
+    def get_hermes_chat_history(cls, user) -> List[Dict[str, Any]]:
+        store = cls._get_raw_store(user)
+        hist = store.get("hermes_chat_history")
+        return list(hist)[-30:] if isinstance(hist, list) else []
+
+    @classmethod
+    def append_hermes_chat_turn(
+        cls,
+        user,
+        user_msg: str,
+        assistant_reply: str,
+        status: str = "ok",
+        actions: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        store = cls._get_raw_store(user)
+        hist = list(store.get("hermes_chat_history") or []) if isinstance(store.get("hermes_chat_history"), list) else []
+        hist.append({"id": uuid.uuid4().hex[:10], "role": "user", "content": user_msg, "created_at": now_iso})
+        assistant_entry: Dict[str, Any] = {
+            "id": uuid.uuid4().hex[:10],
+            "role": "assistant",
+            "content": assistant_reply,
+            "status": status,
+            "created_at": now_iso,
+        }
+        if actions:
+            assistant_entry["actions"] = [
+                {
+                    "ok": bool(a.get("ok")),
+                    "action": a.get("action"),
+                    "title": a.get("title"),
+                    "status_label": a.get("status_label"),
+                    "card_count": a.get("card_count"),
+                    "dashboard_url": a.get("dashboard_url"),
+                    "dashboard_label": a.get("dashboard_label"),
+                    "url": a.get("url"),
+                }
+                for a in actions
+                if isinstance(a, dict) and a.get("ok") and (a.get("dashboard_url") or a.get("url"))
+            ]
+        hist.append(assistant_entry)
+        hist = hist[-30:]
+        store["hermes_chat_history"] = hist
+        cls._save_raw_store(user, store)
+        return hist
+
+    @classmethod
+    def clear_hermes_chat_history(cls, user) -> List[Dict[str, Any]]:
+        store = cls._get_raw_store(user)
+        store["hermes_chat_history"] = []
+        cls._save_raw_store(user, store)
+        return []
+
+    @classmethod
     def _extract_notion_title(cls, obj: Dict[str, Any]) -> str:
-        # Database title
         if obj.get("object") == "database":
             title_arr = obj.get("title") or []
             if isinstance(title_arr, list):
                 txt = "".join(t.get("plain_text", "") for t in title_arr if isinstance(t, dict)).strip()
                 if txt:
                     return txt
-        # Page title inside properties
         props = obj.get("properties") if isinstance(obj.get("properties"), dict) else {}
         for prop_val in props.values():
             if isinstance(prop_val, dict) and prop_val.get("type") == "title":
@@ -350,30 +470,16 @@ class StaffIntegrationsService:
                 bot_info = me_data.get("bot") if isinstance(me_data.get("bot"), dict) else {}
                 workspace_name = bot_info.get("workspace_name") or me_data.get("name") or "Notion Workspace"
 
-                discovered: List[Dict[str, Any]] = []
-                search_res = client.post(
-                    f"{NOTION_BASE_URL}/search",
-                    headers=headers,
-                    json={"page_size": 25, "sort": {"direction": "descending", "timestamp": "last_edited_time"}},
-                )
-                if search_res.status_code == 200:
-                    for item in (search_res.json().get("results") or []):
-                        if not isinstance(item, dict):
-                            continue
-                        obj_type = item.get("object")
-                        if obj_type not in ("page", "database"):
-                            continue
-                        discovered.append(
-                            {
-                                "page_id": item.get("id", ""),
-                                "title": cls._extract_notion_title(item),
-                                "url": item.get("url", ""),
-                                "resource_type": obj_type,
-                                "last_edited_time": item.get("last_edited_time"),
-                            }
-                        )
+            # Paginate ALL accessible pages, databases & Wikis (including parent breadcrumbs)
+            from shared.notion_client import NotionClient
 
-            # Persist test status on user's own config
+            discovered = NotionClient.list_all_accessible_items(
+                token=token,
+                max_items=200,
+                cache_key_user=getattr(user, "username", None),
+                bypass_cache=True,
+            )
+
             try:
                 store = cls._get_raw_store(user)
                 notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
@@ -382,10 +488,7 @@ class StaffIntegrationsService:
                 if not notion_cfg.get("workspace_name") and workspace_name:
                     notion_cfg["workspace_name"] = workspace_name
                 store["notion"] = notion_cfg
-                prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
-                prof[cls.PROFILE_KEY] = store
-                user.profile = prof
-                user.save(update_fields=["profile"])
+                cls._save_raw_store(user, store)
             except Exception:
                 pass
 

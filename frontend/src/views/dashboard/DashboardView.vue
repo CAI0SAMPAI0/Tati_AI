@@ -328,7 +328,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
   feedbacks: { title: 'Student Feedback', subtitle: 'Opinions and reviews submitted by students' },
   whatsapp: { title: 'WhatsApp Connection', subtitle: 'Connect and manage WhatsApp WAHA sessions' },
   learning_trails: { title: 'Learning Trails & Goals', subtitle: 'Student learning phases, activities, and quarterly exams' },
-  config: { title: 'Config', subtitle: 'Per-account integrations (Notion & keys) and live AI system prompts' },
+  config: { title: 'Config', subtitle: 'Notion, Hermes Agent & live AI system prompts' },
 };
 
 

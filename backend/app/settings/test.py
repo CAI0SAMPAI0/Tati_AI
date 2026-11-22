@@ -36,13 +36,15 @@ class UnmanagedModelTestRunner(DiscoverRunner):
         config = super().setup_databases(**kwargs)
         from django.db import connection
         from apps.authentication.models import User
-        from apps.chat.models import Conversation, Message
+        from apps.chat.models import CEFRSimulation, Conversation, Message
         from apps.notifications.models import Notification
         from apps.activities.models import (
+            CEFRReference,
             PremiumContent,
             Flashcard,
             Module,
             ActivitySubmission,
+            ScrapedActivityContent,
             UserFlashcardProgress,
             UserVocabulary,
             StudentFeedback,
@@ -57,11 +59,14 @@ class UnmanagedModelTestRunner(DiscoverRunner):
                 User,
                 Conversation,
                 Message,
+                CEFRSimulation,
                 Notification,
                 PremiumContent,
                 Flashcard,
                 Module,
                 ActivitySubmission,
+                ScrapedActivityContent,
+                CEFRReference,
                 UserFlashcardProgress,
                 UserVocabulary,
                 StudentFeedback,
