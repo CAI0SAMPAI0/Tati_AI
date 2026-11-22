@@ -211,25 +211,66 @@ def invalidate_whatsapp_students_caches() -> None:
 
 def invalidate_dashboard_content_caches(section: Optional[str] = None) -> None:
     """
-    Invalida os caches das listagens administrativas de conteúdo (Flashcards, Simulações, Games, News, CEFR)
-    e do catálogo de atividades quando relevante.
+    Invalida os caches das listagens administrativas E públicas de conteúdo
+    (Flashcards, Simulações, Games, News, Premium/Hub, CEFR) e do catálogo de atividades.
     """
     keys_to_delete = ["cefr_admin_all_v2"]
     sec = (section or "").strip().lower() or None
 
     if sec in (None, "flashcards", "cefr"):
         keys_to_delete.append("dashboard_flashcards_admin_v1")
+        bump_cache_version("public_flashcards_ver")
         invalidate_catalog_caches()
     if sec in (None, "simulations", "cefr"):
         bump_cache_version("dashboard_simulations_admin_ver")
+        bump_cache_version("public_simulations_ver")
         invalidate_catalog_caches()
     if sec in (None, "games"):
-        keys_to_delete.append("dashboard_games_admin_v1")
+        keys_to_delete.extend(["dashboard_games_admin_v1", "public_games_list_v1"])
         invalidate_catalog_caches()
     if sec in (None, "news"):
-        keys_to_delete.append("dashboard_news_admin_v1")
+        keys_to_delete.extend(["dashboard_news_admin_v1", "public_news_list_v1"])
+    if sec in (None, "premium", "hub"):
+        keys_to_delete.append("admin_premium_list_v1")
+        bump_cache_version("public_hub_materials_ver")
+    if sec in (None, "cefr", "schedules"):
+        keys_to_delete.append("cefr_admin_schedules_v1")
 
     sync_cache_delete_many(keys_to_delete)
+
+
+def invalidate_user_submissions_cache(username: Optional[str]) -> None:
+    clean_low = str(username or "").strip().lower()
+    if clean_low:
+        sync_cache_delete(f"user_submissions_{clean_low}")
+
+
+def invalidate_user_conversations_cache(username: Optional[str]) -> None:
+    clean_low = str(username or "").strip().lower()
+    if clean_low:
+        sync_cache_delete(f"user_conversations_{clean_low}")
+
+
+def invalidate_user_vocabulary_cache(username: Optional[str]) -> None:
+    clean_low = str(username or "").strip().lower()
+    if clean_low:
+        sync_cache_delete(f"user_vocabulary_{clean_low}")
+
+
+def invalidate_staff_config_cache(username: Optional[str]) -> None:
+    clean_low = str(username or "").strip().lower()
+    if clean_low:
+        sync_cache_delete_many(
+            [
+                f"staff_integrations_cfg_{clean_low}",
+                f"hermes_status_{clean_low}",
+                f"hermes_sessions_{clean_low}",
+            ]
+        )
+
+
+def invalidate_prompts_cache() -> None:
+    sync_cache_delete("dashboard_config_prompts_v1")
 
 
 def invalidate_student_dashboard_caches(username: str) -> None:

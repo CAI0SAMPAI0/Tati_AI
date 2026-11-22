@@ -13,6 +13,35 @@ services:
       timeout: 5s
       retries: 5
 
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: tati_ai_hermes
+    restart: unless-stopped
+    environment:
+      - HERMES_UID=1000
+      - HERMES_GID=1000
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
+      - API_SERVER_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GOOGLE_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - WHATSAPP_ENABLED=false
+    ports:
+      - '127.0.0.1:8642:8642'
+    volumes:
+      - hermes_data:/opt/data
+    command: ["gateway", "run"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8642/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   backend:
     build:
       context: ./backend
@@ -43,6 +72,8 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ENABLE_NOTIFICATION_SCHEDULER=false
+      - HERMES_API_URL=http://hermes:8642
+      - HERMES_HOME_DIR=/hermes_home
     depends_on:
       redis:
         condition: service_healthy
@@ -51,6 +82,7 @@ services:
     volumes:
       - ./backend:/app:delegated 
       - ./backend/media:/app/media
+      - hermes_data:/hermes_home
       - /app/.pytest_cache
       - /app/__pycache__
     healthcheck:
@@ -112,8 +144,11 @@ services:
       - USE_REDIS_CHANNELS=true
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - HERMES_API_URL=http://hermes:8642
+      - HERMES_HOME_DIR=/hermes_home
     volumes:
       - ./backend:/app
+      - hermes_data:/hermes_home
     depends_on:
       redis:
         condition: service_healthy
@@ -144,4 +179,8 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+
+volumes:
+  hermes_data:
+
 

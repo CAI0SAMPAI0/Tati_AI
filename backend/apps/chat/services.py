@@ -442,25 +442,39 @@ def get_groq_keys() -> List[str]:
 class ConversationService:
     @staticmethod
     def list_conversations(user: User) -> List[ConversationOut]:
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        uname = str(getattr(user, "username", "") or "").strip().lower()
+        cache_key = f"user_conversations_{uname}" if uname else ""
+        if cache_key:
+            cached = sync_cache_get(cache_key)
+            if isinstance(cached, list):
+                return cached
+
         convs = Conversation.objects.filter(username=user.username).order_by("-updated_at").only(
             "id", "title", "model", "is_simulation", "created_at", "updated_at"
         )[:50]
-        return [
-            ConversationOut(
-                id=c.id,
-                title=c.title,
-                model=c.model,
-                is_simulation=bool(c.is_simulation),
-                created_at=str(c.created_at),
-                updated_at=str(c.updated_at),
-            )
+        res = [
+            {
+                "id": c.id,
+                "title": c.title,
+                "model": c.model,
+                "is_simulation": bool(c.is_simulation),
+                "created_at": str(c.created_at),
+                "updated_at": str(c.updated_at),
+            }
             for c in convs
         ]
+        if cache_key:
+            sync_cache_set(cache_key, res, ttl=120)
+        return res
 
     @staticmethod
     def create_conversation(
         user: User, data: CreateConversationInput
     ) -> ConversationOut:
+        from shared.cache import invalidate_user_conversations_cache
+
         now_str = datetime.now(timezone.utc).isoformat()
         new_id = str(uuid.uuid4())
         sim_uuid = None
@@ -479,6 +493,7 @@ class ConversationService:
             created_at=now_str,
             updated_at=now_str,
         )
+        invalidate_user_conversations_cache(user.username)
         return ConversationOut(
             id=conv.id,
             title=conv.title,
@@ -570,24 +585,31 @@ class ConversationService:
 
     @staticmethod
     def delete_all_conversations(user: User) -> dict:
+        from shared.cache import invalidate_user_conversations_cache
+
         user_conv_ids = list(
             Conversation.objects.filter(username=user.username).values_list("id", flat=True)
         )
         if user_conv_ids:
             Message.objects.filter(session_id__in=user_conv_ids).delete()
             Conversation.objects.filter(id__in=user_conv_ids).delete()
+        invalidate_user_conversations_cache(user.username)
         return {"ok": True, "message": "Todas as conversas foram removidas com sucesso."}
 
     @staticmethod
     def delete_conversation(user: User, conversation_id: str) -> dict:
+        from shared.cache import invalidate_user_conversations_cache
+
         conv = Conversation.objects.filter(id=conversation_id).first()
         if not conv:
             raise HttpError(404, "Conversa não encontrada.")
         if conv.username != user.username and not getattr(user, "is_teacher", False):
             raise HttpError(403, "Acesso não autorizado a esta conversa.")
 
+        owner = conv.username
         conv.delete()
         Message.objects.filter(session_id=conversation_id).delete()
+        invalidate_user_conversations_cache(owner)
         return {"ok": True, "message": "Conversa removida com sucesso."}
 
     @staticmethod

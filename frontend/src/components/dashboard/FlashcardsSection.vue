@@ -53,6 +53,7 @@ export interface FlashcardDeck {
   level?: string;
   levels?: string[];
   is_published?: boolean;
+  colab_images_status?: string;
   flashcards?: Flashcard[];
 }
 
@@ -564,14 +565,47 @@ function handlePlayDeck(deck: FlashcardDeck) {
   router.push(`/flashcards/${deck.id}?from=${fromUrl}`);
 }
 
-function handleDashboardUpdated(event: any) {
+const editingDeckColabStatus = computed(() => {
+  if (!editingDeck.value?.id) return '';
+  const live = decks.value.find((d) => d.id === editingDeck.value?.id);
+  return live?.colab_images_status || editingDeck.value.colab_images_status || '';
+});
+
+const isEditingDeckColabBusy = computed(() => {
+  return editingDeckColabStatus.value === 'queued' || editingDeckColabStatus.value === 'running';
+});
+
+async function handleDashboardUpdated(event: any) {
   const data = event?.detail || event;
   if (!data?.section || data.section === 'flashcards' || data.section === 'cefr') {
     removeActivityCache(CACHE_DECKS_KEY);
     if (data?.id) {
       removeActivityCache(`tati_flashcard_deck_${data.id}`);
     }
-    loadDecks(true);
+    await loadDecks(true);
+
+    // Live-sync open edit modal when background Colab GPU photos finish or update!
+    if (isModalOpen.value && editingDeck.value?.id) {
+      const freshDeck = decks.value.find((d) => d.id === editingDeck.value?.id);
+      if (freshDeck) {
+        editingDeck.value = freshDeck;
+        const freshCards = freshDeck.flashcards || (freshDeck as any).cards || [];
+        let syncedImgs = 0;
+        for (let i = 0; i < formData.value.flashcards.length; i++) {
+          const fc = formData.value.flashcards[i];
+          const match = freshCards[i];
+          if (match?.image_url && match.image_url !== fc.image_url) {
+            if (!fc.image_url || data?.colab_images_updated || data?.colab_images_status === 'ready') {
+              fc.image_url = match.image_url;
+              syncedImgs++;
+            }
+          }
+        }
+        if (syncedImgs > 0 && (data?.colab_images_updated || data?.colab_images_status === 'ready')) {
+          toast.success(`Google Colab GPU finished! ${syncedImgs} flashcard photo(s) updated live.`);
+        }
+      }
+    }
   }
 }
 
@@ -726,6 +760,14 @@ onUnmounted(() => {
                   :class="deck.is_published !== false ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'"
                 >
                   {{ deck.is_published !== false ? 'Published' : 'Draft' }}
+                </span>
+                <span
+                  v-if="deck.colab_images_status === 'queued' || deck.colab_images_status === 'running'"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 animate-pulse"
+                  title="Google Colab GPU is generating photos automatically in background"
+                >
+                  <RotateCw class="w-2.5 h-2.5 animate-spin" />
+                  GPU Photos...
                 </span>
               </div>
             </div>
@@ -957,19 +999,30 @@ onUnmounted(() => {
 
           <!-- STEP 2: CARDS EDITOR -->
           <div v-else-if="activeStep === 2" class="space-y-4">
+            <div
+              v-if="isEditingDeckColabBusy"
+              class="p-3.5 rounded-2xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-100 flex items-center gap-2.5 text-xs"
+            >
+              <RotateCw class="w-4 h-4 animate-spin shrink-0 text-indigo-600 dark:text-indigo-300" />
+              <div>
+                <span class="font-bold">Google Colab GPU is automatically generating photos for this deck in the background.</span>
+                <span class="opacity-85 ml-1">No need to click manually — images will appear here automatically as soon as the GPU finishes.</span>
+              </div>
+            </div>
+
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-xs font-bold text-text">Cards in this deck ({{ formData.flashcards.length }})</span>
               <div class="flex items-center gap-2">
                 <button
                   type="button"
                   @click="handleGenerateAllDeckImagesColab"
-                  :disabled="isGeneratingAllColabImages || formData.flashcards.length === 0"
+                  :disabled="isGeneratingAllColabImages || isEditingDeckColabBusy || formData.flashcards.length === 0"
                   class="px-3 py-1.5 rounded-xl bg-primary text-white hover:bg-primary-hover text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shadow-xs"
                   title="Generate photos for all cards in 1 single Colab GPU T4 run"
                 >
-                  <RotateCw v-if="isGeneratingAllColabImages" class="w-3.5 h-3.5 animate-spin" />
+                  <RotateCw v-if="isGeneratingAllColabImages || isEditingDeckColabBusy" class="w-3.5 h-3.5 animate-spin" />
                   <Sparkles v-else class="w-3.5 h-3.5" />
-                  <span>{{ isGeneratingAllColabImages ? 'Generating on GPU...' : 'Generate All Photos (Colab GPU)' }}</span>
+                  <span>{{ isGeneratingAllColabImages || isEditingDeckColabBusy ? 'Generating on GPU...' : 'Generate All Photos (Colab GPU)' }}</span>
                 </button>
                 <button
                   type="button"

@@ -1,19 +1,24 @@
 """
 Job executado remotamente em VM GPU T4 do Google Colab via `google-colab-cli`.
 
-Gera imagens didáticas padronizadas (sem texto) em lote para flashcards usando
-`stabilityai/sdxl-turbo` (4 steps, ~1.5s/imagem na T4, pesos abertos sem token gated)
-e compacta tudo em `/content/flashcard_images.tar.gz` no formato WebP leve.
+Gera imagens didáticas padronizadas, coerentes e estritamente SEM TEXTO em lote para flashcards
+usando `stabilityai/stable-diffusion-xl-base-1.0` com `DPMSolverMultistepScheduler` (Karras sigmas,
+18 steps, guidance_scale=7.5 e negative_prompt rigoroso contra letras/números/scoreboards),
+ou outro modelo configurado em `model`, e compacta tudo em `/content/flashcard_images.tar.gz`
+no formato WebP leve e nítido.
 
 Entradas esperadas em `/content/`:
   - `/content/flashcard_prompts.json`:
       {
-        "model": "stabilityai/sdxl-turbo",
-        "steps": 4,
-        "width": 512,
-        "height": 512,
-        "quality": 82,
-        "items": [{"id": "card-uuid", "prompt": "..."}]
+        "model": "stabilityai/stable-diffusion-xl-base-1.0",
+        "steps": 18,
+        "guidance_scale": 7.5,
+        "width": 768,
+        "height": 768,
+        "output_size": 640,
+        "quality": 85,
+        "negative_prompt": "...",
+        "items": [{"id": "card-uuid", "prompt": "...", "negative_prompt": "..."}]
       }
 
 Saída gerada em `/content/`:
@@ -30,6 +35,16 @@ import subprocess
 import sys
 import tarfile
 import time
+
+
+DEFAULT_MODEL_ID = "stabilityai/stable-diffusion-xl-base-1.0"
+DEFAULT_NEGATIVE_PROMPT = (
+    "text, words, letters, numbers, digits, alphabet, typography, font, handwriting, "
+    "scoreboard, table, list, chart text, labels, captions, signage, subtitle, watermark, "
+    "signature, logo, gibberish, alien symbols, blurry, out of focus, low quality, ugly, "
+    "deformed, distorted, mutated, extra fingers, extra limbs, messy, cluttered, collage, "
+    "split screen, frame, border, dark horror, grotesque"
+)
 
 
 def _ensure_deps() -> None:
@@ -59,11 +74,21 @@ def main() -> None:
     with open(input_path, "r", encoding="utf-8") as f:
         payload = json.load(f)
 
-    model_id = str(payload.get("model") or "stabilityai/sdxl-turbo")
-    steps = max(1, min(8, int(payload.get("steps") or 4)))
-    width = int(payload.get("width") or 512)
-    height = int(payload.get("height") or 512)
-    quality = int(payload.get("quality") or 82)
+    model_id = str(payload.get("model") or DEFAULT_MODEL_ID)
+    is_turbo = "turbo" in model_id.lower()
+    default_steps = 4 if is_turbo else 18
+    steps = max(1, min(35, int(payload.get("steps") or default_steps)))
+    default_guidance = 0.0 if is_turbo else 7.5
+    guidance_scale = float(
+        payload.get("guidance_scale")
+        if payload.get("guidance_scale") is not None
+        else default_guidance
+    )
+    width = int(payload.get("width") or (512 if is_turbo else 768))
+    height = int(payload.get("height") or (512 if is_turbo else 768))
+    output_size = int(payload.get("output_size") or 640)
+    quality = int(payload.get("quality") or 85)
+    global_neg = str(payload.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT).strip()
     items = payload.get("items") or []
 
     os.makedirs(out_dir, exist_ok=True)
@@ -77,49 +102,72 @@ def main() -> None:
 
     _ensure_deps()
     import torch
-    from diffusers import AutoPipelineForText2Image
+    from PIL import Image
+    from diffusers import AutoPipelineForText2Image, DPMSolverMultistepScheduler
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"[colab-img] Carregando '{model_id}' em {device} para {len(items)} card(s)...", flush=True)
+    print(
+        f"[colab-img] Carregando '{model_id}' em {device} "
+        f"(steps={steps}, cfg={guidance_scale}, {width}x{height}) para {len(items)} card(s)...",
+        flush=True,
+    )
 
     if device == "cuda":
         pipe = AutoPipelineForText2Image.from_pretrained(
             model_id,
             torch_dtype=torch.float16,
             variant="fp16",
+            use_safetensors=True,
         )
+        if not is_turbo:
+            try:
+                pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                    pipe.scheduler.config,
+                    use_karras_sigmas=True,
+                    algorithm_type="dpmsolver++",
+                )
+            except Exception:
+                pass
         pipe.to("cuda")
-        try:
-            pipe.enable_attention_slicing()
-        except Exception:
-            pass
+        for opt_method in ("enable_attention_slicing", "enable_vae_slicing"):
+            fn = getattr(pipe, opt_method, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
     else:
         pipe = AutoPipelineForText2Image.from_pretrained(model_id)
         pipe.to("cpu")
 
     generated = []
     failed = []
-    is_turbo = "turbo" in model_id.lower()
 
     for idx, item in enumerate(items, start=1):
         card_id = str(item["id"]).strip()
         prompt = str(item.get("prompt") or "").strip()
+        neg_prompt = str(item.get("negative_prompt") or global_neg).strip()
         if not card_id or not prompt:
             continue
         try:
             kwargs = {
                 "prompt": prompt,
                 "num_inference_steps": steps,
-                "guidance_scale": 0.0 if is_turbo else 6.5,
+                "guidance_scale": guidance_scale,
                 "width": width,
                 "height": height,
             }
+            if guidance_scale > 0.0 and neg_prompt:
+                kwargs["negative_prompt"] = neg_prompt
+
             image = pipe(**kwargs).images[0]
+            if output_size and (image.width > output_size or image.height > output_size):
+                image = image.resize((output_size, output_size), Image.LANCZOS)
             filename = f"{card_id}.webp"
             out_path = os.path.join(out_dir, filename)
             image.save(out_path, format="WEBP", quality=quality, method=4)
             generated.append({"id": card_id, "file": filename})
-            if idx % 5 == 0 or idx == len(items):
+            if idx % 3 == 0 or idx == len(items):
                 print(f"[colab-img] Progresso: {idx}/{len(items)} imagens geradas.", flush=True)
         except Exception as exc:
             print(f"[colab-img] Falha no card {card_id}: {exc}", flush=True)
@@ -129,6 +177,7 @@ def main() -> None:
         "model": model_id,
         "device": device,
         "steps": steps,
+        "guidance_scale": guidance_scale,
         "duration_sec": round(time.monotonic() - t0, 2),
         "generated": generated,
         "failed": failed,

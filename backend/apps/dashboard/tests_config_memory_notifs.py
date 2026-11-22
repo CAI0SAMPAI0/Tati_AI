@@ -664,3 +664,835 @@ class HermesTatiToolsTestCase(TestCase):
         self.assertTrue(steps[0]["is_completed"])
         self.assertEqual(steps[1]["route"], "/voice")
         self.assertEqual(steps[1]["status"], "pending")
+
+
+class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.teacher = User.objects.create_user(
+            username="tatiana_cache_test",
+            email="tatiana_cache@test.com",
+            password="Password123!",
+            name="Teacher Tatiana",
+            role=UserRole.PROFESSOR,
+        )
+        self.programmer = User.objects.create_user(
+            username="prog_cache_test",
+            email="prog_cache@test.com",
+            password="Password123!",
+            name="Caio Programmer",
+            role=UserRole.PROGRAMADOR,
+        )
+        self.student = User.objects.create_user(
+            username="LucasStudent",
+            email="lucas@test.com",
+            password="Password123!",
+            name="Lucas Silva",
+            role=UserRole.STUDENT,
+            level="A2",
+            streak_count=5,
+            total_xp=240,
+        )
+
+    def test_hermes_slash_commands_work_and_isolate_both_teacher_and_programmer(self):
+        from apps.activities.models import Module
+
+        Module.objects.create(
+            title="A2 Food & Dining",
+            level="A2",
+            levels=["A2"],
+            flashcards=[{"front": "Waiter", "explanation": "Restaurant server"}],
+            is_published=True,
+        )
+
+        # /help works for BOTH teacher and programmer
+        t_help = HermesAgentService.send_chat_message(self.teacher, "/help")
+        p_help = HermesAgentService.send_chat_message(self.programmer, "/help")
+        self.assertTrue(t_help["ok"])
+        self.assertTrue(p_help["ok"])
+        self.assertIn("/model", t_help["reply"])
+        self.assertIn("/sessions", p_help["reply"])
+        self.assertEqual(t_help["profile"], "tatiana")
+        self.assertEqual(p_help["profile"], "programador")
+
+        # /model updates ONLY programmer without touching teacher
+        t_before = StaffIntegrationsService.get_public_config(self.teacher)["hermes"]["model"]
+        p_switch = HermesAgentService.send_chat_message(self.programmer, "/model openai-api:gpt-5.4")
+        self.assertTrue(p_switch["ok"])
+        self.assertEqual(p_switch["model_updated"], {"provider": "openai-api", "model": "gpt-5.4"})
+        self.assertEqual(
+            StaffIntegrationsService.get_public_config(self.programmer)["hermes"]["model"],
+            "gpt-5.4",
+        )
+        self.assertEqual(
+            StaffIntegrationsService.get_public_config(self.teacher)["hermes"]["model"],
+            t_before,
+        )
+
+        # /catalog & /students inspect real platform DB
+        cat_res = HermesAgentService.send_chat_message(self.teacher, "/catalog A2")
+        self.assertTrue(cat_res["ok"])
+        self.assertIn("A2 Food & Dining", cat_res["reply"])
+
+        stu_res = HermesAgentService.send_chat_message(self.programmer, "/students A2")
+        self.assertTrue(stu_res["ok"])
+        self.assertIn("Lucas Silva", stu_res["reply"])
+
+        # /new resets cleanly & /clear clears dashboard history
+        with patch.dict(os.environ, {"HERMES_API_URL": ""}):
+            new_res = HermesAgentService.send_chat_message(self.teacher, "/new Weekly Plan")
+            self.assertTrue(new_res["ok"])
+            self.assertTrue(new_res.get("session_reset"))
+
+            clear_res = HermesAgentService.send_chat_message(self.programmer, "/clear")
+            self.assertTrue(clear_res["ok"])
+            self.assertTrue(clear_res.get("session_cleared"))
+
+    def test_hermes_sessions_detail_create_delete_and_status_cache(self):
+        from unittest.mock import MagicMock
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+
+        def _fake_get(url, headers=None):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/health"):
+                resp.json.return_value = {"status": "ok"}
+            elif url.endswith("/api/jobs"):
+                resp.json.return_value = {"jobs": [{"id": "job1", "name": "Daily Report", "cron": "0 8 * * *"}]}
+            elif url.endswith("/api/sessions"):
+                resp.json.return_value = {
+                    "sessions": [
+                        {
+                            "id": "sess_tg_1",
+                            "title": "Telegram Lesson Chat",
+                            "preview": "Create flashcards for B1",
+                            "source": "telegram",
+                            "message_count": 4,
+                        }
+                    ]
+                }
+            elif url.endswith("/api/sessions/sess_tg_1"):
+                resp.json.return_value = {"id": "sess_tg_1", "title": "Telegram Lesson Chat", "source": "telegram"}
+            elif url.endswith("/api/sessions/sess_tg_1/messages"):
+                resp.json.return_value = {
+                    "messages": [
+                        {"role": "system", "content": "Internal prompt"},
+                        {"role": "user", "content": "Hello Hermes"},
+                        {
+                            "role": "assistant",
+                            "content": 'Done! [TATI_ACTION]{"action":"tati_list_students"}[/TATI_ACTION]',
+                        },
+                    ]
+                }
+            else:
+                resp.status_code = 404
+            return resp
+
+        def _fake_post(url, headers=None, json=None):
+            resp = MagicMock()
+            resp.status_code = 201
+            resp.json.return_value = {"id": "sess_new_42"}
+            return resp
+
+        def _fake_delete(url, headers=None):
+            resp = MagicMock()
+            resp.status_code = 200
+            return resp
+
+        mock_client.get.side_effect = _fake_get
+        mock_client.post.side_effect = _fake_post
+        mock_client.delete.side_effect = _fake_delete
+
+        with patch.dict(os.environ, {"HERMES_API_URL": "http://hermes.local:8642", "HERMES_API_KEY": "testkey"}), \
+             patch("shared.hermes_service.httpx.Client", return_value=mock_client):
+            st1 = HermesAgentService.get_status(self.programmer, force_refresh=False)
+            self.assertTrue(st1["gateway_online"])
+            self.assertEqual(len(st1["sessions"]), 1)
+            self.assertEqual(st1["sessions"][0]["id"], "sess_tg_1")
+            self.assertGreaterEqual(len(st1["commands"]), 10)
+            calls_after_first = mock_client.get.call_count
+
+            # Second call hits Redis/Django cache (zero new HTTP GETs!)
+            st2 = HermesAgentService.get_status(self.programmer, force_refresh=False)
+            self.assertEqual(st2["sessions"][0]["id"], "sess_tg_1")
+            self.assertEqual(mock_client.get.call_count, calls_after_first)
+
+            # Session detail strips system messages and [TATI_ACTION] tags
+            detail = HermesAgentService.get_session_detail(self.programmer, "sess_tg_1")
+            self.assertTrue(detail["ok"])
+            self.assertEqual(len(detail["messages"]), 2)
+            self.assertEqual(detail["messages"][0]["role"], "user")
+            self.assertNotIn("TATI_ACTION", detail["messages"][1]["content"])
+
+            # Create & delete session work and invalidate status cache
+            created = HermesAgentService.create_session(self.programmer, title="New Idea")
+            self.assertTrue(created["ok"])
+            self.assertEqual(created["session_id"], "sess_new_42")
+
+            deleted = HermesAgentService.delete_session(self.programmer, "sess_tg_1")
+            self.assertTrue(deleted["ok"])
+            self.assertEqual(deleted["deleted"], "sess_tg_1")
+
+    def test_listing_endpoints_cache_and_invalidate_properly(self):
+        from django.core.cache import cache
+
+        from apps.activities.models import Module
+        from apps.activities.services import FlashcardService, SubmissionService, VocabularyService
+        from apps.chat.schemas import CreateConversationInput
+        from apps.chat.services import ConversationService
+        from shared.cache import invalidate_dashboard_content_caches
+
+        # 1. Staff integrations config cache + invalidation/refresh
+        cfg1 = StaffIntegrationsService.get_public_config(self.teacher)
+        cached_before = cache.get(f"staff_integrations_cfg_{self.teacher.username.lower()}")
+        self.assertIsNotNone(cached_before)
+        self.assertEqual(cached_before["notion"]["workspace_name"], cfg1["notion"]["workspace_name"])
+        StaffIntegrationsService.update_config(self.teacher, {"notion": {"workspace_name": "Updated WS"}})
+        cfg2 = StaffIntegrationsService.get_public_config(self.teacher)
+        self.assertEqual(cfg2["notion"]["workspace_name"], "Updated WS")
+        self.assertNotEqual(cfg1["notion"]["workspace_name"], cfg2["notion"]["workspace_name"])
+
+        # 2. Flashcards decks & deck details cache + version bump invalidation
+        mod = Module.objects.create(
+            title="Cached Deck 1",
+            level="A2",
+            levels=["A2"],
+            flashcards=[{"front": "Apple", "explanation": "A sweet fruit"}],
+            is_published=True,
+        )
+        decks1 = FlashcardService.get_my_decks("A2")
+        self.assertEqual(len(decks1), 1)
+        detail1 = FlashcardService.get_deck_details(str(mod.id))
+        self.assertEqual(detail1["title"], "Cached Deck 1")
+        mod.title = "Updated Deck 1"
+        mod.save(update_fields=["title"])
+        invalidate_dashboard_content_caches("flashcards")
+        decks2 = FlashcardService.get_my_decks("A2")
+        self.assertEqual(decks2[0]["title"], "Updated Deck 1")
+
+        # 3. Vocabulary cache + invalidation on add_word
+        v1 = VocabularyService.list_vocabulary(self.student.username)
+        v1_items = v1.get("words") if isinstance(v1, dict) else v1
+        self.assertEqual(len(v1_items or []), 0)
+        VocabularyService.add_word(self.student.username, "resilient", "able to recover quickly")
+        v2 = VocabularyService.list_vocabulary(self.student.username)
+        v2_items = v2.get("words") if isinstance(v2, dict) else v2
+        self.assertEqual(len(v2_items or []), 1)
+
+        # 4. Submissions cache + invalidation on submit_activity
+        self.assertEqual(len(SubmissionService.get_user_submissions(self.student.username)), 0)
+        with patch("apps.notifications.websocket.notify_teacher"), \
+             patch("apps.notifications.websocket.notify_user"):
+            SubmissionService.submit_activity(
+                self.student,
+                {
+                    "activity_type": "grammar",
+                    "score": 95,
+                    "metadata": {"title": "Past Simple"},
+                },
+            )
+        self.assertEqual(len(SubmissionService.get_user_submissions(self.student.username)), 1)
+
+        # 5. Conversations cache + invalidation on create/delete
+        self.assertEqual(len(ConversationService.list_conversations(self.student)), 0)
+        conv = ConversationService.create_conversation(
+            self.student, CreateConversationInput(title="Daily Practice")
+        )
+        self.assertEqual(len(ConversationService.list_conversations(self.student)), 1)
+        ConversationService.delete_conversation(self.student, conv.id)
+        self.assertEqual(len(ConversationService.list_conversations(self.student)), 0)
+
+    def test_learning_trail_realtime_broadcasts_and_lowercase_cache_invalidation(self):
+        from django.core.cache import cache
+
+        from apps.users.learning_trails import LearningTrailService
+
+        cache_key = f"user_trail_{self.student.username.lower()}"
+        cache.set(cache_key, {"stale": True}, 300)
+
+        with patch("apps.users.learning_trails.notify_teacher") as mock_teacher, \
+             patch("apps.users.learning_trails.notify_user") as mock_user:
+            # 1. Add phase & step
+            with self.captureOnCommitCallbacks(execute=True):
+                saved = LearningTrailService.save_student_trail(
+                    self.teacher,
+                    self.student.username,
+                    {
+                        "title": "A2 Custom Trail",
+                        "level": "A2",
+                        "is_unlocked_for_student": False,
+                        "phases": [
+                            {
+                                "id": "phase-1",
+                                "number": 1,
+                                "title": "Phase 1",
+                                "steps": [
+                                    {"id": "step-1", "category": "grammar", "title": "Verb To Be", "route": "/activities?tab=grammar"}
+                                ],
+                            }
+                        ],
+                    },
+                )
+            self.assertIsNone(cache.get(cache_key))
+            self.assertEqual(len(saved["phases"][0]["steps"]), 1)
+            teacher_events = [c.kwargs.get("event_type") or (c.args[0] if c.args else None) for c in mock_teacher.call_args_list]
+            self.assertIn("learning_trail_updated", teacher_events)
+            self.assertIn("dashboard_updated", teacher_events)
+            mock_user.assert_called()
+            self.assertEqual(mock_user.call_args_list[0].kwargs.get("event_type"), "learning_trail_updated")
+
+            # 2. Unlock trail for student -> student gets unlocked payload in real time
+            mock_teacher.reset_mock()
+            mock_user.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                unlocked = LearningTrailService.set_trail_access(
+                    self.teacher, self.student.username, True
+                )
+            self.assertTrue(unlocked["is_unlocked_for_student"])
+            student_payload = mock_user.call_args_list[0].kwargs.get("data")
+            self.assertEqual(student_payload["action"], "access_updated")
+            self.assertTrue(student_payload["is_unlocked_for_student"])
+            self.assertIsNotNone(student_payload["trail"])
+
+            # 3. Lock trail for student -> student gets locked payload (trail=None) in real time
+            mock_user.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                locked = LearningTrailService.set_trail_access(
+                    self.teacher, self.student.username, False
+                )
+            self.assertFalse(locked["is_unlocked_for_student"])
+            locked_payload = mock_user.call_args_list[0].kwargs.get("data")
+            self.assertFalse(locked_payload["is_unlocked_for_student"])
+            self.assertIsNone(locked_payload["trail"])
+
+            # 4. Reset/remove trail -> broadcasts action='reset'
+            mock_user.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                reset_trail = LearningTrailService.reset_student_trail(
+                    self.teacher, self.student.username
+                )
+            self.assertEqual(len(reset_trail["phases"]), 0)
+            reset_payload = mock_user.call_args_list[0].kwargs.get("data")
+            self.assertEqual(reset_payload["action"], "reset")
+
+    def test_notion_subpages_recursive_read_and_list(self):
+        from unittest.mock import MagicMock
+        from shared.notion_client import NotionClient
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+
+        def _fake_get(url, headers=None, params=None):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/pages/root-wiki"):
+                resp.json.return_value = {
+                    "object": "page",
+                    "id": "root-wiki",
+                    "url": "https://notion.so/root-wiki",
+                    "properties": {"title": {"type": "title", "title": [{"plain_text": "IA Wiki"}]}},
+                }
+            elif url.endswith("/blocks/root-wiki/children"):
+                resp.json.return_value = {
+                    "results": [
+                        {"id": "sub-rag", "type": "child_page", "child_page": {"title": "Blueprint RAG"}},
+                        {"id": "sub-agents", "type": "child_page", "child_page": {"title": "Agents Guide"}},
+                    ]
+                }
+            elif url.endswith("/blocks/sub-rag/children"):
+                resp.json.return_value = {
+                    "results": [
+                        {
+                            "id": "blk-1",
+                            "type": "paragraph",
+                            "paragraph": {"rich_text": [{"plain_text": "Chunking splits long documents into segments."}]},
+                        },
+                        {"id": "sub-rag-deep", "type": "child_page", "child_page": {"title": "Reranking Notes"}},
+                    ]
+                }
+            elif url.endswith("/blocks/sub-agents/children"):
+                resp.json.return_value = {
+                    "results": [
+                        {
+                            "id": "blk-2",
+                            "type": "paragraph",
+                            "paragraph": {"rich_text": [{"plain_text": "Autonomous agents plan tool calls."}]},
+                        }
+                    ]
+                }
+            elif url.endswith("/blocks/sub-rag-deep/children"):
+                resp.json.return_value = {"results": []}
+            else:
+                resp.status_code = 404
+            return resp
+
+        mock_client.get.side_effect = _fake_get
+
+        with patch("shared.notion_client.httpx.Client", return_value=mock_client):
+            listed = NotionClient.list_subpages(token="ntn_fake", page_id="root-wiki", max_depth=2)
+            self.assertTrue(listed["ok"])
+            self.assertEqual(listed["count"], 3)
+            titles = [s["title"] for s in listed["subpages"]]
+            self.assertIn("Blueprint RAG", titles)
+            self.assertIn("Reranking Notes", titles)
+
+            content = NotionClient.read_page_content(
+                token="ntn_fake", page_id="root-wiki", include_subpages=True, max_subpages=3
+            )
+            self.assertTrue(content["ok"])
+            self.assertEqual(content["subpages_read"], 2)
+            self.assertIn("Chunking splits long documents", content["text"])
+            self.assertIn("Autonomous agents plan tool calls", content["text"])
+
+    def test_hermes_delete_session_sqlite_fallback_and_no_reappear(self):
+        import sqlite3
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as tmp_hermes:
+            db_path = os.path.join(tmp_hermes, "state.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT)")
+            conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, content TEXT)")
+            conn.execute("INSERT INTO sessions VALUES ('api-stuck-500', 'Reply with exactly: Hermes Docker Online!')")
+            conn.execute("INSERT INTO messages (session_id, content) VALUES ('api-stuck-500', 'stuck turn')")
+            conn.commit()
+            conn.close()
+
+            mock_client = MagicMock()
+            mock_client.__enter__.return_value = mock_client
+            mock_client.__exit__.return_value = False
+
+            def _fake_delete(url, headers=None):
+                r = MagicMock()
+                r.status_code = 500
+                return r
+
+            def _fake_get(url, headers=None):
+                r = MagicMock()
+                r.status_code = 200
+                if url.endswith("/health") or url.endswith("/health/detailed"):
+                    r.json.return_value = {"status": "ok"}
+                elif url.endswith("/api/sessions"):
+                    # Even if remote cache still lists the deleted ID briefly, get_status must filter it out!
+                    r.json.return_value = {
+                        "data": [
+                            {"id": "api-stuck-500", "title": "Reply with exactly: Hermes Docker Online!"},
+                            {"id": "api-alive-1", "title": "Good Session"},
+                        ]
+                    }
+                elif url.endswith("/api/jobs"):
+                    r.json.return_value = {"jobs": []}
+                return r
+
+            mock_client.delete.side_effect = _fake_delete
+            mock_client.get.side_effect = _fake_get
+
+            with patch.dict(
+                os.environ,
+                {"HERMES_API_URL": "http://hermes.local:8642", "HERMES_HOME_DIR": tmp_hermes},
+            ), patch("shared.hermes_service.httpx.Client", return_value=mock_client):
+                del_res = HermesAgentService.delete_session(self.programmer, "api-stuck-500")
+                self.assertTrue(del_res["ok"])
+
+                # Verify SQLite row was actually removed
+                conn = sqlite3.connect(db_path)
+                rem = conn.execute("SELECT COUNT(*) FROM sessions WHERE id = 'api-stuck-500'").fetchone()[0]
+                conn.close()
+                self.assertEqual(rem, 0)
+
+                # Verify get_status never resurrects the deleted session
+                st = HermesAgentService.get_status(self.programmer, force_refresh=True)
+                ids = [s["id"] for s in st["sessions"]]
+                self.assertNotIn("api-stuck-500", ids)
+                self.assertIn("api-alive-1", ids)
+
+    def test_autonomous_cefr_reviewer_fixes_bad_items_and_protects_manual_edits(self):
+        from apps.activities.models import Flashcard
+        from apps.activities.tasks import _build_custom_colab_prompt
+        from apps.chat.models import CEFRSimulation
+        from shared.hermes_autonomous_reviewer import (
+            HermesAutonomousCEFRReviewer,
+            ManualEditTracker,
+        )
+
+        # Prompt sanitizer strips text-inducing "scoreboard" and uses clean 3D editorial metaphor for RAG terms
+        clean_p = _build_custom_colab_prompt(
+            custom_prompt="A scoreboard showing the top 5 ranking items in a list.",
+            front="Top-K",
+            topic="RAG System Fundamentals",
+        )
+        self.assertNotIn("scoreboard", clean_p.lower())
+        self.assertIn("isometric 3d", clean_p.lower())
+        self.assertIn("no text", clean_p.lower())
+
+        with tempfile.TemporaryDirectory() as tmp_media, override_settings(MEDIA_ROOT=tmp_media):
+            # 1. Auto-generated bad flashcard (not manually edited) -> SHOULD be fixed & queued for Colab
+            bad_fc = Flashcard.objects.create(
+                level="B1",
+                topic="Airport Travel",
+                front="Boarding Pass https://bad.link",
+                back="![img](https://evil.test/x.png) Travel doc",
+                options=["Option A", "Option B"],
+                image_url="",
+                is_published=False,
+            )
+            # 2. Manually edited flashcard -> MUST NEVER be touched by autonomous Hermes review!
+            manual_fc = Flashcard.objects.create(
+                level="B1",
+                topic="Custom Teacher Deck",
+                front="My Custom Term",
+                back="Custom teacher note",
+                options=["My Custom Term"],
+                image_url="",
+                is_published=False,
+            )
+            ManualEditTracker.mark_manual_edit("cefr_flashcard", str(manual_fc.id), edited_by="tatiana")
+
+            # 3. Auto-generated weak simulation (missing roles/goal) -> SHOULD be fixed
+            weak_sim = CEFRSimulation.objects.create(
+                level="A2",
+                topic="Ordering Coffee",
+                scenario="Short",
+                roles={},
+                goal="",
+                is_published=False,
+            )
+            # 4. Manually edited simulation -> MUST NEVER be touched!
+            manual_sim = CEFRSimulation.objects.create(
+                level="A2",
+                topic="Teacher Handcrafted Roleplay",
+                scenario="Short manual text",
+                roles={"_manual_edit": True},
+                goal="",
+                is_published=False,
+            )
+
+            with patch.dict(os.environ, {"GROQ_API_KEY": "", "GROQ_API_KEY_1": ""}), \
+                 patch("shared.colab_runner.ColabRunner.is_available", return_value=True), \
+                 patch("apps.activities.tasks.generate_flashcard_images_colab_task.delay") as mock_colab_delay, \
+                 patch("apps.activities.api._broadcast_cefr_content_updated"):
+                report = HermesAutonomousCEFRReviewer.review_recent_cefr_materials(trigger="unit_test")
+
+            self.assertTrue(report["success"])
+            self.assertGreaterEqual(report["flashcards_fixed"], 1)
+            self.assertGreaterEqual(report["flashcards_skipped_manual"], 1)
+            self.assertGreaterEqual(report["simulations_fixed"], 1)
+            self.assertGreaterEqual(report["simulations_skipped_manual"], 1)
+            self.assertEqual(report["flashcard_images_queued"], 1)
+            mock_colab_delay.assert_called_once()
+
+            bad_fc.refresh_from_db()
+            self.assertEqual(bad_fc.front, "Boarding Pass")
+            self.assertNotIn("![", bad_fc.back)
+
+            manual_fc.refresh_from_db()
+            self.assertEqual(manual_fc.front, "My Custom Term")
+            self.assertEqual(manual_fc.back, "Custom teacher note")
+            self.assertEqual(manual_fc.options, ["My Custom Term"])
+
+            weak_sim.refresh_from_db()
+            self.assertEqual(weak_sim.roles.get("student"), "Student")
+            self.assertTrue(len(weak_sim.goal) >= 15)
+
+            manual_sim.refresh_from_db()
+            self.assertEqual(manual_sim.scenario, "Short manual text")
+            self.assertEqual(manual_sim.goal, "")
+
+    def test_hermes_edit_existing_flashcard_deck_and_single_persistent_session(self):
+        import json as _json
+        from unittest.mock import MagicMock
+
+        from apps.activities.models import Module
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+        deck = Module.objects.create(
+            title="RAG System Fundamentals: Technical English",
+            level="B2",
+            levels=["B2"],
+            description="Technical RAG vocabulary.",
+            is_published=False,
+            flashcards=[
+                {
+                    "front": "RAG",
+                    "back": "Retrieval-Augmented Generation.",
+                    "explanation": "Retrieval-Augmented Generation.",
+                    "options": ["RAG", "Random Access", "Rapid AI", "Raw Array"],
+                    "distractors": ["Random Access", "Rapid AI", "Raw Array"],
+                    "image_url": "https://res.cloudinary.com/demo/image/upload/v1/old_rag.webp",
+                    "image_prompt": "A scoreboard with ranking text",
+                },
+                {
+                    "front": "Chunking",
+                    "back": "Splitting documents into smaller segments.",
+                    "explanation": "Splitting documents into smaller segments.",
+                    "options": ["Chunking", "Caching", "Routing", "Pooling"],
+                    "distractors": ["Caching", "Routing", "Pooling"],
+                    "image_url": "https://res.cloudinary.com/demo/image/upload/v1/old_chunk.webp",
+                    "image_prompt": "A brick wall",
+                },
+            ],
+        )
+
+        # 1. Direct tool checks: list, inspect, partial update + Colab overwrite, regenerate-only
+        listed = HermesTatiToolExecutor.execute(
+            user=self.programmer,
+            action_obj={"action": "tati_list_flashcard_decks", "search": "RAG"},
+        )
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["decks"][0]["id"], str(deck.id))
+
+        inspected = HermesTatiToolExecutor.execute(
+            user=self.programmer,
+            action_obj={"action": "tati_get_flashcard_deck", "title": "RAG System Fundamentals"},
+        )
+        self.assertTrue(inspected["ok"])
+        self.assertEqual(inspected["id"], str(deck.id))
+        self.assertEqual(len(inspected["cards"]), 2)
+        self.assertEqual(inspected["cards"][0]["front"], "RAG")
+
+        # 2. End-to-end HermesAgentService.send_chat_message:
+        #    Message 1: 2-step edit (inspect deck -> update deck + regen GPU photos)
+        #    Message 2: Follow-up message
+        #    MUST create ONLY ONE session and reuse it for step 1, step 2, AND message 2!
+        created_sessions = []
+        chat_post_urls = []
+        turn_counter = {"n": 0}
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+
+        def _fake_post(url, headers=None, json=None):
+            resp = MagicMock()
+            resp.headers = {}
+            if url.endswith("/api/sessions"):
+                sid = f"api_persist_{len(created_sessions) + 1}"
+                created_sessions.append(sid)
+                resp.status_code = 201
+                resp.json.return_value = {"object": "hermes.session", "session": {"id": sid, "title": (json or {}).get("title", "")}}
+                return resp
+
+            if "/api/sessions/" in url and url.endswith("/chat"):
+                chat_post_urls.append(url)
+                turn_counter["n"] += 1
+                resp.status_code = 200
+                sid = url.split("/api/sessions/")[1].split("/chat")[0]
+                resp.headers = {"X-Hermes-Session-Id": sid}
+                if turn_counter["n"] == 1:
+                    # Step 1: inspect existing RAG deck
+                    resp.json.return_value = {
+                        "session_id": sid,
+                        "message": {
+                            "role": "assistant",
+                            "content": f'Checking the deck now. [TATI_ACTION]{_json.dumps({"action": "tati_get_flashcard_deck", "deck_id": str(deck.id)})}[/TATI_ACTION]',
+                        },
+                    }
+                elif turn_counter["n"] == 2:
+                    # Step 2: update card 0 prompt & trigger Colab GPU regeneration (overwrite=True)
+                    upd_payload = {
+                        "action": "tati_update_flashcard_deck",
+                        "deck_id": str(deck.id),
+                        "regenerate_images": True,
+                        "overwrite_images": True,
+                        "card_updates": [
+                            {
+                                "index": 0,
+                                "image_prompt": "Isometric 3D editorial illustration of glowing translucent glass document cards flowing into a luminous crystal prism, soft studio lighting, light minimalist background, no text, no letters",
+                            }
+                        ],
+                    }
+                    resp.json.return_value = {
+                        "session_id": sid,
+                        "message": {
+                            "role": "assistant",
+                            "content": f'Atualizei os prompts e coloquei as fotos na GPU! [TATI_ACTION]{_json.dumps(upd_payload)}[/TATI_ACTION]',
+                        },
+                    }
+                else:
+                    # Message 2: plain follow-up in the SAME session
+                    resp.json.return_value = {
+                        "session_id": sid,
+                        "message": {"role": "assistant", "content": "Tudo certo na mesma sessão!"},
+                    }
+                return resp
+
+            resp.status_code = 404
+            resp.text = "Not found"
+            return resp
+
+        mock_client.post.side_effect = _fake_post
+
+        with patch.dict(
+            os.environ,
+            {"HERMES_API_URL": "http://hermes.local:8642", "HERMES_API_KEY": "secret", "USE_CELERY": "true"},
+        ), patch("shared.hermes_service.httpx.Client", return_value=mock_client), \
+           patch("shared.colab_runner.ColabRunner.is_enabled", return_value=True), \
+           patch("apps.activities.tasks.generate_module_flashcard_images_colab_task.delay") as mock_colab_delay:
+            res1 = HermesAgentService.send_chat_message(
+                self.programmer,
+                "Melhore os prompts e regenere as imagens do baralho RAG System Fundamentals: Technical English",
+            )
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["active_session_id"], "api_persist_1")
+            self.assertIn("Flashcard deck updated in Tati_AI", res1["reply"])
+            mock_colab_delay.assert_called_once_with(str(deck.id), overwrite=True)
+
+            # Verify DB was actually updated with the clean 3D editorial prompt and card 1 stayed intact
+            deck.refresh_from_db()
+            self.assertIn("Isometric 3D editorial illustration", deck.flashcards[0]["image_prompt"])
+            self.assertEqual(deck.flashcards[1]["front"], "Chunking")
+
+            # Send a 2nd message in default Dashboard chat -> MUST reuse api_persist_1!
+            res2 = HermesAgentService.send_chat_message(self.programmer, "Agora liste os cards de novo")
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["active_session_id"], "api_persist_1")
+
+            # ONLY ONE session was created across Step 1 + Step 2 + Message 2!
+            self.assertEqual(created_sessions, ["api_persist_1"])
+            self.assertEqual(len(chat_post_urls), 3)
+            self.assertTrue(all("/api/sessions/api_persist_1/chat" in u for u in chat_post_urls))
+
+            # /new creates a fresh 2nd session and switches active_session_id
+            res_new = HermesAgentService.send_chat_message(self.programmer, "/new Nova Tarefa")
+            self.assertTrue(res_new["ok"])
+            self.assertEqual(res_new["active_session_id"], "api_persist_2")
+            self.assertEqual(
+                StaffIntegrationsService.get_hermes_active_session_id(self.programmer),
+                "api_persist_2",
+            )
+
+    def test_setup_tutorial_video_shared_and_notion_selected_pages_auto_subpages(self):
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+        from shared.notion_client import NotionClient
+
+        # 1. Setup Tutorial Video: embed resolution + save/upload/read/delete shared across Programmer -> Teacher Tatiana
+        yt = StaffIntegrationsService.resolve_setup_video_embed("https://youtu.be/dQw4w9WgXcQ")
+        self.assertEqual(yt["player_type"], "iframe")
+        self.assertEqual(yt["embed_url"], "https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0")
+
+        loom = StaffIntegrationsService.resolve_setup_video_embed("https://www.loom.com/share/abc123def456")
+        self.assertEqual(loom["player_type"], "iframe")
+        self.assertEqual(loom["embed_url"], "https://www.loom.com/embed/abc123def456")
+
+        with tempfile.TemporaryDirectory() as tmp_media, override_settings(MEDIA_ROOT=tmp_media):
+            # Upload local MP4 fallback (no Cloudinary)
+            with patch("apps.activities.assets_service.CloudinaryService.configure"), \
+                 patch("apps.activities.assets_service.CloudinaryService._configured", False):
+                saved = StaffIntegrationsService.upload_setup_tutorial_video(
+                    self.programmer,
+                    file_bytes=b"\x00\x00\x00\x18ftypmp42fakevideo",
+                    filename="guia_tatiana.mp4",
+                    title="Tutorial Configuração Notion",
+                    description="Passo a passo para Tatiana",
+                )
+            self.assertEqual(saved["player_type"], "video")
+            self.assertTrue(saved["video_url"].startswith("/media/setup_videos/"))
+
+            # Teacher Tatiana immediately receives Programmer's setup_video in get_public_config!
+            t_cfg = StaffIntegrationsService.get_public_config(self.teacher)
+            self.assertIsNotNone(t_cfg.get("setup_video"))
+            self.assertEqual(t_cfg["setup_video"]["title"], "Tutorial Configuração Notion")
+
+            # Delete clears it for both
+            StaffIntegrationsService.delete_setup_tutorial_video(self.programmer)
+            t_cfg_after = StaffIntegrationsService.get_public_config(self.teacher)
+            self.assertIsNone(t_cfg_after.get("setup_video"))
+
+        # 2. Notion Page Selection + Automatic Subpages Scope Enforcement
+        items = [
+            {"page_id": "aaaa1111-1111-1111-1111-111111111111", "title": "English Lessons Hub", "parent_id": ""},
+            {
+                "page_id": "aaaa2222-2222-2222-2222-222222222222",
+                "title": "A2 Grammar Subpage",
+                "parent_id": "aaaa1111-1111-1111-1111-111111111111",
+            },
+            {
+                "page_id": "aaaa3333-3333-3333-3333-333333333333",
+                "title": "Deep Nested Notes",
+                "parent_id": "aaaa2222-2222-2222-2222-222222222222",
+            },
+            {"page_id": "bbbb1111-1111-1111-1111-111111111111", "title": "Personal Finance (Unselected)", "parent_id": ""},
+        ]
+        selected_roots = ["aaaa1111-1111-1111-1111-111111111111"]
+        filtered = NotionClient.filter_items_by_selected_roots(items, selected_roots)
+        allowed_titles = [it["title"] for it in filtered]
+        self.assertIn("English Lessons Hub", allowed_titles)
+        self.assertIn("A2 Grammar Subpage", allowed_titles)
+        self.assertIn("Deep Nested Notes", allowed_titles)
+        self.assertNotIn("Personal Finance (Unselected)", allowed_titles)
+
+        # Tool executor blocks unselected page and allows automatic nested subpage
+        notion_cfg = {"pages": [{"page_id": "aaaa1111-1111-1111-1111-111111111111", "title": "English Lessons Hub", "enabled": True}]}
+        blocked = HermesTatiToolExecutor.execute(
+            user=self.teacher,
+            action_obj={"action": "notion_read_page", "page_id": "bbbb1111-1111-1111-1111-111111111111"},
+            notion_token="ntn_fake",
+            notion_cfg=notion_cfg,
+            live_items=filtered,
+        )
+        self.assertFalse(blocked["ok"])
+        self.assertIn("outside the pages selected", blocked["error"])
+
+        with patch("shared.notion_client.NotionClient.read_page_content", return_value={"ok": True, "title": "Deep Nested Notes", "text": "Content"}) as mock_read:
+            allowed_sub = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={"action": "notion_read_page", "page_id": "aaaa3333-3333-3333-3333-333333333333"},
+                notion_token="ntn_fake",
+                notion_cfg=notion_cfg,
+                live_items=filtered,
+            )
+            self.assertTrue(allowed_sub["ok"])
+            mock_read.assert_called_once()
+
+    def test_hermes_profile_401_falls_back_to_base_gateway_and_sync_writes_api_server_key(self):
+        from unittest.mock import MagicMock
+
+        # 1. sync_profile_to_hermes writes API_SERVER_KEY into profiles/<profile>/.env
+        with tempfile.TemporaryDirectory() as tmp_hermes:
+            with patch.dict(
+                os.environ,
+                {"HERMES_HOME_DIR": tmp_hermes, "HERMES_API_URL": "http://hermes.local:8642", "HERMES_API_KEY": "gw_secret_123"},
+            ):
+                sync_res = HermesAgentService.sync_profile_to_hermes(self.programmer)
+                self.assertTrue(sync_res["ok"])
+                env_file = os.path.join(tmp_hermes, "profiles", "programador", ".env")
+                with open(env_file, "r", encoding="utf-8") as f:
+                    env_txt = f.read()
+                self.assertIn("API_SERVER_KEY=gw_secret_123", env_txt)
+
+        # 2. If /p/programador/* rejects with HTTP 401 (no profile-scoped API_SERVER_KEY), fallback to base_url succeeds!
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+
+        def _fake_get(url, headers=None):
+            r = MagicMock()
+            if "/p/programador/" in url:
+                r.status_code = 401
+                r.text = '{"error":{"code":"gateway_auth_failed"}}'
+                return r
+            r.status_code = 200
+            if url.endswith("/health/detailed"):
+                r.json.return_value = {"status": "ok", "model": "gemini-3.1-flash-lite"}
+            elif url.endswith("/api/sessions"):
+                r.json.return_value = {"data": [{"id": "sess_1", "title": "Active Chat", "message_count": 2}]}
+            elif url.endswith("/api/jobs"):
+                r.json.return_value = {"jobs": []}
+            return r
+
+        mock_client.get.side_effect = _fake_get
+        with patch.dict(
+            os.environ,
+            {"HERMES_API_URL": "http://hermes.local:8642", "HERMES_API_KEY": "gw_secret_123"},
+        ), patch("shared.hermes_service.httpx.Client", return_value=mock_client):
+            st = HermesAgentService.get_status(self.programmer, force_refresh=True)
+            self.assertTrue(st["gateway_online"])
+            self.assertEqual(st["gateway_status"], "online")
+            self.assertEqual(len(st["sessions"]), 1)

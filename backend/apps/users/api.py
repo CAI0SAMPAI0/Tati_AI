@@ -282,7 +282,7 @@ def get_student_trail(request: HttpRequest):
             "phases": [],
         }
 
-    cache_key = f"user_trail_{fresh_user.username}"
+    cache_key = f"user_trail_{str(fresh_user.username).strip().lower()}"
     cached = cache.get(cache_key)
     if cached is not None and cached.get("is_unlocked_for_student", True):
         return cached

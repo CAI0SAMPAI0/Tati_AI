@@ -1260,6 +1260,19 @@ Return ONLY valid JSON with this structure:
             f"[CEFR Scheduler] Agendamento {sched.id} (Semana {current_week}/4) concluído para níveis [{levels_str}]: "
             f"{total_flashcards} flashcards e {total_sims} simulações geradas."
         )
+        # Dispara revisão autônoma de qualidade do Hermes em background (sempre preservando edições manuais)
+        if total_flashcards > 0 or total_sims > 0:
+            try:
+                from .tasks import hermes_autonomous_cefr_review_task
+
+                use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+                if use_celery:
+                    hermes_autonomous_cefr_review_task.delay(
+                        trigger="post_schedule",
+                        schedule_id=str(sched.id),
+                    )
+            except Exception as rev_err:
+                logger.debug(f"[CEFR Scheduler] Revisão autônoma Hermes adiada: {rev_err}")
         return {
             "success": True,
             "levels": executed_levels,

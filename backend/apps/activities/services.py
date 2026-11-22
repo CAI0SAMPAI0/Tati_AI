@@ -81,6 +81,15 @@ def matches_level(user_lvl: str, target_lvl: str, target_levels: list = None) ->
 class FlashcardService:
     @staticmethod
     def get_my_decks(user_level: str = "all") -> list[dict]:
+        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+
+        ver = get_cache_version("public_flashcards_ver")
+        lvl_seg = make_cache_segment(user_level, "all")
+        cache_key = f"public_flashcards_decks_v{ver}_{lvl_seg}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
         filtered = []
 
         # 1. Busca módulos que possuem flashcards
@@ -136,10 +145,19 @@ class FlashcardService:
             )
 
         filtered.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+        sync_cache_set(cache_key, filtered, ttl=300)
         return filtered
 
     @staticmethod
     def get_deck_details(deck_id: str) -> dict:
+        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+
+        ver = get_cache_version("public_flashcards_ver")
+        detail_cache_key = f"public_flashcard_deck_v{ver}_{make_cache_segment(deck_id, 'none')}"
+        cached_detail = sync_cache_get(detail_cache_key)
+        if cached_detail is not None:
+            return cached_detail
+
         if str(deck_id).startswith("cefr_fc_"):
             raw_deck_id = str(deck_id)
             force_draft = False
@@ -190,7 +208,7 @@ class FlashcardService:
                         }
                         for c in matched
                     ]
-                    return {
+                    res = {
                         "id": deck_id,
                         "title": f"CEFR {lvl}: {matched_topic}",
                         "description": f"Vocabulary deck about {matched_topic}.",
@@ -199,6 +217,8 @@ class FlashcardService:
                         "card_count": len(cards_list),
                         "lessons": [],
                     }
+                    sync_cache_set(detail_cache_key, res, ttl=300)
+                    return res
 
         # Busca módulo físico somente quando o identificador possui formato UUID.
         try:
@@ -229,7 +249,7 @@ class FlashcardService:
                     if item.get("id"):
                         card_payload["id"] = str(item["id"])
                     enhanced_fc.append(card_payload)
-            return {
+            res = {
                 "id": str(m.id),
                 "title": m.title,
                 "description": m.description,
@@ -238,6 +258,8 @@ class FlashcardService:
                 "card_count": len(enhanced_fc),
                 "lessons": [],
             }
+            sync_cache_set(detail_cache_key, res, ttl=300)
+            return res
 
         raise HttpError(404, "Deck de flashcards não encontrado.")
 
@@ -342,6 +364,15 @@ class FlashcardService:
 class VocabularyService:
     @staticmethod
     def list_vocabulary(username: str) -> dict:
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        uname_low = str(username or "").strip().lower()
+        cache_key = f"user_vocabulary_{uname_low}" if uname_low else ""
+        if cache_key:
+            cached = sync_cache_get(cache_key)
+            if isinstance(cached, dict):
+                return cached
+
         vocab = UserVocabulary.objects.filter(username=username)
         words = []
         for v in vocab:
@@ -359,12 +390,17 @@ class VocabularyService:
                     "status": status,
                 }
             )
-        return {"words": words, "total": len(words)}
+        res = {"words": words, "total": len(words)}
+        if cache_key:
+            sync_cache_set(cache_key, res, ttl=180)
+        return res
 
     @staticmethod
     def add_word(
         username: str, word: str, definition: str = "", example: str = ""
     ) -> dict:
+        from shared.cache import invalidate_user_vocabulary_cache
+
         uname = username.username if hasattr(username, "username") else str(username)
         word_clean = (word or "").strip().lower()
         if not word_clean:
@@ -378,6 +414,7 @@ class VocabularyService:
                 "example_sentence": example or "",
             },
         )
+        invalidate_user_vocabulary_cache(uname)
         return {
             "ok": True,
             "id": str(vocab.id),
@@ -1917,6 +1954,17 @@ class HubService:
     def list_materials(
         user: Optional[User], category: str = None
     ) -> list[HubMaterialOut]:
+        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+
+        ver = get_cache_version("public_hub_materials_ver")
+        uname_seg = make_cache_segment(getattr(user, "username", None) if isinstance(user, User) else None, "anon")
+        role_seg = make_cache_segment(getattr(user, "role", None) if isinstance(user, User) else None, "guest")
+        cat_seg = make_cache_segment(category, "all")
+        cache_key = f"public_hub_v{ver}_{role_seg}_{uname_seg}_{cat_seg}"
+        cached = sync_cache_get(cache_key)
+        if isinstance(cached, list):
+            return cached
+
         qs = PremiumContent.objects.filter(is_active=True)
         if category:
             qs = qs.filter(category__iexact=category)
@@ -1992,24 +2040,25 @@ class HubService:
             effective_price = p_student if is_student else p_buyer
 
             results.append(
-                HubMaterialOut(
-                    id=str(m.id),
-                    title=m.title,
-                    description=m.description or "",
-                    price=effective_price,
-                    price_students=p_student,
-                    price_buyers=p_buyer,
-                    type=m.type or "book",
-                    thumbnail_url=thumb or None,
-                    emoji=m.emoji or "📚",
-                    category=m.category or "materials",
-                    is_featured=m.is_featured,
-                    is_secure=m.is_secure,
-                    has_access=can_access_all
+                {
+                    "id": str(m.id),
+                    "title": m.title,
+                    "description": m.description or "",
+                    "price": effective_price,
+                    "price_students": p_student,
+                    "price_buyers": p_buyer,
+                    "type": m.type or "book",
+                    "thumbnail_url": thumb or None,
+                    "emoji": m.emoji or "📚",
+                    "category": m.category or "materials",
+                    "is_featured": m.is_featured,
+                    "is_secure": m.is_secure,
+                    "has_access": can_access_all
                     or (str(m.id) in purchased_ids)
                     or float(effective_price) == 0.0,
-                )
+                }
             )
+        sync_cache_set(cache_key, results, ttl=180)
         return results
 
     @staticmethod
@@ -2936,6 +2985,14 @@ class SubmissionService:
     def get_user_submissions(username: str) -> list[dict]:
         from django.db.models import Q
         from django.contrib.auth import get_user_model
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        uname_low = str(username or "").strip().lower()
+        cache_key = f"user_submissions_{uname_low}" if uname_low else ""
+        if cache_key:
+            cached = sync_cache_get(cache_key)
+            if isinstance(cached, list):
+                return cached
 
         User = get_user_model()
         user_obj = (
@@ -2962,7 +3019,7 @@ class SubmissionService:
             )
             .order_by("-created_at")
         )
-        return [
+        res = [
             {
                 "id": str(s.id),
                 "activity_id": s.metadata.get("activity_id")
@@ -2977,6 +3034,9 @@ class SubmissionService:
             }
             for s in subs
         ]
+        if cache_key:
+            sync_cache_set(cache_key, res, ttl=120)
+        return res
 
     @staticmethod
     def submit_activity(user: Optional[User], data: dict) -> dict:
@@ -3049,8 +3109,14 @@ class SubmissionService:
 
             cache.delete(f"user_goals_{username}")
             cache.delete(f"user_trail_{username}")
-            from shared.cache import invalidate_dashboard_reports_caches, invalidate_exam_caches
+            cache.delete(f"user_trail_{str(username).strip().lower()}")
+            from shared.cache import (
+                invalidate_dashboard_reports_caches,
+                invalidate_exam_caches,
+                invalidate_user_submissions_cache,
+            )
 
+            invalidate_user_submissions_cache(username)
             invalidate_dashboard_reports_caches(username)
             invalidate_exam_caches(username)
 
@@ -3157,8 +3223,14 @@ class SubmissionService:
                 pass
 
         cache.delete(f"user_trail_{username}")
-        from shared.cache import invalidate_dashboard_reports_caches, invalidate_exam_caches
+        cache.delete(f"user_trail_{str(username).strip().lower()}")
+        from shared.cache import (
+            invalidate_dashboard_reports_caches,
+            invalidate_exam_caches,
+            invalidate_user_submissions_cache,
+        )
 
+        invalidate_user_submissions_cache(username)
         invalidate_dashboard_reports_caches(username)
         invalidate_exam_caches(username)
 
@@ -3614,6 +3686,15 @@ class StudentFeedbackService:
         from shared.cache import invalidate_feedback_caches
 
         invalidate_feedback_caches(fb.student_username)
+        try:
+            from apps.notifications.websocket import notify_teacher
+
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "feedbacks", "action": "updated", "id": str(fb.id)},
+            )
+        except Exception:
+            pass
 
         # Se uma resposta foi fornecida ou atualizada, notifica o aluno via Notificação Interna, E-mail e Push
         if reply_added and fb.student_username:

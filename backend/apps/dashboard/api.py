@@ -1,7 +1,7 @@
 import json
 import os
 from typing import List, Optional, Any, Dict
-from ninja import Router, File, UploadedFile
+from ninja import Router, File, Form, UploadedFile
 from django.http import HttpRequest as DjangoHttpRequest
 from ninja.errors import HttpError
 from pydantic import BaseModel, Field
@@ -23,6 +23,13 @@ def require_staff_user(request: HttpRequest):
     user = request.auth
     if not user or not (user.is_teacher or user.is_programmer):
         raise HttpError(403, "Acesso restrito à Professora Tatiana e Administrador.")
+    return user
+
+
+def require_programmer_user(request: HttpRequest):
+    user = request.auth
+    if not user or not user.is_programmer:
+        raise HttpError(403, "Acesso restrito ao Programador / Administrador.")
     return user
 
 
@@ -573,7 +580,7 @@ def get_student_trail_admin(request: HttpRequest, username: str):
     from apps.users.learning_trails import LearningTrailService
     from apps.authentication.models import User
     
-    cache_key = f'user_trail_{username}'
+    cache_key = f"user_trail_{str(username).strip().lower()}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
@@ -1586,8 +1593,20 @@ class NotionTestInput(BaseModel):
     api_key: Optional[str] = None
 
 
+class SetupVideoUpdateInput(BaseModel):
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    video_url: str
+    enabled: Optional[bool] = True
+
+
 class HermesChatInput(BaseModel):
     message: str
+    session_id: Optional[str] = None
+
+
+class HermesSessionCreateInput(BaseModel):
+    title: Optional[str] = ""
 
 
 class PromptUpdateInput(BaseModel):
@@ -1598,7 +1617,7 @@ class PromptUpdateInput(BaseModel):
 def get_config_integrations(request: HttpRequest):
     """
     Returns the authenticated staff user's own isolated Notion + Hermes Agent config
-    (Tatiana's workspace vs Programmer's sandbox — strictly per-account).
+    (Tatiana's workspace vs Programmer's sandbox — strictly per-account, cached in Redis).
     """
     staff = require_staff_user(request)
     from shared.integrations_service import StaffIntegrationsService
@@ -1610,19 +1629,30 @@ def get_config_integrations(request: HttpRequest):
 def update_config_integrations(request: HttpRequest, payload: IntegrationsUpdateInput):
     """
     Updates ONLY the authenticated staff user's own Notion pages/keys and
-    Hermes Agent model/provider/channel configuration.
+    Hermes Agent model/provider/channel configuration and notifies open tabs via WebSocket.
     """
     staff = require_staff_user(request)
     from shared.integrations_service import StaffIntegrationsService
 
-    return StaffIntegrationsService.update_config(staff, payload.dict(exclude_unset=True))
+    res = StaffIntegrationsService.update_config(staff, payload.dict(exclude_unset=True))
+    try:
+        from apps.notifications.websocket import notify_user
+
+        notify_user(
+            staff.username,
+            "dashboard_updated",
+            {"section": "config", "action": "integrations_updated"},
+        )
+    except Exception:
+        pass
+    return res
 
 
 @dashboard_router.post("/config/integrations/notion/test", auth=auth_required)
 def test_config_notion(request: HttpRequest, payload: Optional[NotionTestInput] = None):
     """
     Tests the authenticated staff user's Notion API token live and returns
-    accessible Notion pages/databases for 1-click import.
+    accessible Notion pages/databases (with hierarchy & automatic subpage counts) for selection.
     """
     staff = require_staff_user(request)
     from shared.integrations_service import StaffIntegrationsService
@@ -1631,42 +1661,199 @@ def test_config_notion(request: HttpRequest, payload: Optional[NotionTestInput] 
     return StaffIntegrationsService.test_notion_connection(staff, override_token=override_token)
 
 
-@dashboard_router.get("/config/hermes/status", auth=auth_required)
-def get_config_hermes_status(request: HttpRequest):
+@dashboard_router.get("/config/integrations/notion/pages", auth=auth_required)
+def list_config_notion_pages(request: HttpRequest, refresh: bool = False):
     """
-    Returns live Hermes Agent status, active profile, sessions, and scheduled jobs
-    for the authenticated staff user's isolated profile.
+    Automatically fetches Notion pages/databases accessible with the user's saved Notion API key
+    so Teacher Tatiana (or Programmer) can pick which pages Hermes can use (subpages automatic).
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return StaffIntegrationsService.list_notion_pages(staff, refresh=bool(refresh))
+
+
+@dashboard_router.get("/config/setup-video", auth=auth_required)
+def get_config_setup_video(request: HttpRequest):
+    """Returns the shared setup tutorial video pinned at the top of Config."""
+    require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return {"ok": True, "setup_video": StaffIntegrationsService.get_setup_tutorial_video()}
+
+
+@dashboard_router.put("/config/setup-video", auth=auth_required)
+def update_config_setup_video(request: HttpRequest, payload: SetupVideoUpdateInput):
+    """Sets or updates the shared Config tutorial video URL/embed (Programmer/Admin only)."""
+    prog = require_programmer_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    try:
+        saved = StaffIntegrationsService.save_setup_tutorial_video(
+            prog,
+            video_url=payload.video_url,
+            title=payload.title or "",
+            description=payload.description or "",
+            enabled=True if payload.enabled is None else bool(payload.enabled),
+            source_type="link",
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+    try:
+        from apps.notifications.websocket import notify_teacher
+
+        notify_teacher("dashboard_updated", {"section": "config", "action": "setup_video_updated"})
+    except Exception:
+        pass
+    return {"ok": True, "setup_video": saved}
+
+
+@dashboard_router.post("/config/setup-video/upload", auth=auth_required)
+def upload_config_setup_video(
+    request: HttpRequest,
+    file: UploadedFile = File(...),
+    title: str = Form(""),
+    description: str = Form(""),
+):
+    """Uploads a recorded setup tutorial video (.mp4/.webm/.mov) pinned at top of Config (Programmer/Admin only)."""
+    prog = require_programmer_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    try:
+        file_bytes = file.read()
+        saved = StaffIntegrationsService.upload_setup_tutorial_video(
+            prog,
+            file_bytes=file_bytes,
+            filename=getattr(file, "name", "tutorial.mp4") or "tutorial.mp4",
+            title=title or "",
+            description=description or "",
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+    try:
+        from apps.notifications.websocket import notify_teacher
+
+        notify_teacher("dashboard_updated", {"section": "config", "action": "setup_video_updated"})
+    except Exception:
+        pass
+    return {"ok": True, "setup_video": saved}
+
+
+@dashboard_router.delete("/config/setup-video", auth=auth_required)
+def delete_config_setup_video(request: HttpRequest):
+    """Removes the shared Config setup tutorial video (Programmer/Admin only)."""
+    prog = require_programmer_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    res = StaffIntegrationsService.delete_setup_tutorial_video(prog)
+    try:
+        from apps.notifications.websocket import notify_teacher
+
+        notify_teacher("dashboard_updated", {"section": "config", "action": "setup_video_updated"})
+    except Exception:
+        pass
+    return res
+
+
+@dashboard_router.get("/config/hermes/status", auth=auth_required)
+def get_config_hermes_status(request: HttpRequest, refresh: bool = False):
+    """
+    Returns live Hermes Agent status, active profile, sessions, commands, and scheduled jobs
+    for the authenticated staff user's isolated profile (cached 45s unless refresh=true).
     """
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
 
-    return HermesAgentService.get_status(staff)
+    return HermesAgentService.get_status(staff, force_refresh=bool(refresh))
+
+
+@dashboard_router.get("/config/hermes/commands", auth=auth_required)
+def list_config_hermes_commands(request: HttpRequest):
+    """Returns Telegram-style slash commands available in Hermes Manager chat."""
+    require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    return {"commands": HermesAgentService.get_slash_commands()}
+
+
+@dashboard_router.get("/config/hermes/sessions", auth=auth_required)
+def list_config_hermes_sessions(request: HttpRequest, refresh: bool = False):
+    """Lists recent Hermes sessions for the authenticated user's profile."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    st = HermesAgentService.get_status(staff, force_refresh=bool(refresh))
+    return {"ok": True, "sessions": st.get("sessions") or [], "gateway_online": bool(st.get("gateway_online"))}
+
+
+@dashboard_router.post("/config/hermes/sessions", auth=auth_required)
+def create_config_hermes_session(request: HttpRequest, payload: Optional[HermesSessionCreateInput] = None):
+    """Starts a new clean Hermes session."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    title = payload.title if payload and payload.title else ""
+    return HermesAgentService.create_session(staff, title=title)
+
+
+@dashboard_router.get("/config/hermes/sessions/{session_id}", auth=auth_required)
+def get_config_hermes_session_detail(request: HttpRequest, session_id: str):
+    """Fetches full message transcript for a persisted Hermes session so the user can enter & continue it."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    try:
+        return HermesAgentService.get_session_detail(staff, session_id)
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@dashboard_router.delete("/config/hermes/sessions/{session_id}", auth=auth_required)
+def delete_config_hermes_session(request: HttpRequest, session_id: str):
+    """Deletes a persisted Hermes session."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    try:
+        return HermesAgentService.delete_session(staff, session_id)
+    except ValueError as e:
+        raise HttpError(400, str(e))
 
 
 @dashboard_router.post("/config/hermes/sync", auth=auth_required)
 def sync_config_hermes(request: HttpRequest):
     """
     Syncs the authenticated staff user's saved Notion pages, AI provider/model,
-    API key, and WhatsApp/Telegram settings into their isolated Hermes profile.
+    API key, and Telegram settings into their isolated Hermes profile.
     """
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
 
-    return HermesAgentService.sync_profile_to_hermes(staff)
+    res = HermesAgentService.sync_profile_to_hermes(staff)
+    try:
+        from apps.notifications.websocket import notify_user
+
+        notify_user(staff.username, "dashboard_updated", {"section": "config", "action": "hermes_synced"})
+    except Exception:
+        pass
+    return res
 
 
 @dashboard_router.post("/config/hermes/chat", auth=auth_required)
 def chat_with_hermes(request: HttpRequest, payload: HermesChatInput):
     """
-    Sends a direct command/message from the Dashboard to the authenticated user's
-    Hermes Agent profile (allowing full management of Hermes + Notion directly from
-    the Dashboard instead of WhatsApp/Telegram).
+    Sends a direct command/message (including Telegram-style /commands) from the Dashboard
+    to the authenticated user's Hermes Agent profile, optionally continuing a selected session_id.
     """
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
 
     try:
-        return HermesAgentService.send_chat_message(staff, payload.message)
+        return HermesAgentService.send_chat_message(
+            staff,
+            payload.message,
+            session_id=payload.session_id,
+        )
     except ValueError as e:
         raise HttpError(400, str(e))
 
@@ -1686,17 +1873,24 @@ def clear_hermes_chat(request: HttpRequest):
 def list_config_prompts(request: HttpRequest):
     """
     Lists all editable AI prompt Markdown files from backend/ai/prompts/
-    along with their protected {variables} metadata.
+    along with their protected {variables} metadata (cached in Redis).
     """
     require_staff_user(request)
+    from shared.cache import sync_cache_get, sync_cache_set
     from shared.prompt_manager import PromptManager
 
+    cached = sync_cache_get("dashboard_config_prompts_v1")
+    if isinstance(cached, dict):
+        return cached
+
     prompts = PromptManager.list_prompts()
-    return {
+    res = {
         "prompts_dir": PromptManager._get_prompts_dir(),
         "count": len(prompts),
         "prompts": prompts,
     }
+    sync_cache_set("dashboard_config_prompts_v1", res, ttl=600)
+    return res
 
 
 @dashboard_router.put("/config/prompts/{prompt_name}", auth=auth_required)
@@ -1706,6 +1900,7 @@ def update_config_prompt(request: HttpRequest, prompt_name: str, payload: Prompt
     (plus shared MEDIA_ROOT/ai_prompts/<name>.md for multi-replica sync).
     """
     staff = require_staff_user(request)
+    from shared.cache import invalidate_prompts_cache
     from shared.prompt_manager import PromptManager
 
     try:
@@ -1714,6 +1909,16 @@ def update_config_prompt(request: HttpRequest, prompt_name: str, payload: Prompt
             new_content=payload.content,
             updated_by=staff.username,
         )
+        invalidate_prompts_cache()
+        try:
+            from apps.notifications.websocket import notify_teacher
+
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "prompts", "action": "updated", "name": prompt_name},
+            )
+        except Exception:
+            pass
         return {"success": True, "prompt": updated}
     except FileNotFoundError as e:
         raise HttpError(404, str(e))
@@ -1729,10 +1934,21 @@ def reset_config_prompt(request: HttpRequest, prompt_name: str):
     Restores a prompt Markdown file back to its original default content.
     """
     staff = require_staff_user(request)
+    from shared.cache import invalidate_prompts_cache
     from shared.prompt_manager import PromptManager
 
     try:
         restored = PromptManager.reset_prompt(prompt_name=prompt_name, updated_by=staff.username)
+        invalidate_prompts_cache()
+        try:
+            from apps.notifications.websocket import notify_teacher
+
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "prompts", "action": "reset", "name": prompt_name},
+            )
+        except Exception:
+            pass
         return {"success": True, "prompt": restored}
     except FileNotFoundError as e:
         raise HttpError(404, str(e))

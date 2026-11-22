@@ -253,14 +253,47 @@ class NotionClient:
                 }
             )
 
+        # Build hierarchy metadata (parent breadcrumbs, subpage detection, descendant counts)
+        id_by_norm: Dict[str, Dict[str, Any]] = {}
+        for entry in parsed:
+            norm = cls.normalize_id(entry.get("page_id", ""))
+            if norm:
+                id_by_norm[norm] = entry
+
         for entry in parsed:
             pid = entry.get("parent_id")
+            pid_norm = cls.normalize_id(pid or "")
             if pid and pid in id_to_title:
                 entry["parent_title"] = id_to_title[pid]
                 if "wiki" in id_to_title[pid].lower():
                     entry["is_wiki"] = True
                     if entry["suggested_category"] == "general":
                         entry["suggested_category"] = "wiki"
+            entry["is_subpage"] = bool(pid_norm and pid_norm in id_by_norm)
+            entry["subpage_count"] = 0
+            entry["subpages_preview"] = []
+
+        # Walk ancestor chain to find root ancestor and populate descendant subpage counts/previews
+        for entry in parsed:
+            cur_parent = cls.normalize_id(entry.get("parent_id") or "")
+            visited: set[str] = {cls.normalize_id(entry.get("page_id", ""))}
+            ancestors: List[Dict[str, Any]] = []
+            while cur_parent and cur_parent in id_by_norm and cur_parent not in visited:
+                visited.add(cur_parent)
+                parent_entry = id_by_norm[cur_parent]
+                ancestors.append(parent_entry)
+                cur_parent = cls.normalize_id(parent_entry.get("parent_id") or "")
+            if ancestors:
+                entry["root_ancestor_id"] = ancestors[-1]["page_id"]
+                entry["root_ancestor_title"] = ancestors[-1]["title"]
+                for anc in ancestors:
+                    anc["subpage_count"] = int(anc.get("subpage_count") or 0) + 1
+                    prev_list = anc.setdefault("subpages_preview", [])
+                    if len(prev_list) < 8 and entry["title"] not in prev_list:
+                        prev_list.append(entry["title"])
+            else:
+                entry["root_ancestor_id"] = entry["page_id"]
+                entry["root_ancestor_title"] = entry["title"]
 
         if cache_key:
             try:
@@ -270,17 +303,297 @@ class NotionClient:
 
         return parsed
 
+    @staticmethod
+    def normalize_id(raw_id: str) -> str:
+        return re.sub(r"[^0-9a-f]", "", str(raw_id or "").strip().lower())
+
     @classmethod
-    def read_page_content(cls, token: str, page_id: str, max_blocks: int = 40) -> Dict[str, Any]:
+    def filter_items_by_selected_roots(
+        cls,
+        items: List[Dict[str, Any]],
+        selected_ids: List[str],
+    ) -> List[Dict[str, Any]]:
+        """
+        Filters Notion items to ONLY those explicitly selected by the user PLUS
+        all nested descendant subpages inside those selected pages (automatically included).
+        """
+        selected_norm = {cls.normalize_id(pid) for pid in (selected_ids or []) if cls.normalize_id(pid)}
+        if not selected_norm:
+            return list(items or [])
+
+        by_norm: Dict[str, Dict[str, Any]] = {}
+        for it in (items or []):
+            if not isinstance(it, dict):
+                continue
+            nid = cls.normalize_id(it.get("page_id", ""))
+            if nid:
+                by_norm[nid] = it
+
+        allowed: List[Dict[str, Any]] = []
+        for it in (items or []):
+            if not isinstance(it, dict):
+                continue
+            nid = cls.normalize_id(it.get("page_id", ""))
+            if not nid:
+                continue
+            if nid in selected_norm:
+                allowed.append(it)
+                continue
+            # Walk up parent_id chain to see if ANY ancestor is selected -> automatic subpage access
+            cur_parent = cls.normalize_id(it.get("parent_id") or "")
+            visited = {nid}
+            matched = False
+            while cur_parent and cur_parent not in visited:
+                if cur_parent in selected_norm:
+                    matched = True
+                    break
+                visited.add(cur_parent)
+                parent_obj = by_norm.get(cur_parent)
+                if not parent_obj:
+                    break
+                cur_parent = cls.normalize_id(parent_obj.get("parent_id") or "")
+            if matched:
+                allowed.append(it)
+
+        return allowed
+
+    @classmethod
+    def is_page_in_allowed_scope(
+        cls,
+        token: str,
+        page_id: str,
+        selected_ids: List[str],
+        live_items: Optional[List[Dict[str, Any]]] = None,
+        max_depth: int = 5,
+    ) -> bool:
+        """
+        Checks whether `page_id` is either directly selected by the user OR a nested subpage
+        inside one of their selected pages (walking up parent pointers if not cached in live_items).
+        """
+        selected_norm = {cls.normalize_id(pid) for pid in (selected_ids or []) if cls.normalize_id(pid)}
+        if not selected_norm:
+            return True
+        target_norm = cls.normalize_id(page_id)
+        if not target_norm:
+            return False
+        if target_norm in selected_norm:
+            return True
+
+        # Fast path: check in already-loaded live_items hierarchy
+        if live_items:
+            filtered = cls.filter_items_by_selected_roots(live_items, selected_ids)
+            if any(cls.normalize_id(it.get("page_id", "")) == target_norm for it in filtered):
+                return True
+
+        # Fallback: walk up Notion API parent pointers (handles deeply nested subpages not in top search)
+        if not token:
+            return False
+        headers = cls._headers(token)
+        cur_id = str(page_id or "").strip()
+        visited = {target_norm}
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                for _ in range(max_depth):
+                    res = client.get(f"{NOTION_BASE_URL}/pages/{cur_id}", headers=headers)
+                    if res.status_code != 200:
+                        res = client.get(f"{NOTION_BASE_URL}/databases/{cur_id}", headers=headers)
+                    if res.status_code != 200:
+                        return False
+                    parent = res.json().get("parent") or {}
+                    next_id = str(parent.get("page_id") or parent.get("database_id") or "").strip()
+                    next_norm = cls.normalize_id(next_id)
+                    if not next_norm or next_norm in visited:
+                        return False
+                    if next_norm in selected_norm:
+                        return True
+                    visited.add(next_norm)
+                    cur_id = next_id
+        except Exception as exc:
+            logger.debug(f"[NotionClient] Scope ancestor check failed for {page_id}: {exc}")
+        return False
+
+    @classmethod
+    def _extract_block_lines(
+        cls,
+        client: httpx.Client,
+        headers: Dict[str, str],
+        block_id: str,
+        max_blocks: int = 50,
+        child_pages: Optional[List[Dict[str, str]]] = None,
+        nest_depth: int = 0,
+    ) -> List[str]:
+        """Reads block children (including nested toggles/callouts/columns up to depth 1)."""
+        lines: List[str] = []
+        blocks_res = client.get(
+            f"{NOTION_BASE_URL}/blocks/{block_id}/children",
+            headers=headers,
+            params={"page_size": min(100, max_blocks)},
+        )
+        if blocks_res.status_code != 200:
+            return lines
+
+        for blk in blocks_res.json().get("results") or []:
+            btype = blk.get("type") or ""
+            bdata = blk.get(btype) if isinstance(blk.get(btype), dict) else {}
+            if btype == "child_page":
+                cp_title = bdata.get("title") or "Untitled subpage"
+                cp_id = str(blk.get("id") or "")
+                if child_pages is not None and cp_id:
+                    child_pages.append({"id": cp_id, "title": cp_title, "type": "page"})
+                lines.append(f"[Subpage] {cp_title} (id: {cp_id})")
+            elif btype == "child_database":
+                cd_title = bdata.get("title") or "Untitled database"
+                cd_id = str(blk.get("id") or "")
+                if child_pages is not None and cd_id:
+                    child_pages.append({"id": cd_id, "title": cd_title, "type": "database"})
+                lines.append(f"[Sub-Database] {cd_title} (id: {cd_id})")
+            elif btype == "link_to_page":
+                linked_id = str(bdata.get("page_id") or bdata.get("database_id") or "")
+                if linked_id:
+                    if child_pages is not None:
+                        child_pages.append({"id": linked_id, "title": f"Linked Page ({linked_id[:8]})", "type": "page"})
+                    lines.append(f"[Linked Page] (id: {linked_id})")
+            elif "rich_text" in bdata:
+                txt = _rich_text_to_plain(bdata.get("rich_text"))
+                if txt:
+                    prefix = (
+                        "# " if btype == "heading_1"
+                        else ("## " if btype == "heading_2"
+                        else ("### " if btype == "heading_3"
+                        else ("- " if btype in ("bulleted_list_item", "to_do") else "")))
+                    )
+                    lines.append(f"{prefix}{txt}")
+
+            # Recurse into layout/container blocks (toggle, callout, column_list, column, synced_block)
+            if (
+                nest_depth < 1
+                and blk.get("has_children")
+                and btype in ("toggle", "callout", "column_list", "column", "synced_block", "bulleted_list_item", "numbered_list_item")
+                and len(lines) < max_blocks
+            ):
+                nested = cls._extract_block_lines(
+                    client,
+                    headers,
+                    str(blk.get("id") or ""),
+                    max_blocks=min(20, max_blocks - len(lines)),
+                    child_pages=child_pages,
+                    nest_depth=nest_depth + 1,
+                )
+                lines.extend(nested)
+        return lines
+
+    @classmethod
+    def list_subpages(
+        cls,
+        token: str,
+        page_id: str,
+        max_depth: int = 2,
+        max_pages: int = 30,
+    ) -> Dict[str, Any]:
+        """
+        Lists nested subpages and child databases inside a Notion page or Wiki
+        (up to `max_depth` levels deep), combining direct child blocks and database rows.
+        """
+        headers = cls._headers(token)
+        clean_id = (page_id or "").strip()
+        if not clean_id:
+            return {"ok": False, "error": "Missing page_id.", "subpages": []}
+
+        subpages: List[Dict[str, Any]] = []
+        seen_ids: set[str] = {clean_id}
+        root_title = ""
+
+        def _walk(client: httpx.Client, current_id: str, path_prefix: str, depth: int) -> None:
+            if depth > max_depth or len(subpages) >= max_pages:
+                return
+            found_children: List[Dict[str, str]] = []
+            cls._extract_block_lines(
+                client,
+                headers,
+                current_id,
+                max_blocks=80,
+                child_pages=found_children,
+                nest_depth=0,
+            )
+            # Also handle databases whose rows are child pages
+            if not found_children:
+                q_res = client.post(
+                    f"{NOTION_BASE_URL}/databases/{current_id}/query",
+                    headers=headers,
+                    json={"page_size": min(25, max_pages)},
+                )
+                if q_res.status_code == 200:
+                    for row in q_res.json().get("results") or []:
+                        rid = str(row.get("id") or "")
+                        if rid:
+                            found_children.append(
+                                {"id": rid, "title": extract_notion_title(row), "type": "page"}
+                            )
+
+            for ch in found_children:
+                if len(subpages) >= max_pages:
+                    break
+                cid = ch.get("id", "")
+                if not cid or cid in seen_ids:
+                    continue
+                seen_ids.add(cid)
+                ctitle = ch.get("title") or "Untitled subpage"
+                full_path = f"{path_prefix} › {ctitle}" if path_prefix else ctitle
+                subpages.append(
+                    {
+                        "page_id": cid,
+                        "title": ctitle,
+                        "type": ch.get("type", "page"),
+                        "depth": depth,
+                        "path": full_path,
+                    }
+                )
+                if depth < max_depth and ch.get("type", "page") == "page":
+                    _walk(client, cid, full_path, depth + 1)
+
+        with httpx.Client(timeout=18.0) as client:
+            meta_res = client.get(f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers)
+            if meta_res.status_code == 200:
+                root_title = extract_notion_title(meta_res.json())
+            else:
+                db_res = client.get(f"{NOTION_BASE_URL}/databases/{clean_id}", headers=headers)
+                if db_res.status_code == 200:
+                    root_title = extract_notion_title(db_res.json())
+                else:
+                    return {
+                        "ok": False,
+                        "error": f"Could not access Notion page {clean_id} (status {meta_res.status_code}).",
+                        "subpages": [],
+                    }
+            _walk(client, clean_id, root_title, depth=1)
+
+        return {
+            "ok": True,
+            "page_id": clean_id,
+            "title": root_title,
+            "count": len(subpages),
+            "subpages": subpages,
+        }
+
+    @classmethod
+    def read_page_content(
+        cls,
+        token: str,
+        page_id: str,
+        max_blocks: int = 50,
+        include_subpages: bool = False,
+        max_subpages: int = 5,
+    ) -> Dict[str, Any]:
         """
         Reads title, metadata, text blocks, and child pages/databases of a Notion page or Wiki.
+        When `include_subpages=True`, also reads text excerpts from up to `max_subpages` child pages.
         """
         headers = cls._headers(token)
         clean_id = (page_id or "").strip()
         if not clean_id:
             return {"ok": False, "error": "Missing page_id."}
 
-        with httpx.Client(timeout=15.0) as client:
+        with httpx.Client(timeout=20.0) as client:
             meta_res = client.get(f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers)
             title = ""
             url = ""
@@ -294,16 +607,25 @@ class NotionClient:
                     db_meta = db_res.json()
                     title = extract_notion_title(db_meta)
                     url = db_meta.get("url", "")
-                    # Query up to 15 rows of the database
+                    # Query up to 20 rows of the database
                     q_res = client.post(
                         f"{NOTION_BASE_URL}/databases/{clean_id}/query",
                         headers=headers,
-                        json={"page_size": 15},
+                        json={"page_size": 20},
                     )
                     rows = []
                     if q_res.status_code == 200:
                         for row in q_res.json().get("results") or []:
                             rows.append({"id": row.get("id"), "title": extract_notion_title(row), "url": row.get("url", "")})
+                    text_parts = [f"- {r['title']} (id: {r['id']})" for r in rows]
+                    if include_subpages and rows:
+                        for row in rows[: max(1, min(max_subpages, 6))]:
+                            sub_lines = cls._extract_block_lines(client, headers, str(row["id"]), max_blocks=20)
+                            if sub_lines:
+                                text_parts.append(f"\n### Subpage: {row['title']}\n" + "\n".join(sub_lines)[:700])
+                    full_db_text = "\n".join(text_parts).strip()
+                    if len(full_db_text) > 4500:
+                        full_db_text = full_db_text[:4497] + "..."
                     return {
                         "ok": True,
                         "type": "database",
@@ -311,41 +633,58 @@ class NotionClient:
                         "title": title,
                         "url": url,
                         "rows": rows,
-                        "text": "\n".join(f"- {r['title']} (id: {r['id']})" for r in rows) or "(Empty database)",
+                        "child_pages": [{"id": str(r["id"]), "title": r["title"], "type": "page"} for r in rows],
+                        "text": full_db_text or "(Empty database)",
                     }
                 return {
                     "ok": False,
                     "error": f"Could not access Notion item {clean_id} (status {meta_res.status_code}).",
                 }
 
-            blocks_res = client.get(
-                f"{NOTION_BASE_URL}/blocks/{clean_id}/children",
-                headers=headers,
-                params={"page_size": max_blocks},
-            )
-            lines: List[str] = []
             child_pages: List[Dict[str, str]] = []
-            if blocks_res.status_code == 200:
-                for blk in blocks_res.json().get("results") or []:
-                    btype = blk.get("type") or ""
-                    bdata = blk.get(btype) if isinstance(blk.get(btype), dict) else {}
-                    if btype == "child_page":
-                        cp_title = bdata.get("title") or "Untitled subpage"
-                        child_pages.append({"id": blk.get("id", ""), "title": cp_title})
-                        lines.append(f"[Subpage] {cp_title} (id: {blk.get('id', '')})")
-                    elif btype == "child_database":
-                        cd_title = bdata.get("title") or "Untitled database"
-                        child_pages.append({"id": blk.get("id", ""), "title": cd_title})
-                        lines.append(f"[Sub-Database] {cd_title} (id: {blk.get('id', '')})")
-                    elif "rich_text" in bdata:
-                        txt = _rich_text_to_plain(bdata.get("rich_text"))
-                        if txt:
-                            prefix = "# " if btype == "heading_1" else ("## " if btype == "heading_2" else ("### " if btype == "heading_3" else ("- " if btype == "bulleted_list_item" else "")))
-                            lines.append(f"{prefix}{txt}")
+            lines = cls._extract_block_lines(
+                client,
+                headers,
+                clean_id,
+                max_blocks=max_blocks,
+                child_pages=child_pages,
+                nest_depth=0,
+            )
+
+            subpages_read = 0
+            if include_subpages and child_pages:
+                for cp in child_pages[: max(1, min(max_subpages, 6))]:
+                    cp_id = cp.get("id", "")
+                    if not cp_id:
+                        continue
+                    nested_children: List[Dict[str, str]] = []
+                    if cp.get("type") == "database":
+                        q_res = client.post(
+                            f"{NOTION_BASE_URL}/databases/{cp_id}/query",
+                            headers=headers,
+                            json={"page_size": 10},
+                        )
+                        if q_res.status_code == 200:
+                            sub_rows = [extract_notion_title(r) for r in (q_res.json().get("results") or [])]
+                            if sub_rows:
+                                lines.append(f"\n### Sub-Database: {cp['title']}\n" + "\n".join(f"- {sr}" for sr in sub_rows))
+                                subpages_read += 1
+                    else:
+                        sub_lines = cls._extract_block_lines(
+                            client,
+                            headers,
+                            cp_id,
+                            max_blocks=25,
+                            child_pages=nested_children,
+                            nest_depth=0,
+                        )
+                        if sub_lines:
+                            lines.append(f"\n### Subpage: {cp['title']} (id: {cp_id})\n" + "\n".join(sub_lines)[:800])
+                            subpages_read += 1
 
             full_text = "\n".join(lines).strip()
-            if len(full_text) > 3500:
-                full_text = full_text[:3497] + "..."
+            if len(full_text) > 4500:
+                full_text = full_text[:4497] + "..."
 
             return {
                 "ok": True,
@@ -354,6 +693,7 @@ class NotionClient:
                 "title": title,
                 "url": url,
                 "child_pages": child_pages,
+                "subpages_read": subpages_read,
                 "text": full_text or "(Page currently has no text blocks)",
             }
 

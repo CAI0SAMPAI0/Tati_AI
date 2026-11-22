@@ -329,6 +329,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.activities.tasks.run_cefr_schedules_task",
         "schedule": 900.0,  # A cada 15 minutos checa e executa agendamentos CEFR
     },
+    "hermes-autonomous-cefr-review-every-30-mins": {
+        "task": "apps.activities.tasks.hermes_autonomous_cefr_review_task",
+        "schedule": 1800.0,  # A cada 30 minutos Hermes audita e melhora materiais CEFR (respeitando edições manuais)
+    },
     "warmup-waha-17h50": {
         "task": "apps.notifications.tasks.warmup_waha_session_task",
         "schedule": crontab(hour=17, minute=50),  # 17:50 Horário de Brasília (aquece WAHA)

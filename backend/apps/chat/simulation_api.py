@@ -185,10 +185,17 @@ async def list_scenarios(request: HttpRequest, level: Optional[str] = None):
     """
 
     def _fetch():
+        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+
         user = request.auth if isinstance(request.auth, User) else None
         effective_level = (
             (level or (user.level if user else "A1") or "A1").strip().upper()
         )
+        ver = get_cache_version("public_simulations_ver")
+        cache_key = f"public_simulations_v{ver}_{make_cache_segment(effective_level, 'all')}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
 
         scenarios = []
 
@@ -243,6 +250,7 @@ async def list_scenarios(request: HttpRequest, level: Optional[str] = None):
                     }
                 )
 
+        sync_cache_set(cache_key, scenarios, ttl=300)
         return scenarios
 
     return await sync_to_async(_fetch)()

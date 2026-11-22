@@ -16,6 +16,7 @@ import { apiGet, apiPatch } from '@/api/client';
 import { formatDateTime } from '@/utils';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 interface FeedbackItem {
   id: string;
@@ -42,22 +43,37 @@ const replyingToId = ref<string | null>(null);
 const replyDrafts = ref<Record<string, string>>({});
 const isSavingReply = ref<Record<string, boolean>>({});
 
-async function loadFeedbacks() {
-  isLoading.value = true;
+const CACHE_FEEDBACKS_KEY = 'dashboard:feedbacks';
+
+function hydrateFeedbacks(rawList: any[]) {
+  feedbacks.value = rawList.map((f: any) => ({
+    ...f,
+    username: f.student_username || f.username || 'student',
+    is_resolved: f.status === 'resolved' || Boolean(f.is_resolved),
+  }));
+  // Pre-popula rascunhos de resposta da professora
+  for (const item of feedbacks.value) {
+    if (item.teacher_reply && !replyDrafts.value[item.id]) {
+      replyDrafts.value[item.id] = item.teacher_reply;
+    }
+  }
+}
+
+async function loadFeedbacks(silent = false) {
+  if (!silent) {
+    const cached = peekActivityCache<any[]>(CACHE_FEEDBACKS_KEY);
+    if (cached) {
+      hydrateFeedbacks(cached);
+      isLoading.value = false;
+    } else {
+      isLoading.value = true;
+    }
+  }
   try {
     const res = await apiGet<any>('/dashboard/feedbacks');
     const rawList = Array.isArray(res) ? res : res?.data || [];
-    feedbacks.value = rawList.map((f: any) => ({
-      ...f,
-      username: f.student_username || f.username || 'student',
-      is_resolved: f.status === 'resolved' || Boolean(f.is_resolved),
-    }));
-    // Pre-popula rascunhos de resposta da professora
-    for (const item of feedbacks.value) {
-      if (item.teacher_reply && !replyDrafts.value[item.id]) {
-        replyDrafts.value[item.id] = item.teacher_reply;
-      }
-    }
+    setActivityCache(CACHE_FEEDBACKS_KEY, rawList, TTL_1_DAY_MS);
+    hydrateFeedbacks(rawList);
   } catch (err) {
     console.error('Error loading feedbacks:', err);
   } finally {
@@ -73,6 +89,7 @@ async function toggleResolved(item: FeedbackItem) {
     });
     item.is_resolved = !item.is_resolved;
     item.status = nextStatus;
+    setActivityCache(CACHE_FEEDBACKS_KEY, feedbacks.value, TTL_1_DAY_MS);
     toast.success(item.is_resolved ? 'Feedback marcado como resolvido.' : 'Feedback reaberto.');
   } catch (err) {
     console.error('Error updating feedback status:', err);
@@ -88,6 +105,7 @@ async function handleSaveTeacherReply(item: FeedbackItem) {
       teacher_reply: draft,
     });
     item.teacher_reply = draft;
+    setActivityCache(CACHE_FEEDBACKS_KEY, feedbacks.value, TTL_1_DAY_MS);
     toast.success('Resposta da Tatiana salva com sucesso!');
     replyingToId.value = null;
   } catch (err) {
@@ -117,8 +135,11 @@ function getAreaBadgeClass(area?: string) {
   }
 }
 
-function handleFeedbackWs() {
-  loadFeedbacks();
+function handleFeedbackWs(event?: any) {
+  const sec = event?.detail?.section;
+  if (!sec || sec === 'feedbacks') {
+    loadFeedbacks(true);
+  }
 }
 
 onMounted(() => {
@@ -148,7 +169,7 @@ onUnmounted(() => {
 
       <button
         type="button"
-        @click="loadFeedbacks"
+        @click="loadFeedbacks(false)"
         :disabled="isLoading"
         class="px-3 py-1.5 rounded-xl border border-border bg-surface hover:bg-surface-hover text-xs font-bold text-text transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
       >

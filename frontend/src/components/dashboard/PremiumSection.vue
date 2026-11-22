@@ -19,6 +19,7 @@ import {
 import { apiGet, apiPost, apiPut, apiDelete, apiUpload } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
 import { useToast } from '@/composables/useToast';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import DialogModal from '@/components/ui/DialogModal.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
@@ -64,11 +65,22 @@ const editingContent = ref<PremiumContent | null>(null);
 const formData = ref<Partial<PremiumContent>>({ ...EMPTY_FORM });
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
-async function loadContents() {
-  isLoading.value = true;
+const CACHE_PREMIUM_KEY = 'dashboard:admin_premium';
+
+async function loadContents(silent = false) {
+  if (!silent) {
+    const cached = peekActivityCache<PremiumContent[]>(CACHE_PREMIUM_KEY);
+    if (cached) {
+      contents.value = cached;
+      isLoading.value = false;
+    } else {
+      isLoading.value = true;
+    }
+  }
   try {
     const data = await apiGet<PremiumContent[]>(ENDPOINTS.ADMIN_PREMIUM);
     contents.value = data || [];
+    setActivityCache(CACHE_PREMIUM_KEY, contents.value, TTL_1_DAY_MS);
   } catch (err) {
     console.error('Error fetching admin premium items:', err);
   } finally {
@@ -159,7 +171,7 @@ async function handleToggleActive(item: PremiumContent) {
 function handlePremiumWs(event?: any) {
   const sec = event?.detail?.section;
   if (!sec || sec === 'premium') {
-    loadContents();
+    loadContents(true);
   }
 }
 

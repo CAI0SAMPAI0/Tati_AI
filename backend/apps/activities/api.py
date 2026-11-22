@@ -253,19 +253,27 @@ def get_games(request: HttpRequest):
     """
     Lista jogos educativos interativos (Wordwall).
     """
+    from shared.cache import sync_cache_get, sync_cache_set
+
+    cached = sync_cache_get("public_games_list_v1")
+    if cached is not None:
+        return cached
+
     qs = Game.objects.filter(is_published=True).only(
         "id", "title", "description", "wordwall_url", "levels"
     )
-    return [
-        GameOut(
-            id=g.id,
-            title=g.title,
-            description=g.description or "",
-            wordwall_url=g.wordwall_url,
-            levels=([l for l in (g.levels or []) if l and str(l).strip().lower() != "all"] or ["all"]),
-        )
+    res = [
+        {
+            "id": str(g.id),
+            "title": g.title,
+            "description": g.description or "",
+            "wordwall_url": g.wordwall_url,
+            "levels": ([l for l in (g.levels or []) if l and str(l).strip().lower() != "all"] or ["all"]),
+        }
         for g in qs
     ]
+    sync_cache_set("public_games_list_v1", res, ttl=300)
+    return res
 
 
 @activities_router.get("/news", response=List[NewsOut], auth=auth_optional)
@@ -273,20 +281,28 @@ def get_news(request: HttpRequest):
     """
     Lista notícias em inglês graduadas por nível CEFR.
     """
+    from shared.cache import sync_cache_get, sync_cache_set
+
+    cached = sync_cache_get("public_news_list_v1")
+    if cached is not None:
+        return cached
+
     qs = NewsItem.objects.filter(is_published=True).only(
         "id", "title", "url", "description", "levels", "thumbnail_url"
     )
-    return [
-        NewsOut(
-            id=n.id,
-            title=n.title,
-            url=n.url,
-            description=n.description or "",
-            levels=([l for l in (n.levels or []) if l and str(l).strip().lower() != "all"] or ["all"]),
-            thumbnail_url=n.thumbnail_url,
-        )
+    res = [
+        {
+            "id": str(n.id),
+            "title": n.title,
+            "url": n.url,
+            "description": n.description or "",
+            "levels": ([l for l in (n.levels or []) if l and str(l).strip().lower() != "all"] or ["all"]),
+            "thumbnail_url": n.thumbnail_url,
+        }
         for n in qs
     ]
+    sync_cache_set("public_news_list_v1", res, ttl=300)
+    return res
 
 
 #    SUBMISSÕES DE ATIVIDADES                                           
@@ -1351,9 +1367,14 @@ def list_admin_premium(request: HttpRequest):
     """
     require_teacher(request.auth)
     from .models import PremiumContent
+    from shared.cache import sync_cache_get, sync_cache_set
+
+    cached = sync_cache_get("admin_premium_list_v1")
+    if cached is not None:
+        return cached
 
     materials = PremiumContent.objects.all().order_by("-created_at")
-    return [
+    res = [
         {
             "id": str(m.id),
             "title": m.title,
@@ -1372,6 +1393,8 @@ def list_admin_premium(request: HttpRequest):
         }
         for m in materials
     ]
+    sync_cache_set("admin_premium_list_v1", res, ttl=300)
+    return res
 
 
 @admin_premium_router.post("/upload", auth=auth_required)
@@ -1483,6 +1506,9 @@ def create_admin_premium(request: HttpRequest, payload: AdminPremiumIn):
     if has_source:
         _enqueue_hub_material_sync(str(m.id), force=True)
 
+    from apps.dashboard.services import _notify_dashboard_section
+
+    _notify_dashboard_section("premium", "created", {"id": str(m.id)})
     return {
         "success": True,
         "id": str(m.id),
@@ -1511,6 +1537,9 @@ def update_admin_premium(
     if m.content_source and m.content_source.startswith("http") and m.content_source != previous_source:
         _enqueue_hub_material_sync(str(m.id), force=True)
 
+    from apps.dashboard.services import _notify_dashboard_section
+
+    _notify_dashboard_section("premium", "updated", {"id": str(m.id)})
     return {
         "success": True,
         "id": str(m.id),
@@ -1527,6 +1556,9 @@ def delete_admin_premium(request: HttpRequest, content_id: str):
     m = PremiumContent.objects.filter(id=content_id).first()
     if m:
         m.delete()
+        from apps.dashboard.services import _notify_dashboard_section
+
+        _notify_dashboard_section("premium", "deleted", {"id": content_id})
         return {"success": True, "deleted": content_id}
     raise HttpError(404, "Material não encontrado.")
 
@@ -1714,9 +1746,14 @@ def get_cefr_references(request: HttpRequest):
 @cefr_admin_router.get("/schedules", auth=auth_optional)
 def get_cefr_schedules(request: HttpRequest):
     from .models import CEFRSchedule
+    from shared.cache import sync_cache_get, sync_cache_set
+
+    cached = sync_cache_get("cefr_admin_schedules_v1")
+    if cached is not None:
+        return cached
 
     schedules = list(CEFRSchedule.objects.all())
-    return {
+    res = {
         "success": True,
         "schedules": [
             {
@@ -1733,6 +1770,8 @@ def get_cefr_schedules(request: HttpRequest):
             for s in schedules
         ],
     }
+    sync_cache_set("cefr_admin_schedules_v1", res, ttl=300)
+    return res
 
 
 class CEFRScheduleSchema(BaseModel):
@@ -1783,6 +1822,7 @@ def create_cefr_schedule(request: HttpRequest, payload: CEFRScheduleSchema):
         reference_ids=payload.reference_ids or [],
         topic_plan=payload.topic_plan or [],
     )
+    _broadcast_cefr_content_updated("schedule_created", {"schedule_id": str(s.id)})
     return {"success": True, "data": {"id": str(s.id)}}
 
 
@@ -1806,6 +1846,7 @@ def update_cefr_schedule(
     if payload.topic_plan is not None:
         s.topic_plan = payload.topic_plan
     s.save()
+    _broadcast_cefr_content_updated("schedule_updated", {"schedule_id": str(s.id)})
     return {"success": True, "data": {"id": str(s.id)}}
 
 
@@ -1817,6 +1858,7 @@ def delete_cefr_schedule(request: HttpRequest, schedule_id: str):
     s = CEFRSchedule.objects.filter(id=schedule_id).first()
     if s:
         s.delete()
+        _broadcast_cefr_content_updated("schedule_deleted", {"schedule_id": schedule_id})
         return {"success": True, "message": "Schedule deleted successfully."}
     raise HttpError(404, "Agendamento não encontrado.")
 
@@ -2656,6 +2698,19 @@ def save_flashcard_group(request: HttpRequest, body: CEFRFlashcardGroupSaveSchem
                 f"[CEFR Admin] Erro ao notificar alunos de flashcards: {exc}"
             )
 
+    # Marca o grupo e os cards como editados manualmente para que o Hermes autônomo nunca sobrescreva
+    try:
+        from shared.hermes_autonomous_reviewer import ManualEditTracker
+
+        ManualEditTracker.mark_cefr_flashcard_group_manual(
+            level=body.new_level.upper(),
+            topic=body.new_topic,
+            edited_by=getattr(request.auth, "username", "staff"),
+            card_ids=inserted,
+        )
+    except Exception:
+        pass
+
     _broadcast_cefr_content_updated("flashcard_group_saved", {"topic": body.new_topic, "level": body.new_level.upper()})
     return {"success": True, "inserted": len(inserted)}
 
@@ -2685,6 +2740,10 @@ def update_single_cefr_flashcard(
         except Exception:
             data = {}
 
+    content_edited = any(
+        k in data and data[k] is not None
+        for k in ("front", "back", "image_url", "topic", "level", "explanation", "options")
+    )
     if "is_published" in data and data["is_published"] is not None:
         fc.is_published = bool(data["is_published"])
     if "front" in data and str(data["front"] or "").strip():
@@ -2698,6 +2757,18 @@ def update_single_cefr_flashcard(
     if "level" in data and str(data["level"] or "").strip():
         fc.level = str(data["level"]).strip().upper()
     fc.save()
+    if content_edited:
+        try:
+            from shared.hermes_autonomous_reviewer import ManualEditTracker
+
+            ManualEditTracker.mark_manual_edit(
+                "cefr_flashcard",
+                str(fc.id),
+                edited_by=getattr(request.auth, "username", "staff"),
+                note="Manual card update in CEFR curator",
+            )
+        except Exception:
+            pass
     _broadcast_cefr_content_updated("flashcard_updated", {"id": str(fc.id), "is_published": fc.is_published})
     return {"success": True, "id": str(fc.id), "is_published": fc.is_published}
 
@@ -2728,6 +2799,9 @@ def update_cefr_simulation(request: HttpRequest, sim_id: str, payload: dict):
     if not cs:
         raise HttpError(404, "Simulação não encontrada.")
     was_published = cs.is_published
+    sim_content_edited = any(
+        k in payload for k in ("level", "difficulty", "topic", "name", "scenario", "description", "goal", "roles")
+    )
     if "level" in payload:
         cs.level = str(payload["level"]).strip().upper()
     if "difficulty" in payload:
@@ -2740,7 +2814,23 @@ def update_cefr_simulation(request: HttpRequest, sim_id: str, payload: dict):
         cs.goal = payload["goal"]
     if "is_published" in payload:
         cs.is_published = payload["is_published"]
+    if sim_content_edited:
+        roles_dict = dict(cs.roles) if isinstance(cs.roles, dict) else {}
+        roles_dict["_manual_edit"] = True
+        cs.roles = roles_dict
     cs.save()
+    if sim_content_edited:
+        try:
+            from shared.hermes_autonomous_reviewer import ManualEditTracker
+
+            ManualEditTracker.mark_manual_edit(
+                "cefr_simulation",
+                str(cs.id),
+                edited_by=getattr(request.auth, "username", "staff"),
+                note="Manual simulation update in CEFR curator",
+            )
+        except Exception:
+            pass
 
     if cs.is_published and not was_published:
         try:

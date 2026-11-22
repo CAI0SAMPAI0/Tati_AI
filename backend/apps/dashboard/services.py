@@ -539,10 +539,13 @@ class DashboardService:
                 r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())
             ).strip("_")
 
+        from apps.activities.tasks import get_module_colab_img_status
+
         decks = []
         modules = Module.objects.all()
         for m in modules:
             fc = m.flashcards if isinstance(m.flashcards, list) else []
+            colab_st = get_module_colab_img_status(str(m.id)) or {}
             decks.append(
                 {
                     "id": str(m.id),
@@ -555,6 +558,7 @@ class DashboardService:
                     "flashcards": fc,
                     "is_published": m.is_published,
                     "is_cefr": False,
+                    "colab_images_status": colab_st.get("status") or "",
                     "created_at": "",
                 }
             )
@@ -752,6 +756,19 @@ class DashboardService:
                         )
                     except Exception as exc:
                         logger.warning(f"[Dashboard] Erro ao notificar alunos: {exc}")
+
+                if isinstance(incoming_cards, list) and len(incoming_cards) > 0:
+                    try:
+                        from shared.hermes_autonomous_reviewer import ManualEditTracker
+
+                        ManualEditTracker.mark_cefr_flashcard_group_manual(
+                            level=target_level,
+                            topic=target_topic,
+                            edited_by="dashboard_editor",
+                            card_ids=[str(c.id) for c in new_cards],
+                        )
+                    except Exception:
+                        pass
 
                 _notify_dashboard_section("flashcards", "updated", {"id": deck_id})
                 return {

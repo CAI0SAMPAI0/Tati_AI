@@ -1,6 +1,8 @@
 import base64
 import hashlib
+import json
 import logging
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -119,10 +121,13 @@ class StaffIntegrationsService:
 
     @classmethod
     def _save_raw_store(cls, user, store: Dict[str, Any]) -> None:
+        from shared.cache import invalidate_staff_config_cache
+
         prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
         prof[cls.PROFILE_KEY] = store
         user.profile = prof
         user.save(update_fields=["profile"])
+        invalidate_staff_config_cache(getattr(user, "username", None))
 
     @classmethod
     def get_account_scope(cls, user) -> Dict[str, str]:
@@ -180,12 +185,363 @@ class StaffIntegrationsService:
         return cleaned
 
     @classmethod
-    def get_public_config(cls, user) -> Dict[str, Any]:
+    def get_selected_notion_page_ids(cls, notion_cfg: Optional[Dict[str, Any]]) -> List[str]:
+        """Returns selected/enabled Notion root page/database IDs chosen by the user."""
+        if not isinstance(notion_cfg, dict):
+            return []
+        ids: List[str] = []
+        seen: set[str] = set()
+        for p in (notion_cfg.get("pages") or []):
+            if not isinstance(p, dict):
+                continue
+            if p.get("enabled") is False:
+                continue
+            pid = extract_notion_id(str(p.get("page_id") or p.get("url") or ""))
+            norm = re.sub(r"[^0-9a-f]", "", pid.lower())
+            if pid and norm and norm not in seen:
+                seen.add(norm)
+                ids.append(pid)
+        return ids
+
+    # ------------------------------------------------------------------
+    # SHARED SETUP TUTORIAL VIDEO (PROGRAMMER UPLOADS/EDITS -> TATIANA WATCHES)
+    # ------------------------------------------------------------------
+
+    SETUP_VIDEO_CACHE_KEY = "dashboard_setup_tutorial_video_v1"
+    ALLOWED_VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".m4v", ".ogg")
+    MAX_VIDEO_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB
+
+    @staticmethod
+    def _setup_video_json_path() -> str:
+        media_root = str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
+        return os.path.join(media_root, "config", "setup_tutorial_video.json")
+
+    @staticmethod
+    def resolve_setup_video_embed(raw_url: str) -> Dict[str, str]:
+        """
+        Normalizes a video URL (uploaded MP4/WebM/Cloudinary, YouTube, Loom, Vimeo, Google Drive)
+        into player_type ('video' or 'iframe'), embed_url, and provider label.
+        """
+        url = str(raw_url or "").strip()
+        if not url:
+            return {"video_url": "", "embed_url": "", "player_type": "video", "provider": "none"}
+
+        low = url.lower()
+        # Direct video file or Cloudinary video asset
+        path_part = low.split("?", 1)[0].split("#", 1)[0]
+        if (
+            path_part.endswith((".mp4", ".webm", ".mov", ".m4v", ".ogg"))
+            or "/video/upload/" in low
+            or "/media/setup_videos/" in low
+        ):
+            return {"video_url": url, "embed_url": url, "player_type": "video", "provider": "direct"}
+
+        # YouTube (watch?v=, youtu.be/, shorts/, embed/)
+        yt = re.search(
+            r"(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+            url,
+        )
+        if yt:
+            vid = yt.group(1)
+            return {
+                "video_url": url,
+                "embed_url": f"https://www.youtube.com/embed/{vid}?rel=0",
+                "player_type": "iframe",
+                "provider": "youtube",
+            }
+
+        # Loom
+        loom = re.search(r"loom\.com/(?:share|embed)/([A-Za-z0-9]+)", url)
+        if loom:
+            vid = loom.group(1)
+            return {
+                "video_url": url,
+                "embed_url": f"https://www.loom.com/embed/{vid}",
+                "player_type": "iframe",
+                "provider": "loom",
+            }
+
+        # Vimeo
+        vimeo = re.search(r"vimeo\.com/(?:video/)?(\d+)", url)
+        if vimeo:
+            vid = vimeo.group(1)
+            return {
+                "video_url": url,
+                "embed_url": f"https://player.vimeo.com/video/{vid}",
+                "player_type": "iframe",
+                "provider": "vimeo",
+            }
+
+        # Google Drive
+        gdrive = re.search(r"drive\.google\.com/file/d/([A-Za-z0-9_-]+)", url)
+        if gdrive:
+            vid = gdrive.group(1)
+            return {
+                "video_url": url,
+                "embed_url": f"https://drive.google.com/file/d/{vid}/preview",
+                "player_type": "iframe",
+                "provider": "google_drive",
+            }
+
+        return {"video_url": url, "embed_url": url, "player_type": "iframe", "provider": "embed"}
+
+    @classmethod
+    def _mirror_setup_video_to_db(cls, payload: Optional[Dict[str, Any]]) -> None:
+        try:
+            from django.contrib.auth import get_user_model
+
+            User = get_user_model()
+            anchor = (
+                User.objects.filter(role__in=["programador", "admin"]).order_by("id").first()
+                or User.objects.filter(is_superuser=True).order_by("id").first()
+            )
+            if not anchor:
+                return
+            prof = dict(anchor.profile) if isinstance(anchor.profile, dict) else {}
+            if payload:
+                prof["shared_setup_video"] = payload
+            else:
+                prof.pop("shared_setup_video", None)
+            anchor.profile = prof
+            anchor.save(update_fields=["profile"])
+        except Exception as exc:
+            logger.debug(f"[Integrations] Setup video DB mirror skipped: {exc}")
+
+    @classmethod
+    def get_setup_tutorial_video(cls) -> Optional[Dict[str, Any]]:
+        """
+        Returns the shared onboarding/setup tutorial video pinned at the top of Config
+        (configured by Programmer, watched by Teacher Tatiana & staff).
+        """
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        cached = sync_cache_get(cls.SETUP_VIDEO_CACHE_KEY)
+        if isinstance(cached, dict):
+            return cached if cached.get("video_url") else None
+
+        data: Optional[Dict[str, Any]] = None
+        json_path = cls._setup_video_json_path()
+        if os.path.isfile(json_path):
+            try:
+                with open(json_path, "r", encoding="utf-8") as f:
+                    parsed = json.load(f)
+                if isinstance(parsed, dict) and parsed.get("video_url"):
+                    data = parsed
+            except Exception as exc:
+                logger.warning(f"[Integrations] Failed reading setup video JSON: {exc}")
+
+        if not data:
+            try:
+                from django.contrib.auth import get_user_model
+
+                User = get_user_model()
+                for staff in User.objects.filter(role__in=["programador", "admin"]).only("profile")[:5]:
+                    prof = staff.profile if isinstance(staff.profile, dict) else {}
+                    mirrored = prof.get("shared_setup_video")
+                    if isinstance(mirrored, dict) and mirrored.get("video_url"):
+                        data = dict(mirrored)
+                        break
+            except Exception:
+                pass
+
+        if data and data.get("video_url"):
+            resolved = cls.resolve_setup_video_embed(data["video_url"])
+            result = {
+                "title": str(data.get("title") or "Tutorial: Como configurar Notion & Hermes Agent").strip(),
+                "description": str(
+                    data.get("description")
+                    or "Assista a este vídeo rápido para conectar sua chave do Notion, escolher suas páginas e ativar o Hermes."
+                ).strip(),
+                "video_url": resolved["video_url"],
+                "embed_url": resolved["embed_url"],
+                "player_type": resolved["player_type"],
+                "provider": resolved["provider"],
+                "source_type": str(data.get("source_type") or "link"),
+                "enabled": bool(data.get("enabled", True)),
+                "updated_at": data.get("updated_at"),
+                "updated_by": data.get("updated_by") or "",
+            }
+            sync_cache_set(cls.SETUP_VIDEO_CACHE_KEY, result, ttl=600)
+            return result
+
+        sync_cache_set(cls.SETUP_VIDEO_CACHE_KEY, {"video_url": ""}, ttl=300)
+        return None
+
+    @classmethod
+    def save_setup_tutorial_video(
+        cls,
+        staff_user,
+        *,
+        video_url: str,
+        title: str = "",
+        description: str = "",
+        enabled: bool = True,
+        source_type: str = "link",
+    ) -> Dict[str, Any]:
+        from shared.cache import sync_cache_delete
+
+        clean_url = str(video_url or "").strip()
+        if not clean_url:
+            raise ValueError("Video URL is required.")
+        if not clean_url.startswith(("http://", "https://", "/media/")):
+            raise ValueError("Video URL must start with https://, http://, or /media/.")
+
+        resolved = cls.resolve_setup_video_embed(clean_url)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "title": str(title or "").strip()[:160] or "Tutorial: Como configurar Notion & Hermes Agent",
+            "description": str(description or "").strip()[:500]
+            or "Assista a este vídeo rápido para conectar sua chave do Notion, escolher suas páginas e ativar o Hermes.",
+            "video_url": resolved["video_url"],
+            "embed_url": resolved["embed_url"],
+            "player_type": resolved["player_type"],
+            "provider": resolved["provider"],
+            "source_type": source_type,
+            "enabled": bool(enabled),
+            "updated_at": now_iso,
+            "updated_by": str(getattr(staff_user, "username", "") or "programador"),
+        }
+
+        json_path = cls._setup_video_json_path()
+        try:
+            os.makedirs(os.path.dirname(json_path), exist_ok=True)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            logger.warning(f"[Integrations] Failed writing setup video JSON ({json_path}): {exc}")
+
+        cls._mirror_setup_video_to_db(payload)
+        sync_cache_delete(cls.SETUP_VIDEO_CACHE_KEY)
+        return payload
+
+    @classmethod
+    def upload_setup_tutorial_video(
+        cls,
+        staff_user,
+        *,
+        file_bytes: bytes,
+        filename: str,
+        title: str = "",
+        description: str = "",
+    ) -> Dict[str, Any]:
+        if not file_bytes:
+            raise ValueError("Empty video file.")
+        if len(file_bytes) > cls.MAX_VIDEO_UPLOAD_BYTES:
+            raise ValueError("Video file exceeds the 150 MB upload limit. For larger videos, paste a YouTube/Loom/Drive link.")
+
+        ext = os.path.splitext(filename or "tutorial.mp4")[1].lower()
+        if ext not in cls.ALLOWED_VIDEO_EXTENSIONS:
+            raise ValueError(f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V.")
+
+        uploaded_url = ""
+        try:
+            from apps.activities.assets_service import CloudinaryService
+
+            CloudinaryService.configure()
+            if CloudinaryService._configured:
+                uploaded_url = CloudinaryService.upload_file(
+                    file_content=file_bytes,
+                    filename=f"setup_tutorial_{uuid.uuid4().hex[:8]}{ext}",
+                    folder="tati_ai/setup_videos",
+                )
+        except Exception as cloud_err:
+            logger.warning(f"[Integrations] Cloudinary setup video upload fallback to local media: {cloud_err}")
+
+        if not uploaded_url:
+            media_root = str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
+            out_dir = os.path.join(media_root, "setup_videos")
+            os.makedirs(out_dir, exist_ok=True)
+            safe_name = f"setup_tutorial_{uuid.uuid4().hex[:10]}{ext}"
+            out_path = os.path.join(out_dir, safe_name)
+            with open(out_path, "wb") as f:
+                f.write(file_bytes)
+            uploaded_url = f"/media/setup_videos/{safe_name}"
+
+        return cls.save_setup_tutorial_video(
+            staff_user,
+            video_url=uploaded_url,
+            title=title,
+            description=description,
+            enabled=True,
+            source_type="upload",
+        )
+
+    @classmethod
+    def delete_setup_tutorial_video(cls, staff_user) -> Dict[str, Any]:
+        from shared.cache import sync_cache_delete
+
+        json_path = cls._setup_video_json_path()
+        if os.path.isfile(json_path):
+            try:
+                os.remove(json_path)
+            except OSError:
+                pass
+        cls._mirror_setup_video_to_db(None)
+        sync_cache_delete(cls.SETUP_VIDEO_CACHE_KEY)
+        return {"ok": True, "deleted": True}
+
+    @classmethod
+    def list_notion_pages(cls, user, *, refresh: bool = False) -> Dict[str, Any]:
+        """
+        Lists all Notion pages/databases accessible via the authenticated staff user's
+        saved Notion API key, enriched with hierarchy metadata (`is_subpage`, `subpage_count`,
+        `subpages_preview`) so they can simply check/uncheck which root pages Hermes can access
+        (nested subpages are automatically included).
+        """
+        token = cls.get_decrypted_secret(user, "notion_api_key")
+        store = cls._get_raw_store(user)
+        notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
+        selected_ids = cls.get_selected_notion_page_ids(notion_cfg)
+
+        if not token:
+            return {
+                "ok": True,
+                "configured": False,
+                "workspace_name": str(notion_cfg.get("workspace_name") or ""),
+                "items": [],
+                "total_count": 0,
+                "root_count": 0,
+                "selected_ids": selected_ids,
+            }
+
+        from shared.notion_client import NotionClient
+
+        items = NotionClient.list_all_accessible_items(
+            token=token,
+            max_items=200,
+            cache_key_user=getattr(user, "username", None),
+            bypass_cache=bool(refresh),
+        )
+        root_count = sum(1 for it in items if not it.get("is_subpage"))
+        return {
+            "ok": True,
+            "configured": True,
+            "workspace_name": str(notion_cfg.get("workspace_name") or ""),
+            "items": items,
+            "total_count": len(items),
+            "root_count": root_count,
+            "selected_ids": selected_ids,
+        }
+
+    @classmethod
+    def get_public_config(cls, user, *, use_cache: bool = True) -> Dict[str, Any]:
         """
         Returns the current authenticated staff user's own Notion + Hermes Agent settings
         with all API keys strictly masked (never exposing raw secrets).
+        Always attaches the latest shared setup_video so Teacher Tatiana sees video updates live.
         """
+        from shared.cache import sync_cache_get, sync_cache_set
         from shared.hermes_service import HERMES_PROVIDERS_CATALOG
+
+        setup_video = cls.get_setup_tutorial_video()
+        uname = str(getattr(user, "username", "") or "").strip().lower()
+        cache_key = f"staff_integrations_cfg_{uname}" if uname else ""
+        if use_cache and cache_key:
+            cached = sync_cache_get(cache_key)
+            if isinstance(cached, dict):
+                out = dict(cached)
+                out["setup_video"] = setup_video
+                return out
 
         store = cls._get_raw_store(user)
         secrets_map = store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
@@ -207,7 +563,7 @@ class StaffIntegrationsService:
         if channel not in VALID_HERMES_CHANNELS:
             channel = "dashboard"
 
-        return {
+        result = {
             "account": cls.get_account_scope(user),
             "notion": {
                 "enabled": bool(notion_cfg.get("enabled", bool(masked_secrets["notion_api_key"]["configured"]))),
@@ -245,8 +601,13 @@ class StaffIntegrationsService:
             "providers_catalog": HERMES_PROVIDERS_CATALOG,
             "secrets": masked_secrets,
             "hermes_chat_history": cls.get_hermes_chat_history(user),
+            "hermes_active_session_id": store.get("hermes_active_session_id") or None,
+            "setup_video": setup_video,
             "updated_at": store.get("updated_at"),
         }
+        if cache_key:
+            sync_cache_set(cache_key, result, ttl=300)
+        return result
 
     @classmethod
     def update_config(cls, user, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -403,9 +764,29 @@ class StaffIntegrationsService:
         return hist
 
     @classmethod
-    def clear_hermes_chat_history(cls, user) -> List[Dict[str, Any]]:
+    def get_hermes_active_session_id(cls, user) -> Optional[str]:
+        store = cls._get_raw_store(user)
+        sid = str(store.get("hermes_active_session_id") or "").strip()
+        return sid or None
+
+    @classmethod
+    def set_hermes_active_session_id(cls, user, session_id: Optional[str]) -> None:
+        store = cls._get_raw_store(user)
+        clean_id = str(session_id or "").strip() or None
+        if store.get("hermes_active_session_id") == clean_id:
+            return
+        if clean_id:
+            store["hermes_active_session_id"] = clean_id
+        else:
+            store.pop("hermes_active_session_id", None)
+        cls._save_raw_store(user, store)
+
+    @classmethod
+    def clear_hermes_chat_history(cls, user, clear_active_session: bool = False) -> List[Dict[str, Any]]:
         store = cls._get_raw_store(user)
         store["hermes_chat_history"] = []
+        if clear_active_session:
+            store.pop("hermes_active_session_id", None)
         cls._save_raw_store(user, store)
         return []
 

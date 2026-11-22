@@ -180,17 +180,73 @@ function getStepStatus(step: Step): 'pending' | 'doing' | 'completed' {
   return 'pending';
 }
 
-function mergeServerTrailInPlace(incoming: LearningTrail) {
-  if (!trail.value || trail.value.trail_id !== incoming.trail_id) {
+function mergeServerTrailInPlace(incoming: LearningTrail, syncStructure = true) {
+  if (!trail.value || (incoming.trail_id && trail.value.trail_id !== incoming.trail_id)) {
     trail.value = incoming;
     return;
   }
   trail.value.is_unlocked_for_student = incoming.is_unlocked_for_student;
   trail.value.updated_at = incoming.updated_at;
   trail.value.updated_by = incoming.updated_by;
+  if (syncStructure) {
+    if (incoming.title !== undefined) trail.value.title = incoming.title;
+    if (incoming.level !== undefined) trail.value.level = incoming.level;
+    if (incoming.teacher_notes !== undefined) trail.value.teacher_notes = incoming.teacher_notes;
+  }
 
-  // Update live student statuses and boss_fight in-place without clobbering active typing inputs
-  const incomingPhasesById = new Map((incoming.phases || []).map((p) => [p.id, p]));
+  const existingPhasesById = new Map((trail.value.phases || []).map((p) => [p.id, p]));
+  const incomingPhases = incoming.phases || [];
+
+  if (syncStructure) {
+    // Reconcile phases & steps structurally (additions, removals, edits, reorders) while preserving existing object refs
+    const nextPhases: Phase[] = [];
+    for (const incPh of incomingPhases) {
+      const exPh = existingPhasesById.get(incPh.id);
+      if (exPh) {
+        exPh.number = incPh.number;
+        exPh.title = incPh.title;
+        exPh.description = incPh.description;
+        exPh.duration_days = incPh.duration_days;
+        exPh.status = incPh.status;
+        exPh.steps_completed_count = incPh.steps_completed_count;
+        exPh.total_steps_count = incPh.total_steps_count;
+        exPh.boss_fight = { ...exPh.boss_fight, ...incPh.boss_fight };
+
+        const existingStepsById = new Map((exPh.steps || []).map((s) => [s.id, s]));
+        const nextSteps: Step[] = [];
+        for (const incSt of incPh.steps || []) {
+          const exSt = existingStepsById.get(incSt.id);
+          if (exSt) {
+            exSt.category = incSt.category;
+            exSt.title = incSt.title;
+            exSt.description = incSt.description;
+            exSt.route = incSt.route;
+            exSt.target_count = incSt.target_count;
+            exSt.status = incSt.status;
+            exSt.is_completed = incSt.is_completed;
+            exSt.progress = incSt.progress;
+            exSt.completed_at = incSt.completed_at;
+            nextSteps.push(exSt);
+          } else {
+            nextSteps.push({ ...incSt });
+          }
+        }
+        exPh.steps = nextSteps;
+        nextPhases.push(exPh);
+      } else {
+        nextPhases.push({
+          ...incPh,
+          steps: (incPh.steps || []).map((s) => ({ ...s })),
+          boss_fight: { ...incPh.boss_fight },
+        });
+      }
+    }
+    trail.value.phases = nextPhases;
+    return;
+  }
+
+  // Self-echo lightweight merge: update server statuses and boss_fight without clobbering active typing inputs
+  const incomingPhasesById = new Map(incomingPhases.map((p) => [p.id, p]));
   for (const ph of trail.value.phases || []) {
     const incPh = incomingPhasesById.get(ph.id);
     if (!incPh) continue;
@@ -251,24 +307,41 @@ function handleFullTrailUpdate(event?: any) {
   const data = event?.detail || event;
   if (!data) return;
 
-  if (data.student_username && data.is_unlocked_for_student !== undefined) {
-    const row = students.value.find((s) => s.username === data.student_username);
-    if (row) {
-      row.trail_unlocked = Boolean(data.is_unlocked_for_student);
+  if (data.student_username) {
+    const targetUname = String(data.student_username);
+    if (data.is_unlocked_for_student !== undefined) {
+      const row = students.value.find((s) => s.username === targetUname);
+      if (row) {
+        row.trail_unlocked = Boolean(data.is_unlocked_for_student);
+        setActivityCache(CACHE_STUDENTS_KEY, students.value, TTL_1_DAY_MS);
+      }
+    }
+    if (data.trail) {
+      setActivityCache(`dashboard:trail:${targetUname}`, data.trail, TTL_1_DAY_MS);
     }
   }
 
   if (selectedUsername.value && data.student_username === selectedUsername.value) {
-    // If this WebSocket echo came from our own local auto-save within the last 3s, merge in-place silently (no focus loss / no reload)
-    const isSelfEcho = Date.now() - lastLocalSaveAt < 3000;
+    // If this WebSocket echo came from our own local auto-save within the last 2.5s, merge lightweight in-place so active inputs never lose focus
+    const isSelfEcho = Date.now() - lastLocalSaveAt < 2500;
     if (data.trail) {
       if (isSelfEcho) {
-        mergeServerTrailInPlace(data.trail);
+        mergeServerTrailInPlace(data.trail, false);
       } else {
-        trail.value = data.trail;
+        mergeServerTrailInPlace(data.trail, true);
       }
     } else if (!isSelfEcho) {
       loadTrail(selectedUsername.value, true);
+    }
+  }
+}
+
+function handleDashboardWsUpdate(event?: any) {
+  const sec = event?.detail?.section;
+  if (sec === 'students' || sec === 'learning_trails') {
+    const isSelfEcho = Date.now() - lastLocalSaveAt < 2500;
+    if (!isSelfEcho) {
+      loadStudents(true);
     }
   }
 }
@@ -284,6 +357,7 @@ onMounted(() => {
   loadStudents();
   window.addEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.addEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.addEventListener('dashboard-updated', handleDashboardWsUpdate);
   window.addEventListener('exam-updated', handleExamWsUpdate);
 });
 
@@ -291,6 +365,7 @@ onUnmounted(() => {
   clearTimeout(autoSaveTimer);
   window.removeEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.removeEventListener('learning-trail-updated', handleFullTrailUpdate);
+  window.removeEventListener('dashboard-updated', handleDashboardWsUpdate);
   window.removeEventListener('exam-updated', handleExamWsUpdate);
 });
 
@@ -340,18 +415,21 @@ const activeCloneSourceTrail = computed<LearningTrail | null>(() => {
 
 const CACHE_STUDENTS_KEY = 'dashboard:students';
 
-async function loadStudents() {
-  const cachedStudents = peekActivityCache<any[]>(CACHE_STUDENTS_KEY);
-  if (cachedStudents && cachedStudents.length > 0) {
-    students.value = cachedStudents;
-    if (!selectedUsername.value) {
-      // watch(selectedUsername) dispara loadTrail automaticamente (evita request duplicado)
-      selectedUsername.value = students.value[0].username;
+async function loadStudents(silent = false) {
+  if (!silent) {
+    const cachedStudents = peekActivityCache<any[]>(CACHE_STUDENTS_KEY);
+    if (cachedStudents && cachedStudents.length > 0) {
+      students.value = cachedStudents;
+      if (!selectedUsername.value) {
+        // watch(selectedUsername) dispara loadTrail automaticamente (evita request duplicado)
+        selectedUsername.value = students.value[0].username;
+      }
+      isLoadingStudents.value = false;
+    } else {
+      isLoadingStudents.value = true;
     }
-    return;
   }
 
-  isLoadingStudents.value = true;
   try {
     const res = await apiGet<any[]>('/dashboard/students');
     students.value = Array.isArray(res) ? res : [];
@@ -363,9 +441,13 @@ async function loadStudents() {
       }
     }
   } catch {
-    toast.error('Failed to load students.');
+    if (!silent && students.value.length === 0) {
+      toast.error('Failed to load students.');
+    }
   } finally {
-    isLoadingStudents.value = false;
+    if (!silent) {
+      isLoadingStudents.value = false;
+    }
   }
 }
 
@@ -585,9 +667,10 @@ async function handleSaveTrail(silent = false): Promise<boolean> {
       trail: trail.value,
     });
     lastLocalSaveAt = Date.now();
+    setActivityCache(`dashboard:trail:${targetUser}`, res, TTL_1_DAY_MS);
     if (selectedUsername.value === targetUser) {
       // Merge server fields in-place so active text inputs never reload or lose focus
-      mergeServerTrailInPlace(res);
+      mergeServerTrailInPlace(res, false);
     }
     autoSaveState.value = 'saved';
     if (!silent) {
@@ -611,8 +694,15 @@ async function handleClearTrail() {
   if (!selectedUsername.value) return;
   if (!confirm('Clear all phases and activities from this student trail?')) return;
   try {
+    lastLocalSaveAt = Date.now();
     const res = await apiPost<LearningTrail>(`/dashboard/students/${selectedUsername.value}/trail/reset`, {});
     trail.value = res;
+    setActivityCache(`dashboard:trail:${selectedUsername.value}`, res, TTL_1_DAY_MS);
+    const stuRow = students.value.find((s) => s.username === selectedUsername.value);
+    if (stuRow) {
+      stuRow.trail_unlocked = Boolean(res.is_unlocked_for_student);
+      setActivityCache(CACHE_STUDENTS_KEY, students.value, TTL_1_DAY_MS);
+    }
     toast.success('Student trail cleared.');
   } catch (err: any) {
     toast.error(err?.message || 'Failed to clear trail.');
@@ -634,14 +724,17 @@ async function handleToggleTrailAccess() {
     if (nextUnlocked) {
       await handleSaveTrail(true);
     }
+    lastLocalSaveAt = Date.now();
     const res = await apiPost<LearningTrail>(
       `/dashboard/students/${selectedUsername.value}/trail/access`,
       { is_unlocked: nextUnlocked }
     );
     trail.value = res;
+    setActivityCache(`dashboard:trail:${selectedUsername.value}`, res, TTL_1_DAY_MS);
     const stuRow = students.value.find((s) => s.username === selectedUsername.value);
     if (stuRow) {
       stuRow.trail_unlocked = Boolean(res.is_unlocked_for_student);
+      setActivityCache(CACHE_STUDENTS_KEY, students.value, TTL_1_DAY_MS);
     }
     toast.success(
       res.is_unlocked_for_student
@@ -885,6 +978,7 @@ async function handleExecuteClone() {
     isCloneModalOpen.value = false;
     if (cloneDirection.value === 'from_student' && res?.last_trail) {
       trail.value = res.last_trail;
+      setActivityCache(`dashboard:trail:${selectedUsername.value}`, res.last_trail, TTL_1_DAY_MS);
       toast.success(`Trail copied from @${srcUsername}! You can now edit the activities for this student.`);
     } else {
       toast.success(`Trail cloned to ${res?.cloned_count || targets.length} student(s) successfully!`);

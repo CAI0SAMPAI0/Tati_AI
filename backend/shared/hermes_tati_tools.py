@@ -142,13 +142,18 @@ def _normalize_flashcard_items(
     return normalized
 
 
-def _dispatch_module_colab_images_background(module_id: str) -> Dict[str, Any]:
+def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = False) -> Dict[str, Any]:
     """
-    Queues background Google Colab GPU image generation for a newly created Module deck.
-    Never blocks the HTTP response: uses Celery when enabled, or a background thread fallback.
+    Queues background Google Colab GPU image generation for a Module deck.
+    Persists immediate `queued` status in Redis + emits WebSocket so FlashcardsSection displays
+    a live progress badge instead of looking empty while the Colab GPU boots (~60-120s).
     """
+    import time as _time
     from shared.colab_runner import ColabRunner
-    from apps.activities.tasks import generate_module_flashcard_images_colab_task
+    from apps.activities.tasks import (
+        generate_module_flashcard_images_colab_task,
+        set_module_colab_img_status,
+    )
 
     use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
     colab_enabled = ColabRunner.is_enabled()
@@ -163,21 +168,37 @@ def _dispatch_module_colab_images_background(module_id: str) -> Dict[str, Any]:
             ),
         }
 
+    set_module_colab_img_status(
+        str(module_id),
+        {"status": "queued", "overwrite": bool(overwrite), "started_at": int(_time.time())},
+        timeout=1800,
+    )
+    try:
+        from apps.dashboard.services import _notify_dashboard_section
+
+        _notify_dashboard_section(
+            "flashcards",
+            "colab_images_queued",
+            {"id": str(module_id), "colab_images_status": "queued"},
+        )
+    except Exception:
+        pass
+
     if use_celery:
         try:
-            task = generate_module_flashcard_images_colab_task.delay(str(module_id), overwrite=False)
+            task = generate_module_flashcard_images_colab_task.delay(str(module_id), overwrite=bool(overwrite))
             return {
                 "status": "queued",
                 "queued": True,
                 "task_id": str(getattr(task, "id", "")),
-                "message": "Google Colab GPU background image generation queued (~40-60s). Images will update automatically.",
+                "message": "Google Colab GPU background image generation queued automatically. Photos will appear live when ready.",
             }
         except Exception as exc:
             logger.warning(f"[Hermes] Celery dispatch for Colab module images failed ({exc}); using thread fallback.")
 
     def _run_bg():
         try:
-            generate_module_flashcard_images_colab_task(str(module_id), overwrite=False)
+            generate_module_flashcard_images_colab_task(str(module_id), overwrite=bool(overwrite))
         except Exception as exc:
             logger.warning(f"[Hermes] Background Colab module images thread failed: {exc}")
 
@@ -186,7 +207,7 @@ def _dispatch_module_colab_images_background(module_id: str) -> Dict[str, Any]:
     return {
         "status": "queued",
         "queued": True,
-        "message": "Google Colab GPU background image generation started (~40-60s). Images will update automatically.",
+        "message": "Google Colab GPU background image generation started automatically. Photos will appear live when ready.",
     }
 
 
@@ -217,8 +238,37 @@ class HermesTatiToolExecutor:
 
         # === 1. TATI_AI SYSTEM CREATION & MANAGEMENT TOOLS ===
 
+        if act in ("tati_list_flashcard_decks", "list_flashcard_decks", "tati_list_decks", "list_decks"):
+            return cls._list_flashcard_decks(action_obj)
+
+        if act in (
+            "tati_get_flashcard_deck",
+            "get_flashcard_deck",
+            "tati_inspect_flashcard_deck",
+            "inspect_flashcard_deck",
+            "get_deck",
+        ):
+            return cls._get_flashcard_deck(action_obj)
+
         if act in ("tati_create_flashcard_deck", "create_flashcard_deck", "create_flashcards"):
             return cls._create_flashcard_deck(action_obj)
+
+        if act in (
+            "tati_update_flashcard_deck",
+            "update_flashcard_deck",
+            "tati_edit_flashcard_deck",
+            "edit_flashcard_deck",
+            "update_flashcards",
+        ):
+            return cls._update_flashcard_deck(action_obj)
+
+        if act in (
+            "tati_regenerate_deck_images",
+            "regenerate_deck_images",
+            "tati_regenerate_flashcard_images",
+            "regenerate_flashcard_images",
+        ):
+            return cls._regenerate_deck_images(action_obj)
 
         if act in ("tati_create_simulation", "create_simulation"):
             return cls._create_simulation(action_obj)
@@ -249,13 +299,15 @@ class HermesTatiToolExecutor:
         if act in ("tati_generate_student_exam", "generate_student_exam"):
             return cls._generate_student_exam(user, action_obj)
 
-        # === 2. NOTION READ / SEARCH (CONTENT SOURCE) ===
+        # === 2. NOTION READ / SEARCH (CONTENT SOURCE — STRICTLY SCOPED TO SELECTED PAGES + AUTOMATIC SUBPAGES) ===
 
         if act in ("notion_read_page", "read_page"):
             if not notion_token:
                 return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+            from shared.integrations_service import StaffIntegrationsService
             from shared.notion_client import NotionClient
 
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
             page_id = str(action_obj.get("page_id") or "").strip()
             if not page_id and action_obj.get("title"):
                 q = str(action_obj["title"]).strip().lower()
@@ -263,18 +315,83 @@ class HermesTatiToolExecutor:
                     if q in (it.get("title") or "").lower():
                         page_id = it.get("page_id", "")
                         break
-            res = NotionClient.read_page_content(token=notion_token, page_id=page_id)
+            if selected_ids and page_id and not NotionClient.is_page_in_allowed_scope(
+                notion_token, page_id, selected_ids, live_items=live_items
+            ):
+                return {
+                    "ok": False,
+                    "action": "notion_read_page",
+                    "error": (
+                        "This Notion page is outside the pages selected in Config -> Notion Integration. "
+                        "Select its parent page there to grant Hermes automatic access to it and all its subpages."
+                    ),
+                }
+            include_subpages = bool(action_obj.get("include_subpages", True))
+            res = NotionClient.read_page_content(
+                token=notion_token,
+                page_id=page_id,
+                include_subpages=include_subpages,
+                max_subpages=int(action_obj.get("max_subpages") or 5),
+            )
             res["action"] = "notion_read_page"
+            res["needs_followup"] = True
+            return res
+
+        if act in ("notion_list_subpages", "list_subpages"):
+            if not notion_token:
+                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+            from shared.integrations_service import StaffIntegrationsService
+            from shared.notion_client import NotionClient
+
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            page_id = str(action_obj.get("page_id") or "").strip()
+            if not page_id and action_obj.get("title"):
+                q = str(action_obj["title"]).strip().lower()
+                for it in live_items:
+                    if q in (it.get("title") or "").lower():
+                        page_id = it.get("page_id", "")
+                        break
+            if selected_ids and page_id and not NotionClient.is_page_in_allowed_scope(
+                notion_token, page_id, selected_ids, live_items=live_items
+            ):
+                return {
+                    "ok": False,
+                    "action": "notion_list_subpages",
+                    "error": "This Notion page is not enabled in Config -> Notion Integration.",
+                }
+            res = NotionClient.list_subpages(
+                token=notion_token,
+                page_id=page_id,
+                max_depth=int(action_obj.get("max_depth") or 2),
+                max_pages=int(action_obj.get("max_pages") or 25),
+            )
+            res["action"] = "notion_list_subpages"
             res["needs_followup"] = True
             return res
 
         if act in ("notion_search", "search_pages"):
             if not notion_token:
                 return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+            from shared.integrations_service import StaffIntegrationsService
             from shared.notion_client import NotionClient
 
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
             q = str(action_obj.get("query") or "").strip()
-            found = NotionClient.list_all_accessible_items(token=notion_token, max_items=50, query=q)
+            found_all = NotionClient.list_all_accessible_items(token=notion_token, max_items=150, query=q or None)
+            if selected_ids:
+                # Merge live_items so ancestor hierarchy resolves cleanly even on narrow search queries
+                merged_for_hierarchy = {NotionClient.normalize_id(it.get("page_id", "")): it for it in live_items if isinstance(it, dict)}
+                for it in found_all:
+                    nid = NotionClient.normalize_id(it.get("page_id", ""))
+                    if nid and nid not in merged_for_hierarchy:
+                        merged_for_hierarchy[nid] = it
+                allowed_ids = {
+                    NotionClient.normalize_id(it.get("page_id", ""))
+                    for it in NotionClient.filter_items_by_selected_roots(list(merged_for_hierarchy.values()), selected_ids)
+                }
+                found = [it for it in found_all if NotionClient.normalize_id(it.get("page_id", "")) in allowed_ids]
+            else:
+                found = found_all
             return {
                 "ok": True,
                 "action": "notion_search",
@@ -338,6 +455,513 @@ class HermesTatiToolExecutor:
             return res
 
         return {"ok": False, "action": act, "error": f"Unknown tool action: '{act}'"}
+
+    @classmethod
+    def _find_module_or_cefr_deck(cls, payload: Dict[str, Any]):
+        """
+        Resolves an existing flashcard deck by `deck_id`/`id`/`module_id` OR case-insensitive `title`.
+        Returns tuple (kind, obj_or_cards, deck_id, meta_dict) where kind is 'module', 'cefr', or None.
+        """
+        from apps.activities.models import Flashcard, Module
+
+        raw_id = str(payload.get("deck_id") or payload.get("id") or payload.get("module_id") or "").strip()
+        raw_title = str(payload.get("title") or payload.get("deck_title") or payload.get("name") or "").strip()
+
+        def _slug(s: str) -> str:
+            return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())).strip("_")
+
+        # 1. Exact ID lookup (CEFR group)
+        if raw_id.startswith("cefr_fc_"):
+            clean_id = re.sub(r"(__draft|_draft|_pub)$", "", raw_id)
+            parts = clean_id.split("_")
+            if len(parts) >= 4:
+                lvl = parts[2].upper()
+                t_slug = _slug("_".join(parts[3:]))
+                matched = [
+                    c for c in Flashcard.objects.filter(level__iexact=lvl).order_by("created_at")
+                    if _slug(c.topic or "General Vocabulary") == t_slug
+                ]
+                if matched:
+                    return (
+                        "cefr",
+                        matched,
+                        raw_id,
+                        {
+                            "title": matched[0].topic or "General Vocabulary",
+                            "level": lvl,
+                            "is_published": bool(matched[0].is_published),
+                        },
+                    )
+
+        # 2. Exact UUID lookup (Module)
+        if raw_id:
+            try:
+                m = Module.objects.filter(id=raw_id).first()
+                if m:
+                    return (
+                        "module",
+                        m,
+                        str(m.id),
+                        {
+                            "title": m.title,
+                            "level": m.level or "ALL",
+                            "description": m.description or "",
+                            "is_published": bool(m.is_published),
+                        },
+                    )
+            except Exception:
+                pass
+
+        # 3. Title lookup (exact then substring on Module, then CEFR Flashcards)
+        if raw_title:
+            m = (
+                Module.objects.filter(title__iexact=raw_title).first()
+                or Module.objects.filter(title__icontains=raw_title).order_by("-created_at").first()
+            )
+            if not m:
+                # Word-overlap fallback (e.g. "RAG System Fundamentals" vs "RAG System Fundamentals: Technical English")
+                q_tokens = [w for w in re.findall(r"[a-zA-Z0-9]{3,}", raw_title.lower())]
+                if q_tokens:
+                    best_m = None
+                    best_score = 0
+                    for cand in Module.objects.all().order_by("-created_at")[:60]:
+                        t_low = (cand.title or "").lower()
+                        score = sum(1 for tok in q_tokens if tok in t_low)
+                        if score > best_score:
+                            best_score = score
+                            best_m = cand
+                    if best_m and best_score >= max(1, len(q_tokens) // 2):
+                        m = best_m
+            if m:
+                return (
+                    "module",
+                    m,
+                    str(m.id),
+                    {
+                        "title": m.title,
+                        "level": m.level or "ALL",
+                        "description": m.description or "",
+                        "is_published": bool(m.is_published),
+                    },
+                )
+
+            # Fallback: CEFR Flashcard topic match
+            clean_t = re.sub(r"^CEFR\s+[A-Z0-9]+:\s*", "", raw_title, flags=re.IGNORECASE).strip()
+            fc_hit = (
+                Flashcard.objects.filter(topic__iexact=clean_t).first()
+                or Flashcard.objects.filter(topic__icontains=clean_t).order_by("-created_at").first()
+            )
+            if fc_hit:
+                lvl = (fc_hit.level or "A1").upper()
+                t_slug = _slug(fc_hit.topic or "General Vocabulary")
+                matched = [
+                    c for c in Flashcard.objects.filter(level__iexact=lvl).order_by("created_at")
+                    if _slug(c.topic or "General Vocabulary") == t_slug
+                ]
+                if matched:
+                    suffix = "_pub" if matched[0].is_published else "_draft"
+                    cefr_id = f"cefr_fc_{lvl}_{t_slug}{suffix}"
+                    return (
+                        "cefr",
+                        matched,
+                        cefr_id,
+                        {
+                            "title": matched[0].topic or "General Vocabulary",
+                            "level": lvl,
+                            "is_published": bool(matched[0].is_published),
+                        },
+                    )
+
+        return (None, None, "", {})
+
+    @classmethod
+    def _list_flashcard_decks(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.activities.models import Flashcard, Module
+
+        level = str(payload.get("level") or "ALL").strip().upper()
+        search = str(payload.get("search") or payload.get("query") or "").strip().lower()
+        filter_level = level in ("A1", "A2", "B1", "B2", "C1", "C2")
+
+        decks: List[Dict[str, Any]] = []
+        for m in Module.objects.all().order_by("-created_at")[:60]:
+            m_lvl = (m.level or "ALL").upper()
+            if filter_level and m_lvl != level and level not in [str(x).upper() for x in (m.levels or [])]:
+                continue
+            if search and search not in (m.title or "").lower() and search not in (m.description or "").lower():
+                continue
+            fcs = m.flashcards if isinstance(m.flashcards, list) else []
+            with_imgs = sum(1 for c in fcs if isinstance(c, dict) and str(c.get("image_url") or "").strip())
+            decks.append(
+                {
+                    "id": str(m.id),
+                    "title": m.title,
+                    "level": m_lvl,
+                    "card_count": len(fcs),
+                    "with_images": with_imgs,
+                    "is_published": bool(m.is_published),
+                    "is_cefr": False,
+                }
+            )
+
+        # Also list grouped CEFR Flashcard decks
+        def _slug(s: str) -> str:
+            return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())).strip("_")
+
+        cefr_qs = Flashcard.objects.all().order_by("-created_at")
+        if filter_level:
+            cefr_qs = cefr_qs.filter(level__iexact=level)
+        grouped: Dict[str, Dict[str, Any]] = {}
+        for c in cefr_qs[:300]:
+            topic = (c.topic or "General Vocabulary").strip()
+            if search and search not in topic.lower():
+                continue
+            lvl = (c.level or "A1").upper()
+            key = f"cefr_fc_{lvl}_{_slug(topic)}{'_pub' if c.is_published else '_draft'}"
+            entry = grouped.setdefault(
+                key,
+                {
+                    "id": key,
+                    "title": topic,
+                    "level": lvl,
+                    "card_count": 0,
+                    "with_images": 0,
+                    "is_published": bool(c.is_published),
+                    "is_cefr": True,
+                },
+            )
+            entry["card_count"] += 1
+            if (c.image_url or "").strip():
+                entry["with_images"] += 1
+
+        decks.extend(list(grouped.values())[:20])
+        return {
+            "ok": True,
+            "action": "tati_list_flashcard_decks",
+            "needs_followup": True,
+            "count": len(decks),
+            "decks": decks[:30],
+        }
+
+    @classmethod
+    def _get_flashcard_deck(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
+        kind, obj, deck_id, meta = cls._find_module_or_cefr_deck(payload)
+        if not kind:
+            return {
+                "ok": False,
+                "action": "tati_get_flashcard_deck",
+                "error": "Flashcard deck not found. Call tati_list_flashcard_decks to see available decks and IDs.",
+            }
+
+        cards_out: List[Dict[str, Any]] = []
+        if kind == "module":
+            for idx, c in enumerate(obj.flashcards or []):
+                if not isinstance(c, dict):
+                    continue
+                cards_out.append(
+                    {
+                        "index": idx,
+                        "front": str(c.get("front") or ""),
+                        "explanation": str(c.get("explanation") or c.get("back") or ""),
+                        "distractors": list(c.get("distractors") or [])[:3],
+                        "image_prompt": str(c.get("image_prompt") or ""),
+                        "has_image": bool(str(c.get("image_url") or "").strip()),
+                    }
+                )
+        else:
+            for idx, c in enumerate(obj):
+                opts = c.options if isinstance(c.options, list) else []
+                distractors = [o for o in opts if str(o).strip().lower() != (c.front or "").strip().lower()][:3]
+                cards_out.append(
+                    {
+                        "index": idx,
+                        "card_id": str(c.id),
+                        "front": str(c.front or ""),
+                        "explanation": str(c.explanation or c.back or ""),
+                        "distractors": distractors,
+                        "image_prompt": "",
+                        "has_image": bool(str(c.image_url or "").strip()),
+                    }
+                )
+
+        return {
+            "ok": True,
+            "action": "tati_get_flashcard_deck",
+            "needs_followup": True,
+            "id": deck_id,
+            "title": meta.get("title", ""),
+            "level": meta.get("level", "ALL"),
+            "description": meta.get("description", ""),
+            "is_published": bool(meta.get("is_published", False)),
+            "is_cefr": kind == "cefr",
+            "card_count": len(cards_out),
+            "cards": cards_out,
+        }
+
+    @classmethod
+    def _update_flashcard_deck(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.dashboard.services import DashboardService
+
+        kind, obj, deck_id, meta = cls._find_module_or_cefr_deck(payload)
+        if not kind:
+            return {
+                "ok": False,
+                "action": "tati_update_flashcard_deck",
+                "error": "Flashcard deck not found. Pass a valid 'deck_id' or exact 'title'.",
+            }
+
+        new_title = _clean_flashcard_text(payload.get("new_title") or "")[:180]
+        new_level = str(payload.get("level") or "").strip().upper()
+        if new_level and new_level not in ("A1", "A2", "B1", "B2", "C1", "C2", "ALL"):
+            new_level = ""
+        new_description = (
+            _clean_flashcard_text(payload.get("description"))[:500]
+            if payload.get("description") is not None
+            else None
+        )
+        is_published = payload.get("is_published")
+
+        raw_full_cards = payload.get("cards") if payload.get("cards") is not None else payload.get("flashcards")
+        raw_card_updates = (
+            payload.get("card_updates")
+            if isinstance(payload.get("card_updates"), list)
+            else (payload.get("updates") if isinstance(payload.get("updates"), list) else None)
+        )
+
+        prompt_changed = False
+        cards_modified = 0
+        final_cards: List[Dict[str, Any]] | None = None
+        topic_for_norm = new_title or meta.get("title") or "Flashcards"
+
+        if kind == "module":
+            existing_cards = [dict(c) for c in (obj.flashcards or []) if isinstance(c, dict)]
+        else:
+            existing_cards = []
+            for c in obj:
+                opts = c.options if isinstance(c.options, list) else []
+                distractors = [o for o in opts if str(o).strip().lower() != (c.front or "").strip().lower()][:3]
+                existing_cards.append(
+                    {
+                        "front": str(c.front or ""),
+                        "back": str(c.back or c.explanation or ""),
+                        "explanation": str(c.explanation or c.back or ""),
+                        "options": [str(c.front or "")] + distractors,
+                        "distractors": distractors,
+                        "image_url": str(c.image_url or ""),
+                        "image_prompt": "",
+                    }
+                )
+
+        if isinstance(raw_full_cards, list) and len(raw_full_cards) > 0:
+            # Preserve existing owned image_url per front when replacing full list (unless overwrite_images clears/rebuilds)
+            old_img_by_front = {
+                str(c.get("front") or "").strip().lower(): str(c.get("image_url") or "").strip()
+                for c in existing_cards
+            }
+            merged_raw = []
+            for raw_c in raw_full_cards:
+                if not isinstance(raw_c, dict):
+                    continue
+                item = dict(raw_c)
+                f_key = _clean_flashcard_text(item.get("front") or item.get("term") or "").lower()
+                if not item.get("image_url") and f_key in old_img_by_front:
+                    item["image_url"] = old_img_by_front[f_key]
+                merged_raw.append(item)
+            final_cards = _normalize_flashcard_items(
+                merged_raw,
+                topic=topic_for_norm,
+                use_colab_images=True,
+            )
+            cards_modified = len(final_cards)
+            prompt_changed = any(bool(str(c.get("image_prompt") or "").strip()) for c in final_cards)
+        elif raw_card_updates:
+            updated_list = [dict(c) for c in existing_cards]
+            front_to_idx = {
+                str(c.get("front") or "").strip().lower(): i for i, c in enumerate(updated_list)
+            }
+            for patch_item in raw_card_updates:
+                if not isinstance(patch_item, dict):
+                    continue
+                target_idx = None
+                if "index" in patch_item and patch_item["index"] is not None:
+                    try:
+                        cand_idx = int(patch_item["index"])
+                        if 0 <= cand_idx < len(updated_list):
+                            target_idx = cand_idx
+                    except (TypeError, ValueError):
+                        pass
+                if target_idx is None:
+                    match_f = _clean_flashcard_text(
+                        patch_item.get("match_front") or patch_item.get("front") or patch_item.get("term") or ""
+                    ).lower()
+                    if match_f in front_to_idx:
+                        target_idx = front_to_idx[match_f]
+                if target_idx is None:
+                    continue
+
+                card = dict(updated_list[target_idx])
+                if patch_item.get("new_front") or (patch_item.get("front") and "index" in patch_item):
+                    nf = _clean_flashcard_text(patch_item.get("new_front") or patch_item.get("front"))
+                    if nf:
+                        card["front"] = nf
+                if patch_item.get("explanation") is not None or patch_item.get("back") is not None:
+                    ne = _clean_flashcard_text(
+                        patch_item.get("explanation") if patch_item.get("explanation") is not None else patch_item.get("back")
+                    )
+                    if ne:
+                        card["explanation"] = ne
+                        card["back"] = ne
+                if isinstance(patch_item.get("distractors"), list) and patch_item["distractors"]:
+                    clean_d = [
+                        _clean_flashcard_text(x)
+                        for x in patch_item["distractors"]
+                        if _clean_flashcard_text(x) and _clean_flashcard_text(x).lower() != str(card.get("front") or "").lower()
+                    ][:3]
+                    if clean_d:
+                        card["distractors"] = clean_d
+                        card["options"] = [card["front"]] + clean_d
+                new_p = _clean_flashcard_text(patch_item.get("image_prompt") or patch_item.get("visual_prompt") or "")
+                if new_p:
+                    card["image_prompt"] = new_p
+                    prompt_changed = True
+                updated_list[target_idx] = card
+                cards_modified += 1
+            final_cards = updated_list
+
+        update_payload: Dict[str, Any] = {}
+        if new_title:
+            update_payload["title"] = new_title
+        if new_level:
+            update_payload["level"] = new_level
+            update_payload["levels"] = [new_level]
+        if new_description is not None:
+            update_payload["description"] = new_description
+        if is_published is not None:
+            update_payload["is_published"] = bool(is_published)
+        if final_cards is not None:
+            update_payload["flashcards"] = final_cards
+            update_payload["cards"] = final_cards
+
+        if not update_payload:
+            return {
+                "ok": False,
+                "action": "tati_update_flashcard_deck",
+                "error": "No valid changes provided (supply 'card_updates', 'cards', 'new_title', 'description', or 'level').",
+            }
+
+        saved = DashboardService.update_flashcard_deck(deck_id, update_payload)
+
+        # Trigger automatic Colab GPU image regeneration if prompts changed or explicitly requested
+        explicit_regen = payload.get("regenerate_images", payload.get("generate_images"))
+        should_regen = bool(explicit_regen) if explicit_regen is not None else prompt_changed
+        overwrite_imgs = bool(payload.get("overwrite_images", True))
+
+        colab_info: Dict[str, Any] = {"status": "skipped", "queued": False, "message": ""}
+        if should_regen:
+            if kind == "module":
+                colab_info = _dispatch_module_colab_images_background(deck_id, overwrite=overwrite_imgs)
+            else:
+                colab_info = cls._dispatch_cefr_deck_colab_images(
+                    level=new_level or meta.get("level") or "A1",
+                    topic=new_title or meta.get("title") or "",
+                    overwrite=overwrite_imgs,
+                )
+
+        return {
+            "ok": True,
+            "action": "tati_update_flashcard_deck",
+            "id": deck_id,
+            "title": saved.get("title") or new_title or meta.get("title"),
+            "level": new_level or meta.get("level"),
+            "card_count": saved.get("card_count", len(final_cards or existing_cards)),
+            "cards_modified": cards_modified,
+            "is_published": bool(is_published) if is_published is not None else bool(meta.get("is_published", False)),
+            "status_label": "Updated",
+            "colab_images_status": colab_info.get("status"),
+            "colab_images_queued": bool(colab_info.get("queued")),
+            "colab_images_message": colab_info.get("message", ""),
+            "dashboard_url": "/dashboard?tab=flashcards",
+            "dashboard_label": "Open in Flashcards",
+        }
+
+    @classmethod
+    def _dispatch_cefr_deck_colab_images(cls, level: str, topic: str, overwrite: bool = True) -> Dict[str, Any]:
+        from apps.activities.models import Flashcard
+        from apps.activities.tasks import generate_flashcard_images_colab_task
+        from shared.colab_runner import ColabRunner
+
+        if not ColabRunner.is_enabled() and not ColabRunner.is_available():
+            return {
+                "status": "colab_disabled_in_env",
+                "queued": False,
+                "message": "Google Colab CLI is disabled in this environment.",
+            }
+        card_ids = [
+            str(cid)
+            for cid in Flashcard.objects.filter(level__iexact=level, topic__iexact=topic).values_list("id", flat=True)[:40]
+        ]
+        if not card_ids:
+            return {"status": "skipped", "queued": False, "message": "No CEFR cards matched for regeneration."}
+        use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+        if use_celery:
+            try:
+                task = generate_flashcard_images_colab_task.delay(card_ids=card_ids, overwrite=bool(overwrite))
+                return {
+                    "status": "queued",
+                    "queued": True,
+                    "task_id": str(getattr(task, "id", "")),
+                    "message": f"Google Colab GPU image regeneration queued for {len(card_ids)} CEFR card(s).",
+                }
+            except Exception as exc:
+                logger.warning(f"[Hermes] Celery dispatch for CEFR images failed ({exc}); using thread fallback.")
+
+        def _run_bg():
+            try:
+                generate_flashcard_images_colab_task(card_ids=card_ids, overwrite=bool(overwrite))
+            except Exception as exc:
+                logger.warning(f"[Hermes] Background CEFR images thread failed: {exc}")
+
+        threading.Thread(target=_run_bg, name="colab-cefr-regen", daemon=True).start()
+        return {
+            "status": "queued",
+            "queued": True,
+            "message": f"Google Colab GPU image regeneration started for {len(card_ids)} CEFR card(s).",
+        }
+
+    @classmethod
+    def _regenerate_deck_images(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
+        kind, obj, deck_id, meta = cls._find_module_or_cefr_deck(payload)
+        if not kind:
+            return {
+                "ok": False,
+                "action": "tati_regenerate_deck_images",
+                "error": "Flashcard deck not found. Pass a valid 'deck_id' or exact 'title'.",
+            }
+        overwrite = bool(payload.get("overwrite", payload.get("overwrite_images", True)))
+        if kind == "module":
+            colab_info = _dispatch_module_colab_images_background(deck_id, overwrite=overwrite)
+            card_count = len(obj.flashcards or [])
+        else:
+            colab_info = cls._dispatch_cefr_deck_colab_images(
+                level=meta.get("level") or "A1",
+                topic=meta.get("title") or "",
+                overwrite=overwrite,
+            )
+            card_count = len(obj)
+
+        return {
+            "ok": True,
+            "action": "tati_regenerate_deck_images",
+            "id": deck_id,
+            "title": meta.get("title", ""),
+            "level": meta.get("level", "ALL"),
+            "card_count": card_count,
+            "status_label": "GPU Images Queued" if colab_info.get("queued") else "Colab Unavailable",
+            "colab_images_status": colab_info.get("status"),
+            "colab_images_queued": bool(colab_info.get("queued")),
+            "colab_images_message": colab_info.get("message", ""),
+            "dashboard_url": "/dashboard?tab=flashcards",
+            "dashboard_label": "Open in Flashcards",
+        }
 
     @classmethod
     def _create_flashcard_deck(cls, payload: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   KeyRound,
@@ -30,10 +30,23 @@ import {
   Wifi,
   WifiOff,
   Eraser,
+  Terminal,
+  ArrowLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Video,
+  Upload,
+  Link2,
+  CheckSquare,
+  Square,
+  FolderTree,
 } from 'lucide-vue-next';
-import { apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
+import { API_BASE, apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
+import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 interface NotionPageItem {
   id: string;
@@ -53,9 +66,28 @@ interface DiscoveredNotionItem {
   url: string;
   resource_type: 'page' | 'database';
   is_wiki?: boolean;
+  parent_id?: string;
   parent_title?: string;
+  is_subpage?: boolean;
+  root_ancestor_id?: string;
+  root_ancestor_title?: string;
+  subpage_count?: number;
+  subpages_preview?: string[];
   suggested_category?: string;
   last_edited_time?: string;
+}
+
+interface SetupTutorialVideo {
+  title: string;
+  description: string;
+  video_url: string;
+  embed_url: string;
+  player_type: 'video' | 'iframe';
+  provider: string;
+  source_type?: string;
+  enabled?: boolean;
+  updated_at?: string | null;
+  updated_by?: string;
 }
 
 interface HermesProviderDef {
@@ -89,6 +121,25 @@ interface HermesChatTurn {
   created_at?: string;
 }
 
+interface HermesSlashCommand {
+  command: string;
+  usage: string;
+  description: string;
+  category?: string;
+}
+
+interface HermesSessionItem {
+  id: string;
+  title?: string;
+  preview?: string;
+  source?: string;
+  platform?: string;
+  model?: string;
+  message_count?: number;
+  started_at?: number | string | null;
+  last_active?: number | string | null;
+}
+
 interface PromptItem {
   name: string;
   filename: string;
@@ -106,7 +157,40 @@ interface PromptItem {
 
 const toast = useToast();
 const router = useRouter();
+const { user: authUser } = useAuth();
 const activeTab = ref<'setup' | 'hermes' | 'prompts'>('setup');
+
+// Synchronously infer account scope from authenticated user so we NEVER flash
+// "Teacher Tatiana Workspace @account" before the API/cache finishes loading.
+function buildInitialAccountScope() {
+  const u = authUser.value;
+  const role = String(u?.role || '').toLowerCase();
+  const uname = String(u?.username || '');
+  const isProg = role === 'programador' || role === 'admin' || role === 'superuser';
+  return {
+    scope: isProg ? 'programmer_sandbox' : 'teacher_workspace',
+    label: isProg ? 'Programmer Sandbox (Isolated)' : 'Teacher Tatiana Workspace',
+    username: uname,
+    name: String(u?.name || uname || ''),
+    role,
+  };
+}
+
+const initialScope = buildInitialAccountScope();
+
+function getStaffCacheUser(): string {
+  return String(authUser.value?.username || accountScope.value.username || 'staff').toLowerCase();
+}
+
+function getIntegrationsCacheKey(): string {
+  return `config:integrations:${getStaffCacheUser()}`;
+}
+
+function getHermesStatusCacheKey(): string {
+  return `config:hermes_status:${getStaffCacheUser()}`;
+}
+
+const CACHE_PROMPTS_KEY = 'config:prompts';
 
 // ===========================
 // TAB 1: NOTION & HERMES SETUP
@@ -122,13 +206,7 @@ const accountScope = ref<{
   username: string;
   name: string;
   role: string;
-}>({
-  scope: 'teacher_workspace',
-  label: 'Teacher Tatiana Workspace',
-  username: '',
-  name: '',
-  role: '',
-});
+}>(initialScope);
 
 // Notion state
 const notionEnabled = ref(true);
@@ -141,11 +219,135 @@ const notionApiKeyConfigured = ref(false);
 const notionApiKeyMasked = ref('');
 const notionPages = ref<NotionPageItem[]>([]);
 const discoveredNotionPages = ref<DiscoveredNotionItem[]>([]);
+const isLoadingNotionPages = ref(false);
+const notionPagesLoadedOnce = ref(false);
+const showSubpagesInPicker = ref(false);
+const showManualNotionEditor = ref(false);
+
+// Shared Setup Tutorial Video (Programmer manages -> Teacher Tatiana watches at top of Config)
+const setupVideo = ref<SetupTutorialVideo | null>(null);
+const isSetupVideoExpanded = ref(
+  typeof window !== 'undefined' ? window.localStorage.getItem('tati_cfg_video_collapsed') !== '1' : true,
+);
+const showSetupVideoEditor = ref(false);
+const setupVideoMode = ref<'upload' | 'link'>('upload');
+const setupVideoTitleInput = ref('Tutorial: Como configurar Notion & Hermes Agent');
+const setupVideoDescInput = ref(
+  'Assista a este vídeo rápido para conectar sua chave do Notion, selecionar suas páginas e ativar o Hermes.',
+);
+const setupVideoUrlInput = ref('');
+const setupVideoSelectedFile = ref<File | null>(null);
+const isSavingSetupVideo = ref(false);
+
+function toggleSetupVideoExpanded() {
+  isSetupVideoExpanded.value = !isSetupVideoExpanded.value;
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem('tati_cfg_video_collapsed', isSetupVideoExpanded.value ? '0' : '1');
+  }
+}
+
+const resolvedSetupVideoSrc = computed(() => {
+  const raw = setupVideo.value?.embed_url || setupVideo.value?.video_url || '';
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const base = API_BASE.replace(/\/$/, '');
+  return `${base}${raw.startsWith('/') ? raw : `/${raw}`}`;
+});
+
+function openSetupVideoEditor() {
+  if (setupVideo.value) {
+    setupVideoTitleInput.value = setupVideo.value.title || 'Tutorial: Como configurar Notion & Hermes Agent';
+    setupVideoDescInput.value = setupVideo.value.description || '';
+    setupVideoUrlInput.value = setupVideo.value.source_type === 'link' ? setupVideo.value.video_url || '' : '';
+    setupVideoMode.value = setupVideo.value.source_type === 'link' ? 'link' : 'upload';
+  } else {
+    setupVideoTitleInput.value = 'Tutorial: Como configurar Notion & Hermes Agent';
+    setupVideoDescInput.value =
+      'Assista a este vídeo rápido para conectar sua chave do Notion, selecionar suas páginas e ativar o Hermes.';
+    setupVideoUrlInput.value = '';
+    setupVideoMode.value = 'upload';
+  }
+  setupVideoSelectedFile.value = null;
+  showSetupVideoEditor.value = true;
+}
+
+function handleSetupVideoFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input?.files?.[0] || null;
+  setupVideoSelectedFile.value = file;
+}
+
+async function handleSaveSetupVideo() {
+  if (isSavingSetupVideo.value) return;
+  isSavingSetupVideo.value = true;
+  try {
+    let res: any;
+    if (setupVideoMode.value === 'upload') {
+      if (!setupVideoSelectedFile.value) {
+        toast.error('Selecione um arquivo de vídeo (.mp4, .webm ou .mov) primeiro.');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('file', setupVideoSelectedFile.value);
+      fd.append('title', setupVideoTitleInput.value.trim());
+      fd.append('description', setupVideoDescInput.value.trim());
+      res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO_UPLOAD, fd, {
+        timeoutMs: 180000,
+      });
+    } else {
+      const cleanUrl = setupVideoUrlInput.value.trim();
+      if (!cleanUrl) {
+        toast.error('Cole o link do vídeo (YouTube, Loom, Vimeo, Google Drive ou MP4).');
+        return;
+      }
+      res = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO, {
+        title: setupVideoTitleInput.value.trim(),
+        description: setupVideoDescInput.value.trim(),
+        video_url: cleanUrl,
+        enabled: true,
+      });
+    }
+    if (res?.setup_video) {
+      setupVideo.value = res.setup_video;
+      isSetupVideoExpanded.value = true;
+      showSetupVideoEditor.value = false;
+      setupVideoSelectedFile.value = null;
+      toast.success('Vídeo tutorial salvo! A Professora Tatiana já pode assistir no topo das Configurações.');
+    }
+  } catch (err: any) {
+    toast.error(err?.message || 'Erro ao salvar vídeo tutorial.');
+  } finally {
+    isSavingSetupVideo.value = false;
+  }
+}
+
+async function handleDeleteSetupVideo() {
+  if (isSavingSetupVideo.value) return;
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm('Remover o vídeo tutorial do topo das Configurações?')
+  ) {
+    return;
+  }
+  isSavingSetupVideo.value = true;
+  try {
+    await apiDelete<any>(ENDPOINTS.DASHBOARD_CONFIG_SETUP_VIDEO);
+    setupVideo.value = null;
+    showSetupVideoEditor.value = false;
+    toast.success('Vídeo tutorial removido.');
+  } catch (err: any) {
+    toast.error(err?.message || 'Erro ao remover vídeo tutorial.');
+  } finally {
+    isSavingSetupVideo.value = false;
+  }
+}
 
 // Hermes AI & Channel state
 const providersCatalog = ref<HermesProviderDef[]>([]);
 const hermesEnabled = ref(true);
-const hermesProfileName = ref('');
+const hermesProfileName = ref(
+  initialScope.scope === 'programmer_sandbox' ? 'programador' : 'tatiana',
+);
 const hermesProvider = ref('openrouter');
 const hermesModel = ref('google/gemini-2.5-flash');
 const useCustomModelInput = ref(false);
@@ -181,17 +383,125 @@ const NOTION_CATEGORIES = [
 ];
 
 const discoveredSearch = ref('');
+
+function normalizeNotionId(raw?: string): string {
+  return String(raw || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+}
+
+const selectedNotionIdSet = computed<Set<string>>(() => {
+  const s = new Set<string>();
+  for (const p of notionPages.value) {
+    if (p.enabled !== false && p.page_id) {
+      const n = normalizeNotionId(p.page_id);
+      if (n) s.add(n);
+    }
+  }
+  return s;
+});
+
+function isNotionItemSelected(item: DiscoveredNotionItem): boolean {
+  return selectedNotionIdSet.value.has(normalizeNotionId(item.page_id));
+}
+
+function isNotionItemAutoIncluded(item: DiscoveredNotionItem): boolean {
+  if (!item.is_subpage || isNotionItemSelected(item)) return false;
+  const rootNorm = normalizeNotionId(item.root_ancestor_id || item.parent_id || '');
+  const parentNorm = normalizeNotionId(item.parent_id || '');
+  return (Boolean(rootNorm) && selectedNotionIdSet.value.has(rootNorm)) ||
+    (Boolean(parentNorm) && selectedNotionIdSet.value.has(parentNorm));
+}
+
+const rootNotionCount = computed(
+  () => discoveredNotionPages.value.filter((it) => !it.is_subpage).length,
+);
+
+const nestedSubpageTotalCount = computed(
+  () => discoveredNotionPages.value.filter((it) => Boolean(it.is_subpage)).length,
+);
+
+const autoIncludedSubpagesCount = computed(
+  () => discoveredNotionPages.value.filter((it) => isNotionItemAutoIncluded(it)).length,
+);
+
 const filteredDiscoveredPages = computed(() => {
   const q = discoveredSearch.value.trim().toLowerCase();
-  if (!q) return discoveredNotionPages.value;
-  return discoveredNotionPages.value.filter(
+  const baseList =
+    q || showSubpagesInPicker.value
+      ? discoveredNotionPages.value
+      : discoveredNotionPages.value.filter((it) => !it.is_subpage || isNotionItemSelected(it));
+
+  if (!q) return baseList;
+  return baseList.filter(
     (item) =>
       (item.title || '').toLowerCase().includes(q) ||
       (item.parent_title || '').toLowerCase().includes(q) ||
       (item.page_id || '').toLowerCase().includes(q) ||
+      (item.subpages_preview || []).some((sp) => sp.toLowerCase().includes(q)) ||
       (item.is_wiki && q.includes('wiki')),
   );
 });
+
+function toggleNotionPageSelection(item: DiscoveredNotionItem) {
+  const norm = normalizeNotionId(item.page_id);
+  if (!norm) return;
+  const existingIdx = notionPages.value.findIndex(
+    (p) => normalizeNotionId(p.page_id) === norm,
+  );
+  if (existingIdx >= 0) {
+    notionPages.value = notionPages.value.filter((_, i) => i !== existingIdx);
+    return;
+  }
+  notionPages.value.unshift({
+    id: `np_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    title: item.title,
+    page_id: item.page_id,
+    url: item.url,
+    resource_type: item.resource_type,
+    category:
+      item.suggested_category ||
+      (item.is_wiki ? 'wiki' : item.resource_type === 'database' ? 'materials' : 'lesson_plans'),
+    cefr_level: 'ALL',
+    notes: item.parent_title ? `Inside: ${item.parent_title}` : '',
+    enabled: true,
+  });
+}
+
+function selectAllRootNotionPages() {
+  const roots = discoveredNotionPages.value.filter((it) => !it.is_subpage);
+  for (const item of roots) {
+    if (!isNotionItemSelected(item)) {
+      toggleNotionPageSelection(item);
+    }
+  }
+  toast.success(`Selected all ${roots.length} main page(s) — click Save to apply.`);
+}
+
+function clearAllSelectedNotionPages() {
+  notionPages.value = [];
+}
+
+async function loadNotionAccessiblePages(refresh = false) {
+  if (!notionApiKeyConfigured.value && !notionApiKeyInput.value.trim()) return;
+  if (isLoadingNotionPages.value) return;
+  isLoadingNotionPages.value = true;
+  try {
+    const url = refresh
+      ? `${ENDPOINTS.DASHBOARD_CONFIG_NOTION_PAGES}?refresh=true`
+      : ENDPOINTS.DASHBOARD_CONFIG_NOTION_PAGES;
+    const res = await apiGet<any>(url);
+    if (res?.ok && Array.isArray(res.items)) {
+      discoveredNotionPages.value = res.items;
+      notionPagesLoadedOnce.value = true;
+      if (res.workspace_name && !notionWorkspaceName.value) {
+        notionWorkspaceName.value = res.workspace_name;
+      }
+    }
+  } catch {
+    // Non-blocking background discovery; user can retry via "Refresh Pages"
+  } finally {
+    isLoadingNotionPages.value = false;
+  }
+}
 
 const CEFR_LEVELS = ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
@@ -296,19 +606,44 @@ function hydrateConfig(data: any) {
   telegramAllowedUsers.value = tg.allowed_users || '';
 
   if (Array.isArray(data.hermes_chat_history)) {
-    hermesChatHistory.value = data.hermes_chat_history;
+    defaultDashboardChatHistory.value = data.hermes_chat_history;
+    if (!activeHermesSessionId.value) {
+      hermesChatHistory.value = data.hermes_chat_history;
+    }
+  }
+  if ('hermes_active_session_id' in data) {
+    defaultHermesSessionId.value = data.hermes_active_session_id || null;
+  }
+  if ('setup_video' in data) {
+    setupVideo.value = data.setup_video || null;
   }
 
   secretsToClear.value = new Set();
+
+  if (notionApiKeyConfigured.value && !notionPagesLoadedOnce.value) {
+    loadNotionAccessiblePages(false);
+  }
 }
 
-async function loadIntegrations() {
-  isLoadingConfig.value = true;
+async function loadIntegrations(silent = false) {
+  const cacheKey = getIntegrationsCacheKey();
+  if (!silent) {
+    const cached = peekActivityCache<any>(cacheKey);
+    if (cached) {
+      hydrateConfig(cached);
+      isLoadingConfig.value = false;
+    } else {
+      isLoadingConfig.value = true;
+    }
+  }
   try {
     const res = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS);
+    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
     hydrateConfig(res);
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to load configuration.');
+    if (!silent && !peekActivityCache<any>(cacheKey)) {
+      toast.error(err?.message || 'Failed to load configuration.');
+    }
   } finally {
     isLoadingConfig.value = false;
   }
@@ -388,6 +723,7 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
       secretsPayload.telegram_bot_token = telegramBotTokenInput.value.trim();
     }
 
+    const hadNewNotionKey = Boolean(notionApiKeyInput.value.trim());
     const res = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS, {
       notion: {
         enabled: notionEnabled.value,
@@ -414,6 +750,10 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
       clear_secrets: Array.from(secretsToClear.value),
     });
     hydrateConfig(res);
+    setActivityCache(getIntegrationsCacheKey(), res, TTL_1_DAY_MS);
+    if (hadNewNotionKey && notionApiKeyConfigured.value) {
+      loadNotionAccessiblePages(true);
+    }
 
     if (alsoSyncHermes) {
       await handleSyncHermes(true);
@@ -439,8 +779,9 @@ async function handleTestNotion() {
         notionWorkspaceName.value = res.workspace_name;
       }
       discoveredNotionPages.value = Array.isArray(res.discovered_pages) ? res.discovered_pages : [];
+      notionPagesLoadedOnce.value = true;
       toast.success(
-        `Connected to Notion (${res.workspace_name})! Found ${discoveredNotionPages.value.length} shared page(s)/database(s).`,
+        `Connected to Notion (${res.workspace_name})! Found ${discoveredNotionPages.value.length} shared page(s)/database(s). Choose the ones you want below.`,
       );
     } else {
       toast.error(res?.error || 'Could not connect to Notion.');
@@ -458,9 +799,107 @@ async function handleTestNotion() {
 const isLoadingHermesStatus = ref(false);
 const hermesStatus = ref<any>(null);
 const hermesChatHistory = ref<HermesChatTurn[]>([]);
+const defaultDashboardChatHistory = ref<HermesChatTurn[]>([]);
 const hermesChatInput = ref('');
 const isSendingHermesChat = ref(false);
 const hermesChatBoxRef = ref<HTMLDivElement | null>(null);
+const hermesInputRef = ref<HTMLTextAreaElement | null>(null);
+
+// Clickable Recent Hermes Sessions state
+const activeHermesSessionId = ref<string | null>(null);
+const defaultHermesSessionId = ref<string | null>(null);
+const activeHermesSessionTitle = ref<string>('');
+const activeHermesSessionSource = ref<string>('');
+const isLoadingSessionMessages = ref(false);
+const deletingSessionId = ref<string | null>(null);
+
+// Telegram-style Slash Command Palette (for both Teacher Tatiana & Programmer)
+const DEFAULT_HERMES_SLASH_COMMANDS: HermesSlashCommand[] = [
+  { command: '/help', usage: '/help', description: 'Show all available Hermes commands and Tati_AI tools.', category: 'general' },
+  { command: '/new', usage: '/new [optional title]', description: 'Start a brand-new clean Hermes session.', category: 'session' },
+  { command: '/sessions', usage: '/sessions', description: 'List recent Hermes sessions.', category: 'session' },
+  { command: '/status', usage: '/status', description: 'Check live Hermes Gateway status, model, Notion & cron jobs.', category: 'system' },
+  { command: '/model', usage: '/model [provider/model-name]', description: 'View available models or switch your active Hermes AI model.', category: 'system' },
+  { command: '/notion', usage: '/notion [search term]', description: 'List or search pages and Wikis in your Notion workspace.', category: 'tati' },
+  { command: '/catalog', usage: '/catalog [A1|A2|B1|B2|C1|C2|ALL]', description: 'Inspect real Tati_AI materials (flashcards, simulations, activities).', category: 'tati' },
+  { command: '/students', usage: '/students [level or name]', description: 'List active Tati_AI students with CEFR level, streak and XP.', category: 'tati' },
+  { command: '/jobs', usage: '/jobs', description: 'List scheduled recurring Hermes tasks (cron jobs).', category: 'system' },
+  { command: '/skills', usage: '/skills', description: 'List installed skills on the Hermes Agent server.', category: 'system' },
+  { command: '/sync', usage: '/sync', description: 'Sync your Notion, AI model and Telegram settings to Hermes now.', category: 'system' },
+  { command: '/compress', usage: '/compress', description: 'Compact the current conversation context.', category: 'session' },
+  { command: '/review', usage: '/review [now]', description: 'View autonomous CEFR quality reviews or run one now (preserves manual edits).', category: 'tati' },
+  { command: '/clear', usage: '/clear', description: 'Clear the current Dashboard chat view.', category: 'session' },
+];
+
+const SLASH_ARG_COMMANDS = new Set(['/model', '/notion', '/catalog', '/students']);
+const showSlashPalette = ref(false);
+const slashSelectedIndex = ref(0);
+
+const availableSlashCommands = computed<HermesSlashCommand[]>(() => {
+  const remote = hermesStatus.value?.commands;
+  if (Array.isArray(remote) && remote.length > 0) {
+    return remote;
+  }
+  return DEFAULT_HERMES_SLASH_COMMANDS;
+});
+
+const slashQueryToken = computed(() => {
+  const raw = hermesChatInput.value;
+  if (!raw.startsWith('/')) return '';
+  if (raw.includes(' ') || raw.includes('\n')) return '';
+  return raw.toLowerCase();
+});
+
+const isSlashMenuOpen = computed(() => {
+  if (showSlashPalette.value) return true;
+  return Boolean(slashQueryToken.value);
+});
+
+const filteredSlashCommands = computed<HermesSlashCommand[]>(() => {
+  const q = slashQueryToken.value;
+  if (!q || q === '/') return availableSlashCommands.value;
+  return availableSlashCommands.value.filter(
+    (c) =>
+      c.command.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q.slice(1)),
+  );
+});
+
+function toggleSlashPalette() {
+  showSlashPalette.value = !showSlashPalette.value;
+  slashSelectedIndex.value = 0;
+  if (showSlashPalette.value) {
+    nextTick(() => hermesInputRef.value?.focus());
+  }
+}
+
+function handleSelectSlashCommand(cmd: HermesSlashCommand, forceInsertOnly = false) {
+  showSlashPalette.value = false;
+  slashSelectedIndex.value = 0;
+  if (forceInsertOnly || SLASH_ARG_COMMANDS.has(cmd.command)) {
+    hermesChatInput.value = `${cmd.command} `;
+    nextTick(() => hermesInputRef.value?.focus());
+    return;
+  }
+  hermesChatInput.value = '';
+  handleSendHermesChat(cmd.command);
+}
+
+function formatSessionTimestamp(ts?: number | string | null): string {
+  if (!ts) return '';
+  try {
+    const ms = typeof ts === 'number' ? (ts < 1e12 ? ts * 1000 : ts) : Date.parse(String(ts));
+    if (!ms || Number.isNaN(ms)) return '';
+    return new Date(ms).toLocaleString([], {
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
 const HERMES_QUICK_PROMPTS = [
   'List my connected Notion pages and Wikis.',
@@ -469,14 +908,141 @@ const HERMES_QUICK_PROMPTS = [
   'Create a draft B1 English roleplay simulation in Tati_AI about Travel & Airport.',
 ];
 
-async function loadHermesStatus() {
+let hermesStatusFetchSeq = 0;
+const locallyDeletedSessionIds = new Set<string>();
+
+function sanitizeSessionsList(raw: any): HermesSessionItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((s: HermesSessionItem) => Boolean(s?.id) && !locallyDeletedSessionIds.has(s.id));
+}
+
+async function loadHermesStatus(forceRefresh = false) {
+  const cacheKey = getHermesStatusCacheKey();
+  const reqSeq = ++hermesStatusFetchSeq;
+  if (!forceRefresh && !hermesStatus.value) {
+    const cached = peekActivityCache<any>(cacheKey);
+    if (cached) {
+      hermesStatus.value = {
+        ...cached,
+        sessions: sanitizeSessionsList(cached.sessions),
+      };
+    }
+  }
   isLoadingHermesStatus.value = true;
   try {
-    hermesStatus.value = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_STATUS);
+    const url = forceRefresh
+      ? `${ENDPOINTS.DASHBOARD_CONFIG_HERMES_STATUS}?refresh=true`
+      : ENDPOINTS.DASHBOARD_CONFIG_HERMES_STATUS;
+    const res = await apiGet<any>(url);
+    // Discard stale responses if a newer refresh or delete happened while this request was in flight
+    if (reqSeq !== hermesStatusFetchSeq) {
+      return;
+    }
+    const cleaned = {
+      ...res,
+      sessions: sanitizeSessionsList(res?.sessions),
+    };
+    hermesStatus.value = cleaned;
+    setActivityCache(cacheKey, cleaned, TTL_1_DAY_MS);
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to check Hermes status.');
+    if (reqSeq === hermesStatusFetchSeq && !hermesStatus.value) {
+      toast.error(err?.message || 'Failed to check Hermes status.');
+    }
   } finally {
-    isLoadingHermesStatus.value = false;
+    if (reqSeq === hermesStatusFetchSeq) {
+      isLoadingHermesStatus.value = false;
+    }
+  }
+}
+
+async function handleOpenHermesSession(sess: HermesSessionItem) {
+  if (!sess?.id || isLoadingSessionMessages.value) return;
+  isLoadingSessionMessages.value = true;
+  try {
+    const res = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_SESSION_DETAIL(sess.id));
+    if (res?.ok === false) {
+      toast.error(res.error || 'Could not load Hermes session.');
+      return;
+    }
+    activeHermesSessionId.value = res.session_id || sess.id;
+    activeHermesSessionTitle.value = res?.session?.title || sess.title || sess.id;
+    activeHermesSessionSource.value = res?.session?.source || sess.source || sess.platform || 'api_server';
+    const loadedMsgs: HermesChatTurn[] = Array.isArray(res?.messages) ? res.messages : [];
+    hermesChatHistory.value = loadedMsgs;
+    await scrollChatToBottom();
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to open Hermes session.');
+  } finally {
+    isLoadingSessionMessages.value = false;
+  }
+}
+
+function handleBackToDefaultChat() {
+  activeHermesSessionId.value = null;
+  activeHermesSessionTitle.value = '';
+  activeHermesSessionSource.value = '';
+  hermesChatHistory.value = [...defaultDashboardChatHistory.value];
+  scrollChatToBottom();
+}
+
+async function handleNewHermesSession() {
+  if (isSendingHermesChat.value || isLoadingSessionMessages.value) return;
+  isLoadingSessionMessages.value = true;
+  try {
+    const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_SESSIONS, {});
+    const newId = res?.session_id || null;
+    activeHermesSessionId.value = newId;
+    defaultHermesSessionId.value = newId;
+    activeHermesSessionTitle.value = res?.title || 'New Hermes Session';
+    activeHermesSessionSource.value = 'dashboard';
+    hermesChatHistory.value = [];
+    toast.success('Started a fresh Hermes session!');
+    loadHermesStatus(true);
+    nextTick(() => hermesInputRef.value?.focus());
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to start new Hermes session.');
+  } finally {
+    isLoadingSessionMessages.value = false;
+  }
+}
+
+async function handleDeleteHermesSession(sess: HermesSessionItem, ev: Event) {
+  ev.stopPropagation();
+  if (!sess?.id || deletingSessionId.value) return;
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(`Delete Hermes session "${sess.title || sess.id}"?`)
+  ) {
+    return;
+  }
+  deletingSessionId.value = sess.id;
+  // Invalidate any in-flight status fetch so an older response can never restore the deleted session
+  hermesStatusFetchSeq++;
+  try {
+    const res = await apiDelete<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_SESSION_DETAIL(sess.id));
+    if (res?.ok === false) {
+      toast.error(res.error || 'Could not delete Hermes session.');
+      return;
+    }
+    locallyDeletedSessionIds.add(sess.id);
+    if (hermesStatus.value && Array.isArray(hermesStatus.value.sessions)) {
+      hermesStatus.value = {
+        ...hermesStatus.value,
+        sessions: sanitizeSessionsList(hermesStatus.value.sessions),
+      };
+      setActivityCache(getHermesStatusCacheKey(), hermesStatus.value, TTL_1_DAY_MS);
+    }
+    if (activeHermesSessionId.value === sess.id) {
+      handleBackToDefaultChat();
+    }
+    if (defaultHermesSessionId.value === sess.id) {
+      defaultHermesSessionId.value = null;
+    }
+    toast.success('Hermes session deleted.');
+  } catch (err: any) {
+    toast.error(err?.message || 'Failed to delete session.');
+  } finally {
+    deletingSessionId.value = null;
   }
 }
 
@@ -486,7 +1052,7 @@ async function handleSyncHermes(fromSave = false) {
     const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_SYNC, {});
     if (res?.synced_at) hermesLastSyncedAt.value = res.synced_at;
     toast.success(res?.message || (fromSave ? 'Saved & synced to Hermes!' : 'Synced to Hermes!'));
-    await loadHermesStatus();
+    await loadHermesStatus(true);
   } catch (err: any) {
     toast.error(err?.message || 'Failed to sync profile to Hermes.');
   } finally {
@@ -505,8 +1071,10 @@ async function handleSendHermesChat(preset?: string) {
   const msg = (preset ?? hermesChatInput.value).trim();
   if (!msg || isSendingHermesChat.value) return;
 
+  showSlashPalette.value = false;
   hermesChatInput.value = '';
   const pendingId = `pending_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const wasInRemoteSession = Boolean(activeHermesSessionId.value);
   hermesChatHistory.value = [
     ...hermesChatHistory.value,
     {
@@ -523,11 +1091,55 @@ async function handleSendHermesChat(preset?: string) {
   try {
     const res = await apiPost<any>(
       ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT,
-      { message: msg },
-      { timeoutMs: 95000 },
+      {
+        message: msg,
+        session_id: activeHermesSessionId.value || null,
+      },
+      { timeoutMs: 160000 },
     );
-    if (Array.isArray(res?.history)) {
+
+    if (res?.model_updated) {
+      hermesProvider.value = res.model_updated.provider || hermesProvider.value;
+      hermesModel.value = res.model_updated.model || hermesModel.value;
+      loadIntegrations(true);
+    }
+
+    if (res?.status_snapshot) {
+      hermesStatus.value = res.status_snapshot;
+      setActivityCache(getHermesStatusCacheKey(), res.status_snapshot, TTL_1_DAY_MS);
+    } else if (Array.isArray(res?.sessions) && hermesStatus.value) {
+      hermesStatus.value = { ...hermesStatus.value, sessions: res.sessions };
+      setActivityCache(getHermesStatusCacheKey(), hermesStatus.value, TTL_1_DAY_MS);
+    }
+
+    if (res?.session_reset) {
+      activeHermesSessionId.value = res.active_session_id || null;
+      defaultHermesSessionId.value = res.active_session_id || null;
+      activeHermesSessionTitle.value = res.active_session_id ? 'New Hermes Session' : '';
+      activeHermesSessionSource.value = res.active_session_id ? 'dashboard' : '';
+      defaultDashboardChatHistory.value = [];
+      hermesChatHistory.value = [
+        {
+          id: `sys_${Date.now()}`,
+          role: 'assistant',
+          content: res.reply || 'Started a fresh Hermes session.',
+          created_at: res.timestamp || new Date().toISOString(),
+          status: 'ok',
+        },
+      ];
+      loadHermesStatus(true);
+    } else if (res?.session_cleared) {
+      hermesChatHistory.value = [];
+      if (!wasInRemoteSession) {
+        defaultDashboardChatHistory.value = [];
+      }
+      toast.success('Chat history cleared.');
+    } else if (!wasInRemoteSession && !res?.in_remote_session && Array.isArray(res?.history)) {
       hermesChatHistory.value = res.history;
+      defaultDashboardChatHistory.value = res.history;
+      if (res?.active_session_id) {
+        defaultHermesSessionId.value = res.active_session_id;
+      }
     } else if (res?.reply) {
       hermesChatHistory.value = [
         ...hermesChatHistory.value.map((t) => (t.id === pendingId ? { ...t, status: 'ok' } : t)),
@@ -540,6 +1152,10 @@ async function handleSendHermesChat(preset?: string) {
           actions: Array.isArray(res.actions) ? res.actions : [],
         },
       ];
+    }
+
+    if (!msg.startsWith('/')) {
+      loadHermesStatus(true);
     }
     await scrollChatToBottom();
   } catch (err: any) {
@@ -562,9 +1178,15 @@ async function handleSendHermesChat(preset?: string) {
 }
 
 async function handleClearHermesChat() {
+  if (activeHermesSessionId.value) {
+    hermesChatHistory.value = [];
+    toast.info('Cleared view (remote session stays saved in Recent Hermes Sessions).');
+    return;
+  }
   try {
     await apiDelete(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT);
     hermesChatHistory.value = [];
+    defaultDashboardChatHistory.value = [];
     toast.success('Hermes dashboard chat cleared.');
   } catch (err: any) {
     toast.error(err?.message || 'Failed clearing chat.');
@@ -572,6 +1194,46 @@ async function handleClearHermesChat() {
 }
 
 function handleHermesKeydown(e: KeyboardEvent) {
+  if (isSlashMenuOpen.value && filteredSlashCommands.value.length > 0) {
+    const total = filteredSlashCommands.value.length;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      slashSelectedIndex.value = (slashSelectedIndex.value + 1) % total;
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      slashSelectedIndex.value = (slashSelectedIndex.value - 1 + total) % total;
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      showSlashPalette.value = false;
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const target = filteredSlashCommands.value[slashSelectedIndex.value] || filteredSlashCommands.value[0];
+      if (target) handleSelectSlashCommand(target, true);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      const trimmed = hermesChatInput.value.trim().toLowerCase();
+      const exactMatch = availableSlashCommands.value.find((c) => c.command === trimmed);
+      if (exactMatch) {
+        e.preventDefault();
+        showSlashPalette.value = false;
+        handleSendHermesChat();
+        return;
+      }
+      const target = filteredSlashCommands.value[slashSelectedIndex.value] || filteredSlashCommands.value[0];
+      if (target && (showSlashPalette.value || trimmed.startsWith('/'))) {
+        e.preventDefault();
+        handleSelectSlashCommand(target);
+        return;
+      }
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     handleSendHermesChat();
@@ -655,23 +1317,42 @@ function insertVariableAtCursor(varName: string) {
   });
 }
 
-async function loadPrompts() {
-  isLoadingPrompts.value = true;
+function applyPromptsList(items: PromptItem[], preserveDirtyEditor = false) {
+  promptsList.value = items;
+  if (promptsList.value.length > 0) {
+    const existing = promptsList.value.find((p) => p.name === selectedPromptName.value);
+    const target =
+      existing ||
+      promptsList.value.find((p) => p.name === 'tati_system_prompt') ||
+      promptsList.value[0];
+    if (preserveDirtyEditor && existing && hasUnsavedPromptChanges.value) {
+      return;
+    }
+    selectPrompt(target);
+  }
+}
+
+async function loadPrompts(silent = false) {
+  if (!silent) {
+    const cached = peekActivityCache<PromptItem[]>(CACHE_PROMPTS_KEY);
+    if (cached && cached.length > 0) {
+      applyPromptsList(cached, false);
+      isLoadingPrompts.value = false;
+    } else {
+      isLoadingPrompts.value = true;
+    }
+  }
   promptsError.value = null;
   try {
     const res = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_PROMPTS);
-    promptsList.value = Array.isArray(res?.prompts) ? res.prompts : [];
-    if (promptsList.value.length > 0) {
-      const existing = promptsList.value.find((p) => p.name === selectedPromptName.value);
-      const target =
-        existing ||
-        promptsList.value.find((p) => p.name === 'tati_system_prompt') ||
-        promptsList.value[0];
-      selectPrompt(target);
-    }
+    const list = Array.isArray(res?.prompts) ? res.prompts : [];
+    setActivityCache(CACHE_PROMPTS_KEY, list, TTL_1_DAY_MS);
+    applyPromptsList(list, silent);
   } catch (err: any) {
-    promptsError.value = err?.message || 'Failed to load AI prompts.';
-    toast.error(promptsError.value || 'Failed to load AI prompts.');
+    if (!silent && promptsList.value.length === 0) {
+      promptsError.value = err?.message || 'Failed to load AI prompts.';
+      toast.error(promptsError.value || 'Failed to load AI prompts.');
+    }
   } finally {
     isLoadingPrompts.value = false;
   }
@@ -696,6 +1377,7 @@ async function handleSavePrompt() {
         item.name === p.name ? res.prompt : item,
       );
       editorContent.value = res.prompt.content;
+      setActivityCache(CACHE_PROMPTS_KEY, promptsList.value, TTL_1_DAY_MS);
     }
     toast.success(`Saved ${p.filename} — live AI prompts updated immediately!`);
   } catch (err: any) {
@@ -722,6 +1404,7 @@ async function handleResetPrompt() {
         item.name === p.name ? res.prompt : item,
       );
       editorContent.value = res.prompt.content;
+      setActivityCache(CACHE_PROMPTS_KEY, promptsList.value, TTL_1_DAY_MS);
     }
     toast.success(`Restored ${p.filename} to its default version.`);
   } catch (err: any) {
@@ -734,16 +1417,33 @@ async function handleResetPrompt() {
 function switchTab(tab: 'setup' | 'hermes' | 'prompts') {
   activeTab.value = tab;
   if (tab === 'hermes') {
-    loadHermesStatus();
+    loadHermesStatus(false);
     scrollChatToBottom();
   } else if (tab === 'prompts' && promptsList.value.length === 0) {
-    loadPrompts();
+    loadPrompts(false);
+  }
+}
+
+function handleConfigWsUpdate(event?: any) {
+  const sec = event?.detail?.section;
+  if (sec === 'config') {
+    loadIntegrations(true);
+    if (activeTab.value === 'hermes') {
+      loadHermesStatus(true);
+    }
+  } else if (sec === 'prompts') {
+    loadPrompts(true);
   }
 }
 
 onMounted(() => {
-  loadIntegrations();
-  loadPrompts();
+  loadIntegrations(false);
+  loadPrompts(false);
+  window.addEventListener('dashboard-updated', handleConfigWsUpdate);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('dashboard-updated', handleConfigWsUpdate);
 });
 </script>
 
@@ -811,6 +1511,202 @@ onMounted(() => {
     <!-- TAB 1: NOTION & HERMES SETUP (PER-ACCOUNT ISOLATED)   -->
     <!-- ===================================================== -->
     <div v-if="activeTab === 'setup'" class="space-y-6">
+      <!-- PINNED SETUP TUTORIAL VIDEO (TOP OF CONFIG FOR TEACHER TATIANA; MANAGED BY PROGRAMMER) -->
+      <div
+        v-if="setupVideo?.video_url || isProgrammerSandbox"
+        class="bg-surface border border-primary rounded-2xl p-4 md:p-5 space-y-4 shadow-sm"
+      >
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-primarySoft dark:bg-bg-secondary border border-primary text-primary flex items-center justify-center shrink-0">
+              <Video class="w-5 h-5" />
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-sm md:text-base font-bold text-text">
+                  {{ setupVideo?.title || 'Tutorial Video: Como configurar Notion & Hermes Agent' }}
+                </h2>
+                <span
+                  v-if="setupVideo?.video_url"
+                  class="px-2 py-0.5 rounded-full text-[0.62rem] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
+                >
+                  Guia Rápido
+                </span>
+                <span
+                  v-else
+                  class="px-2 py-0.5 rounded-full text-[0.62rem] font-extrabold uppercase bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200"
+                >
+                  Sem vídeo ainda
+                </span>
+              </div>
+              <p class="text-xs text-text-muted mt-0.5 leading-relaxed">
+                <template v-if="setupVideo?.video_url">
+                  {{ setupVideo.description }}
+                </template>
+                <template v-else>
+                  Adicione ou faça upload do vídeo explicativo aqui — ele ficará fixado no topo das Configurações para a Professora Tatiana assistir.
+                </template>
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="isProgrammerSandbox"
+              type="button"
+              @click="showSetupVideoEditor ? (showSetupVideoEditor = false) : openSetupVideoEditor()"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-primary bg-primarySoft dark:bg-bg-secondary text-primary text-xs font-bold hover:opacity-90 cursor-pointer"
+            >
+              <Upload class="w-3.5 h-3.5" />
+              {{ showSetupVideoEditor ? 'Fechar Editor' : (setupVideo?.video_url ? 'Trocar / Editar Vídeo' : 'Adicionar Vídeo') }}
+            </button>
+            <button
+              v-if="setupVideo?.video_url"
+              type="button"
+              @click="toggleSetupVideoExpanded"
+              class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary cursor-pointer"
+            >
+              <ChevronUp v-if="isSetupVideoExpanded" class="w-3.5 h-3.5" />
+              <ChevronDown v-else class="w-3.5 h-3.5" />
+              {{ isSetupVideoExpanded ? 'Ocultar' : 'Assistir Vídeo' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Programmer-Only Upload / Link Editor -->
+        <div
+          v-if="isProgrammerSandbox && showSetupVideoEditor"
+          class="rounded-xl border border-border bg-bg-secondary p-4 space-y-4"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              @click="setupVideoMode = 'upload'"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer"
+              :class="
+                setupVideoMode === 'upload'
+                  ? 'bg-primary text-white border-primary'
+                  : 'bg-surface text-text-muted border-border hover:text-text'
+              "
+            >
+              <Upload class="w-3.5 h-3.5" /> Enviar Arquivo (.mp4 / .webm / .mov)
+            </button>
+            <button
+              type="button"
+              @click="setupVideoMode = 'link'"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer"
+              :class="
+                setupVideoMode === 'link'
+                  ? 'bg-primary text-white border-primary'
+                  : 'bg-surface text-text-muted border-border hover:text-text'
+              "
+            >
+              <Link2 class="w-3.5 h-3.5" /> Colar Link (YouTube / Loom / Drive / MP4)
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div class="space-y-1">
+              <label class="text-[0.68rem] font-bold uppercase text-text-muted">Título do Vídeo</label>
+              <input
+                v-model="setupVideoTitleInput"
+                type="text"
+                placeholder="Tutorial: Como configurar Notion & Hermes Agent"
+                class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+              />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[0.68rem] font-bold uppercase text-text-muted">Descrição Curta</label>
+              <input
+                v-model="setupVideoDescInput"
+                type="text"
+                placeholder="Passo a passo rápido para conectar o Notion e escolher suas páginas."
+                class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          <div v-if="setupVideoMode === 'upload'" class="space-y-1.5">
+            <label class="text-[0.68rem] font-bold uppercase text-text-muted">Arquivo de Vídeo (máx. 150 MB)</label>
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+              @change="handleSetupVideoFileChange"
+              class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary file:text-white cursor-pointer"
+            />
+            <p v-if="setupVideoSelectedFile" class="text-[0.68rem] text-emerald-600 dark:text-emerald-400 font-semibold">
+              Selecionado: {{ setupVideoSelectedFile.name }} ({{ (setupVideoSelectedFile.size / (1024 * 1024)).toFixed(1) }} MB)
+            </p>
+          </div>
+
+          <div v-else class="space-y-1.5">
+            <label class="text-[0.68rem] font-bold uppercase text-text-muted">URL do Vídeo</label>
+            <input
+              v-model="setupVideoUrlInput"
+              type="url"
+              placeholder="https://www.youtube.com/watch?v=... ou https://www.loom.com/share/... ou https://drive.google.com/file/d/..."
+              class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+            />
+            <p class="text-[0.68rem] text-text-muted">
+              Suporta YouTube, Loom, Vimeo, Google Drive ou link direto MP4/WebM (convertido automaticamente para player embutido).
+            </p>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
+            <button
+              v-if="setupVideo?.video_url"
+              type="button"
+              @click="handleDeleteSetupVideo"
+              :disabled="isSavingSetupVideo"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-300 dark:border-red-800 bg-surface text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 class="w-3.5 h-3.5" /> Remover Vídeo
+            </button>
+            <div class="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                @click="showSetupVideoEditor = false"
+                class="px-3 py-2 rounded-xl border border-border bg-surface text-xs font-bold text-text-muted hover:text-text cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                @click="handleSaveSetupVideo"
+                :disabled="isSavingSetupVideo"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw v-if="isSavingSetupVideo" class="w-3.5 h-3.5 animate-spin" />
+                <Save v-else class="w-3.5 h-3.5" />
+                {{ isSavingSetupVideo ? 'Enviando...' : (setupVideoMode === 'upload' ? 'Enviar & Fixar Vídeo' : 'Salvar & Fixar Vídeo') }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Embedded Responsive Video Player -->
+        <div
+          v-if="setupVideo?.video_url && isSetupVideoExpanded"
+          class="rounded-xl overflow-hidden border border-border bg-black aspect-video max-h-[420px] w-full"
+        >
+          <video
+            v-if="setupVideo.player_type === 'video'"
+            :src="resolvedSetupVideoSrc"
+            controls
+            playsinline
+            preload="metadata"
+            class="w-full h-full object-contain bg-black"
+          />
+          <iframe
+            v-else
+            :src="resolvedSetupVideoSrc"
+            class="w-full h-full border-0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowfullscreen
+          />
+        </div>
+      </div>
+
       <!-- Account Isolation Banner -->
       <div
         class="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -994,98 +1890,224 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Discovered Notion Pages -->
-          <div
-            v-if="discoveredNotionPages.length > 0"
-            class="rounded-xl border border-primary bg-bg-secondary p-4 space-y-3"
-          >
+          <!-- Automatic Notion Page Selector (Checkboxes + Automatic Subpages!) -->
+          <div class="rounded-xl border border-border bg-bg-secondary p-4 space-y-3">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div class="text-xs font-bold text-primary flex items-center gap-1.5">
-                <Sparkles class="w-4 h-4" />
-                Discovered Notion Pages, Wikis &amp; Databases ({{ filteredDiscoveredPages.length }} / {{ discoveredNotionPages.length }})
+              <div class="space-y-0.5">
+                <div class="text-xs font-bold text-text flex items-center gap-1.5 flex-wrap">
+                  <FolderTree class="w-4 h-4 text-primary shrink-0" />
+                  <span>Choose Notion Pages for Hermes</span>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[0.62rem] font-extrabold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
+                  >
+                    Subpages Automatic
+                  </span>
+                  <span
+                    v-if="notionPages.length > 0"
+                    class="px-2 py-0.5 rounded-full text-[0.62rem] font-extrabold bg-primary text-white"
+                  >
+                    {{ notionPages.length }} selected<template v-if="autoIncludedSubpagesCount > 0"> + {{ autoIncludedSubpagesCount }} subpages</template>
+                  </span>
+                </div>
+                <p class="text-[0.7rem] text-text-muted">
+                  Select which pages from your Notion API key Hermes can access. Every nested subpage inside a selected page is included automatically!
+                </p>
               </div>
-              <div class="flex items-center gap-2">
-                <div class="relative">
+              <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                <button
+                  v-if="notionApiKeyConfigured || notionApiKeyInput.trim()"
+                  type="button"
+                  @click="notionApiKeyInput.trim() ? handleTestNotion() : loadNotionAccessiblePages(true)"
+                  :disabled="isLoadingNotionPages || isTestingNotion"
+                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-surface text-[0.7rem] font-bold text-text hover:border-primary cursor-pointer"
+                >
+                  <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': isLoadingNotionPages || isTestingNotion }" />
+                  Refresh Pages
+                </button>
+                <button
+                  v-if="rootNotionCount > 0"
+                  type="button"
+                  @click="selectAllRootNotionPages"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-[0.7rem] font-bold text-primary hover:border-primary cursor-pointer"
+                >
+                  Select All ({{ rootNotionCount }})
+                </button>
+                <button
+                  v-if="notionPages.length > 0"
+                  type="button"
+                  @click="clearAllSelectedNotionPages"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-[0.7rem] font-bold text-text-muted hover:text-red-500 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <!-- Loading state -->
+            <div
+              v-if="isLoadingNotionPages || isTestingNotion"
+              class="py-6 flex items-center justify-center gap-2 text-xs text-text-muted"
+            >
+              <RefreshCw class="w-4 h-4 animate-spin text-primary" />
+              Loading pages from your Notion workspace...
+            </div>
+
+            <!-- Not connected yet -->
+            <div
+              v-else-if="discoveredNotionPages.length === 0 && !notionApiKeyConfigured"
+              class="rounded-xl border border-dashed border-border bg-surface p-5 text-center text-xs text-text-muted"
+            >
+              Paste your <strong>Notion Integration Secret</strong> above and click <strong>Test &amp; Discover Pages</strong> (or <strong>Save</strong>) — your Notion pages will appear automatically right here so you can check the ones you want!
+            </div>
+
+            <!-- Connected, empty result -->
+            <div
+              v-else-if="discoveredNotionPages.length === 0"
+              class="rounded-xl border border-dashed border-border bg-surface p-5 text-center text-xs text-text-muted space-y-2"
+            >
+              <p>No pages returned yet from Notion. Make sure your pages are shared with your integration (<strong>Connections → Connect to</strong> in Notion), then click <strong>Refresh Pages</strong>.</p>
+            </div>
+
+            <!-- Interactive Checkbox Grid -->
+            <template v-else>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="relative flex-1 min-w-[200px] max-w-sm">
                   <Search class="w-3.5 h-3.5 text-text-subtle absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     v-model="discoveredSearch"
                     type="text"
-                    placeholder="Filter pages (e.g. Wiki, Tati)..."
-                    class="pl-8 pr-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary w-52"
+                    placeholder="Search pages, Wikis or subpages..."
+                    class="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary"
                   />
                 </div>
-                <button
-                  type="button"
-                  @click="discoveredNotionPages = []; discoveredSearch = ''"
-                  class="text-[0.7rem] text-text-muted hover:text-text cursor-pointer"
+                <label
+                  v-if="nestedSubpageTotalCount > 0"
+                  class="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold text-text-muted cursor-pointer"
                 >
-                  Dismiss
-                </button>
+                  <input
+                    v-model="showSubpagesInPicker"
+                    type="checkbox"
+                    class="rounded border-border text-primary focus:ring-primary"
+                  />
+                  Show nested subpages ({{ nestedSubpageTotalCount }})
+                </label>
               </div>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto custom-scrollbar">
-              <div
-                v-for="item in filteredDiscoveredPages"
-                :key="item.page_id"
-                class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface border border-border"
-              >
-                <div class="flex items-center gap-2 min-w-0">
-                  <Database v-if="item.resource_type === 'database'" class="w-4 h-4 text-indigo-500 shrink-0" />
-                  <FileText v-else class="w-4 h-4 text-primary shrink-0" />
-                  <div class="min-w-0">
-                    <div class="text-xs font-bold text-text truncate flex items-center gap-1.5">
-                      <span class="truncate">{{ item.title }}</span>
-                      <span
-                        v-if="item.is_wiki"
-                        class="px-1.5 py-0.5 rounded text-[0.58rem] font-extrabold bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-200 shrink-0"
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto custom-scrollbar pr-0.5">
+                <div
+                  v-for="item in filteredDiscoveredPages"
+                  :key="item.page_id"
+                  role="checkbox"
+                  :aria-checked="isNotionItemSelected(item) || isNotionItemAutoIncluded(item)"
+                  tabindex="0"
+                  @click="toggleNotionPageSelection(item)"
+                  @keydown.enter.prevent="toggleNotionPageSelection(item)"
+                  @keydown.space.prevent="toggleNotionPageSelection(item)"
+                  class="flex items-start justify-between gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none"
+                  :class="
+                    isNotionItemSelected(item)
+                      ? 'bg-primarySoft dark:bg-surface border-primary shadow-sm'
+                      : isNotionItemAutoIncluded(item)
+                      ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700'
+                      : 'bg-surface border-border hover:border-primary'
+                  "
+                >
+                  <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                    <CheckSquare
+                      v-if="isNotionItemSelected(item)"
+                      class="w-4 h-4 text-primary shrink-0 mt-0.5"
+                    />
+                    <CheckCircle2
+                      v-else-if="isNotionItemAutoIncluded(item)"
+                      class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                    />
+                    <Square
+                      v-else
+                      class="w-4 h-4 text-text-subtle shrink-0 mt-0.5"
+                    />
+
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-bold text-text flex items-center gap-1.5 flex-wrap">
+                        <Database v-if="item.resource_type === 'database'" class="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <FileText v-else class="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span class="truncate">{{ item.title }}</span>
+                        <span
+                          v-if="item.is_wiki"
+                          class="px-1.5 py-0.5 rounded text-[0.58rem] font-extrabold bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-200 shrink-0"
+                        >
+                          WIKI
+                        </span>
+                      </div>
+
+                      <div
+                        v-if="item.subpage_count && item.subpage_count > 0"
+                        class="text-[0.65rem] font-semibold text-emerald-700 dark:text-emerald-300 mt-1 truncate"
+                        :title="(item.subpages_preview || []).join(', ')"
                       >
-                        WIKI
-                      </span>
+                        + {{ item.subpage_count }} subpage{{ item.subpage_count > 1 ? 's' : '' }} automatic
+                        <span v-if="item.subpages_preview?.length" class="font-normal opacity-80">
+                          ({{ item.subpages_preview.slice(0, 3).join(', ') }}{{ item.subpage_count > 3 ? '...' : '' }})
+                        </span>
+                      </div>
+
+                      <div
+                        v-else-if="isNotionItemAutoIncluded(item)"
+                        class="text-[0.65rem] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5 truncate"
+                      >
+                        Included automatically via "{{ item.root_ancestor_title || item.parent_title }}"
+                      </div>
+
+                      <div v-else-if="item.parent_title" class="text-[0.64rem] text-text-muted mt-0.5 truncate">
+                        {{ item.parent_title }} › {{ item.title }}
+                      </div>
                     </div>
-                    <div v-if="item.parent_title" class="text-[0.64rem] text-text-muted truncate">
-                      {{ item.parent_title }} › {{ item.title }}
-                    </div>
-                    <div class="text-[0.62rem] text-text-subtle font-mono truncate">{{ item.page_id }}</div>
                   </div>
+
+                  <a
+                    v-if="item.url"
+                    :href="item.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    @click.stop
+                    class="p-1 rounded-md text-text-subtle hover:text-primary shrink-0"
+                    title="Open in Notion"
+                  >
+                    <ExternalLink class="w-3.5 h-3.5" />
+                  </a>
                 </div>
-                <button
-                  type="button"
-                  @click="importDiscoveredPage(item)"
-                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary text-white text-[0.7rem] font-bold hover:opacity-90 cursor-pointer shrink-0"
-                >
-                  <Download class="w-3 h-3" /> Import
-                </button>
               </div>
-            </div>
+              <p class="text-[0.68rem] text-text-muted">
+                After selecting your pages, click <strong>Save</strong> (or <strong>Save &amp; Sync to Hermes</strong>) at the top to apply.
+              </p>
+            </template>
           </div>
 
-          <!-- Structured Notion Pages List -->
-          <div class="space-y-3 pt-2">
+          <!-- Selected Pages Details & Optional Manual Editor (Collapsible) -->
+          <div class="space-y-3 pt-1">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <h3 class="text-sm font-bold text-text">Your Notion Pages &amp; Databases</h3>
-                <p class="text-xs text-text-muted">
-                  Organize by category and CEFR level so Hermes knows exactly where to read and create materials.
-                </p>
-              </div>
               <button
                 type="button"
-                @click="addEmptyNotionPage"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-bg-secondary border border-border text-xs font-bold text-text hover:border-primary hover:text-primary transition-all cursor-pointer"
+                @click="showManualNotionEditor = !showManualNotionEditor"
+                class="inline-flex items-center gap-1.5 text-xs font-bold text-text-muted hover:text-text cursor-pointer"
               >
-                <Plus class="w-3.5 h-3.5" /> Add Page / Database
+                <ChevronUp v-if="showManualNotionEditor" class="w-4 h-4" />
+                <ChevronDown v-else class="w-4 h-4" />
+                <span>Advanced Page Options &amp; Manual Links ({{ notionPages.length }} selected)</span>
+              </button>
+              <button
+                type="button"
+                @click="showManualNotionEditor = true; addEmptyNotionPage()"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-bg-secondary border border-border text-xs font-bold text-text hover:border-primary hover:text-primary transition-all cursor-pointer"
+              >
+                <Plus class="w-3.5 h-3.5" /> Add Manual URL
               </button>
             </div>
 
-            <div
-              v-if="notionPages.length === 0"
-              class="rounded-xl border border-dashed border-border bg-bg-secondary p-6 text-center text-xs text-text-muted"
-            >
-              No Notion pages configured yet. Click <strong>Add Page / Database</strong> or use
-              <strong>Test &amp; Discover Pages</strong> to import directly from your Notion workspace.
+            <div v-if="showManualNotionEditor && notionPages.length === 0" class="rounded-xl border border-dashed border-border bg-bg-secondary p-5 text-center text-xs text-text-muted">
+              No Notion pages selected yet. Check any pages in the list above or click <strong>Add Manual URL</strong>.
             </div>
 
-            <div v-else class="space-y-3">
+            <div v-else-if="showManualNotionEditor" class="space-y-3">
               <div
                 v-for="page in notionPages"
                 :key="page.id"
@@ -1528,7 +2550,7 @@ onMounted(() => {
           <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              @click="loadHermesStatus"
+              @click="loadHermesStatus(true)"
               :disabled="isLoadingHermesStatus"
               class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:bg-surface-hover cursor-pointer"
             >
@@ -1593,24 +2615,65 @@ onMounted(() => {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <!-- Direct Chat Console with Hermes -->
         <div class="lg:col-span-8 bg-surface border border-border rounded-2xl p-5 flex flex-col space-y-4 shadow-sm">
-          <div class="flex items-center justify-between gap-2 border-b border-border pb-3">
-            <div>
-              <h3 class="text-sm font-bold text-text flex items-center gap-2">
-                <MessageCircle class="w-4 h-4 text-primary" />
-                Talk to Hermes Directly
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+            <div class="min-w-0">
+              <h3 class="text-sm font-bold text-text flex items-center gap-2 flex-wrap">
+                <MessageCircle class="w-4 h-4 text-primary shrink-0" />
+                <span>Talk to Hermes Directly</span>
+                <span
+                  v-if="activeHermesSessionId"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 max-w-[260px] truncate"
+                  :title="activeHermesSessionTitle || activeHermesSessionId"
+                >
+                  Session: {{ activeHermesSessionTitle || activeHermesSessionId }}
+                </span>
               </h3>
               <p class="text-xs text-text-muted">
-                Ask Hermes to create Notion pages, plan lessons, or run tasks without leaving the Dashboard.
+                Ask Hermes naturally or type <code class="font-mono text-primary">/help</code> for Telegram-style slash commands (<code class="font-mono">/model</code>, <code class="font-mono">/notion</code>, <code class="font-mono">/catalog</code>, <code class="font-mono">/students</code>, <code class="font-mono">/new</code>).
               </p>
             </div>
-            <button
-              v-if="hermesChatHistory.length > 0"
-              type="button"
-              @click="handleClearHermesChat"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.7rem] font-bold text-text-muted hover:text-text cursor-pointer"
-            >
-              <Eraser class="w-3.5 h-3.5" /> Clear
-            </button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                v-if="activeHermesSessionId"
+                type="button"
+                @click="handleBackToDefaultChat"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.7rem] font-bold text-text hover:border-primary cursor-pointer"
+              >
+                <ArrowLeft class="w-3.5 h-3.5" /> Dashboard Chat
+              </button>
+              <button
+                type="button"
+                @click="handleNewHermesSession"
+                :disabled="isSendingHermesChat || isLoadingSessionMessages"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-primary bg-primarySoft dark:bg-bg-secondary text-[0.7rem] font-bold text-primary hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                title="Start a brand-new clean session (/new)"
+              >
+                <Plus class="w-3.5 h-3.5" /> New
+              </button>
+              <button
+                v-if="hermesChatHistory.length > 0"
+                type="button"
+                @click="handleClearHermesChat"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.7rem] font-bold text-text-muted hover:text-text cursor-pointer"
+              >
+                <Eraser class="w-3.5 h-3.5" /> Clear
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Remote Session Banner -->
+          <div
+            v-if="activeHermesSessionId"
+            class="rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-indigo-900 dark:text-indigo-100"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <Database class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">
+                Viewing &amp; continuing session <strong>{{ activeHermesSessionTitle || activeHermesSessionId }}</strong>
+                <span v-if="activeHermesSessionSource" class="opacity-80"> ({{ activeHermesSessionSource }})</span>
+              </span>
+            </div>
+            <span class="font-mono text-[0.65rem] opacity-75 shrink-0 hidden sm:inline">{{ activeHermesSessionId }}</span>
           </div>
 
           <!-- Quick Prompts -->
@@ -1633,63 +2696,73 @@ onMounted(() => {
             class="flex-1 min-h-[300px] max-h-[440px] overflow-y-auto custom-scrollbar rounded-xl border border-border bg-bg-secondary p-4 space-y-3"
           >
             <div
-              v-if="hermesChatHistory.length === 0"
+              v-if="isLoadingSessionMessages"
+              class="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-xs text-text-muted space-y-2"
+            >
+              <RefreshCw class="w-6 h-6 animate-spin text-primary" />
+              <p class="font-bold text-text">Loading Hermes session history...</p>
+            </div>
+
+            <div
+              v-else-if="hermesChatHistory.length === 0"
               class="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-xs text-text-muted space-y-2"
             >
               <Bot class="w-8 h-8 text-primary opacity-70" />
               <p class="font-bold text-text">Hermes is ready to assist you</p>
               <p class="max-w-md">
-                Click a quick command above or type what you want Hermes to create or check in your Notion workspace.
+                Click a quick command above, click <strong>/</strong> for Telegram-style slash commands, or click any session in <strong>Recent Hermes Sessions</strong> to jump back in.
               </p>
             </div>
 
-            <div
-              v-for="msg in hermesChatHistory"
-              :key="msg.id"
-              class="flex"
-              :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
-            >
+            <template v-else>
               <div
-                class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap"
-                :class="
-                  msg.role === 'user'
-                    ? 'bg-primary text-white rounded-br-sm'
-                    : 'bg-surface border border-border text-text rounded-bl-sm'
-                "
+                v-for="msg in hermesChatHistory"
+                :key="msg.id"
+                class="flex"
+                :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
               >
-                <div class="text-[0.62rem] font-bold uppercase opacity-75 mb-1">
-                  {{ msg.role === 'user' ? 'You' : `Hermes (${hermesStatus?.profile || hermesProfileName || 'agent'})` }}
-                </div>
-                <div>{{ msg.content }}</div>
                 <div
-                  v-if="msg.actions && msg.actions.length > 0"
-                  class="mt-2.5 pt-2 border-t border-border flex flex-wrap gap-1.5"
+                  class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap"
+                  :class="
+                    msg.role === 'user'
+                      ? 'bg-primary text-white rounded-br-sm'
+                      : 'bg-surface border border-border text-text rounded-bl-sm'
+                  "
                 >
-                  <template v-for="(act, idx) in msg.actions" :key="idx">
-                    <button
-                      v-if="act.dashboard_url"
-                      type="button"
-                      @click="router.push(act.dashboard_url)"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white text-[0.68rem] font-bold hover:opacity-90 cursor-pointer"
-                    >
-                      <ExternalLink class="w-3 h-3" />
-                      {{ act.dashboard_label || 'Open in Dashboard' }}
-                      <span v-if="act.status_label" class="opacity-85">({{ act.status_label }})</span>
-                    </button>
-                    <a
-                      v-else-if="act.url"
-                      :href="act.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-bg-secondary border border-border text-primary text-[0.68rem] font-bold hover:border-primary"
-                    >
-                      <ExternalLink class="w-3 h-3" />
-                      Open in Notion
-                    </a>
-                  </template>
+                  <div class="text-[0.62rem] font-bold uppercase opacity-75 mb-1">
+                    {{ msg.role === 'user' ? 'You' : `Hermes (${hermesStatus?.profile || hermesProfileName || 'agent'})` }}
+                  </div>
+                  <div>{{ msg.content }}</div>
+                  <div
+                    v-if="msg.actions && msg.actions.length > 0"
+                    class="mt-2.5 pt-2 border-t border-border flex flex-wrap gap-1.5"
+                  >
+                    <template v-for="(act, idx) in msg.actions" :key="idx">
+                      <button
+                        v-if="act.dashboard_url"
+                        type="button"
+                        @click="router.push(act.dashboard_url)"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white text-[0.68rem] font-bold hover:opacity-90 cursor-pointer"
+                      >
+                        <ExternalLink class="w-3 h-3" />
+                        {{ act.dashboard_label || 'Open in Dashboard' }}
+                        <span v-if="act.status_label" class="opacity-85">({{ act.status_label }})</span>
+                      </button>
+                      <a
+                        v-else-if="act.url"
+                        :href="act.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-bg-secondary border border-border text-primary text-[0.68rem] font-bold hover:border-primary"
+                      >
+                        <ExternalLink class="w-3 h-3" />
+                        Open in Notion
+                      </a>
+                    </template>
+                  </div>
                 </div>
               </div>
-            </div>
+            </template>
 
             <div v-if="isSendingHermesChat" class="flex justify-start">
               <div class="rounded-2xl px-4 py-2.5 text-xs bg-surface border border-border text-text-muted flex items-center gap-2">
@@ -1699,25 +2772,94 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Input Row -->
-          <div class="flex items-end gap-2">
-            <textarea
-              v-model="hermesChatInput"
-              @keydown="handleHermesKeydown"
-              rows="2"
-              placeholder="Ask Hermes to create a Notion lesson, organize materials, or manage your workflow... (Enter to send)"
-              :style="{ backgroundColor: 'var(--input-bg)', color: 'var(--text)' }"
-              class="flex-1 px-3.5 py-2.5 rounded-xl bg-input border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary resize-none"
-            />
-            <button
-              type="button"
-              @click="handleSendHermesChat()"
-              :disabled="isSendingHermesChat || !hermesChatInput.trim()"
-              class="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-45 cursor-pointer shrink-0"
+          <!-- Input Row + Telegram-Style Slash Command Palette -->
+          <div class="relative">
+            <!-- Floating Slash Command Menu -->
+            <div
+              v-if="isSlashMenuOpen && filteredSlashCommands.length > 0"
+              class="absolute bottom-full left-0 right-0 mb-2 z-30 rounded-2xl border border-primary bg-surface shadow-xl overflow-hidden"
             >
-              <Send class="w-4 h-4" />
-              Send
-            </button>
+              <div class="px-3.5 py-2 bg-bg-secondary border-b border-border flex items-center justify-between text-[0.68rem]">
+                <span class="font-bold text-text flex items-center gap-1.5">
+                  <Terminal class="w-3.5 h-3.5 text-primary" />
+                  Hermes Slash Commands ({{ filteredSlashCommands.length }})
+                </span>
+                <button
+                  type="button"
+                  @click="showSlashPalette = false"
+                  class="text-text-muted hover:text-text font-semibold cursor-pointer"
+                >
+                  Close (Esc)
+                </button>
+              </div>
+              <div class="max-h-60 overflow-y-auto custom-scrollbar divide-y divide-border">
+                <button
+                  v-for="(cmd, cIdx) in filteredSlashCommands"
+                  :key="cmd.command"
+                  type="button"
+                  @click="handleSelectSlashCommand(cmd)"
+                  class="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                  :class="
+                    cIdx === slashSelectedIndex
+                      ? 'bg-primarySoft dark:bg-bg-secondary text-text'
+                      : 'bg-surface hover:bg-bg-secondary text-text'
+                  "
+                >
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <code class="text-xs font-mono font-extrabold text-primary">{{ cmd.command }}</code>
+                      <span
+                        v-if="cmd.usage !== cmd.command"
+                        class="text-[0.65rem] font-mono text-text-muted"
+                      >
+                        {{ cmd.usage.replace(cmd.command, '').trim() }}
+                      </span>
+                    </div>
+                    <p class="text-[0.68rem] text-text-muted truncate mt-0.5">{{ cmd.description }}</p>
+                  </div>
+                  <span
+                    class="px-2 py-0.5 rounded-md text-[0.6rem] font-bold uppercase shrink-0 border border-border bg-bg-secondary text-text-muted"
+                  >
+                    {{ SLASH_ARG_COMMANDS.has(cmd.command) ? 'Insert' : 'Run' }}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-end gap-2">
+              <button
+                type="button"
+                @click="toggleSlashPalette"
+                class="inline-flex items-center justify-center gap-1 px-3 py-3 rounded-xl border text-xs font-mono font-black transition-colors cursor-pointer shrink-0"
+                :class="
+                  isSlashMenuOpen
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-bg-secondary border-border text-text hover:border-primary hover:text-primary'
+                "
+                title="Open Hermes Slash Commands (/help, /model, /notion, /catalog, /students, /new...)"
+              >
+                <Terminal class="w-4 h-4" />
+                <span>/</span>
+              </button>
+              <textarea
+                ref="hermesInputRef"
+                v-model="hermesChatInput"
+                @keydown="handleHermesKeydown"
+                rows="2"
+                placeholder="Type / for commands (/help, /model, /notion, /catalog, /new) or ask Hermes anything... (Enter to send)"
+                :style="{ backgroundColor: 'var(--input-bg)', color: 'var(--text)' }"
+                class="flex-1 px-3.5 py-2.5 rounded-xl bg-input border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary resize-none"
+              />
+              <button
+                type="button"
+                @click="handleSendHermesChat()"
+                :disabled="isSendingHermesChat || !hermesChatInput.trim()"
+                class="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-45 cursor-pointer shrink-0"
+              >
+                <Send class="w-4 h-4" />
+                Send
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1747,24 +2889,99 @@ onMounted(() => {
           </div>
 
           <div class="bg-surface border border-border rounded-2xl p-5 space-y-3 shadow-sm">
-            <h3 class="text-sm font-bold text-text flex items-center gap-2">
-              <Database class="w-4 h-4 text-primary" />
-              Recent Hermes Sessions
-            </h3>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-text flex items-center gap-2">
+                <Database class="w-4 h-4 text-primary" />
+                Recent Hermes Sessions
+                <span
+                  v-if="hermesStatus?.sessions?.length"
+                  class="px-1.5 py-0.5 rounded-full text-[0.62rem] font-extrabold bg-bg-secondary border border-border text-text-muted"
+                >
+                  {{ hermesStatus.sessions.length }}
+                </span>
+              </h3>
+              <button
+                type="button"
+                @click="handleNewHermesSession"
+                :disabled="isLoadingSessionMessages"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-bg-secondary border border-border text-[0.68rem] font-bold text-text hover:border-primary hover:text-primary cursor-pointer"
+                title="Start a new Hermes session"
+              >
+                <Plus class="w-3 h-3" /> New
+              </button>
+            </div>
             <div
               v-if="!hermesStatus?.sessions?.length"
               class="rounded-xl bg-bg-secondary border border-border p-4 text-xs text-text-muted"
             >
               No remote sessions returned yet (connect <code class="font-mono">HERMES_API_URL</code> to view live sessions).
             </div>
-            <div v-else class="space-y-2 max-h-52 overflow-y-auto custom-scrollbar">
+            <div v-else class="space-y-2 max-h-80 overflow-y-auto custom-scrollbar pr-0.5">
               <div
                 v-for="(sess, idx) in hermesStatus.sessions"
                 :key="sess.id || idx"
-                class="rounded-xl bg-bg-secondary border border-border p-3 space-y-1"
+                role="button"
+                tabindex="0"
+                @click="handleOpenHermesSession(sess)"
+                @keydown.enter="handleOpenHermesSession(sess)"
+                class="group rounded-xl border p-3 space-y-1.5 transition-all cursor-pointer"
+                :class="
+                  activeHermesSessionId === sess.id || (!activeHermesSessionId && defaultHermesSessionId === sess.id)
+                    ? 'bg-primarySoft dark:bg-bg-secondary border-primary shadow-sm'
+                    : 'bg-bg-secondary border-border hover:border-primary'
+                "
               >
-                <div class="text-xs font-bold text-text truncate">{{ sess.title || sess.id || 'Session' }}</div>
-                <div class="text-[0.68rem] text-text-muted truncate">{{ sess.platform || sess.source || '' }}</div>
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="text-xs font-bold text-text truncate flex items-center gap-1.5">
+                      <span class="truncate">{{ sess.title || sess.id || 'Session' }}</span>
+                      <span
+                        v-if="activeHermesSessionId === sess.id || (!activeHermesSessionId && defaultHermesSessionId === sess.id)"
+                        class="px-1.5 py-0.5 rounded-full text-[0.58rem] font-extrabold uppercase bg-primary text-white shrink-0"
+                      >
+                        Active
+                      </span>
+                    </div>
+                    <p
+                      v-if="sess.preview && sess.preview !== sess.title"
+                      class="text-[0.66rem] text-text-muted line-clamp-1 mt-0.5"
+                    >
+                      {{ sess.preview }}
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      @click="handleDeleteHermesSession(sess, $event)"
+                      :disabled="deletingSessionId === sess.id"
+                      class="p-1 rounded-md text-text-subtle hover:text-red-500 hover:bg-surface transition-colors cursor-pointer"
+                      title="Delete session"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                    <ChevronRight class="w-3.5 h-3.5 text-text-subtle group-hover:text-primary transition-colors" />
+                  </div>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-[0.64rem] text-text-muted">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span
+                      class="px-1.5 py-0.5 rounded font-bold uppercase text-[0.58rem]"
+                      :class="
+                        (sess.source || sess.platform) === 'telegram'
+                          ? 'bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200'
+                          : 'bg-surface border border-border text-text-muted'
+                      "
+                    >
+                      {{ sess.source || sess.platform || 'api' }}
+                    </span>
+                    <span v-if="sess.message_count !== undefined">
+                      {{ sess.message_count }} msg{{ sess.message_count === 1 ? '' : 's' }}
+                    </span>
+                  </div>
+                  <span v-if="sess.last_active || sess.started_at" class="truncate opacity-80">
+                    {{ formatSessionTimestamp(sess.last_active || sess.started_at) }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -1807,7 +3024,7 @@ onMounted(() => {
         <span>{{ promptsError }}</span>
         <button
           type="button"
-          @click="loadPrompts"
+          @click="loadPrompts(false)"
           class="px-3 py-1.5 rounded-lg bg-primary text-white font-bold cursor-pointer"
         >
           Retry
@@ -1830,7 +3047,7 @@ onMounted(() => {
             </div>
             <button
               type="button"
-              @click="loadPrompts"
+              @click="loadPrompts(false)"
               :disabled="isLoadingPrompts"
               class="p-2 rounded-xl bg-bg-secondary border border-border text-text-muted hover:text-text cursor-pointer"
               title="Reload prompts"

@@ -386,19 +386,33 @@ class LearningTrailService:
 
     @classmethod
     def _broadcast_full_trail(cls, student: User, updated_trail: Dict[str, Any], action: str = "saved") -> None:
-        event_data = {
+        is_unlocked = bool(updated_trail.get("is_unlocked_for_student", False))
+        base_event = {
             "student_id": str(getattr(student, "id", "") or ""),
             "student_username": student.username,
             "student_name": getattr(student, "name", student.username),
-            "is_unlocked_for_student": bool(updated_trail.get("is_unlocked_for_student", False)),
-            "trail": updated_trail,
+            "is_unlocked_for_student": is_unlocked,
             "action": action,
         }
+        teacher_event_data = {**base_event, "trail": updated_trail}
+        student_event_data = {**base_event, "trail": updated_trail if is_unlocked else None}
 
         def _send():
             try:
-                notify_teacher(event_type="learning_trail_updated", data=event_data)
-                notify_user(user_id=student.username, event_type="learning_trail_updated", data=event_data)
+                notify_teacher(event_type="learning_trail_updated", data=teacher_event_data)
+                notify_user(user_id=student.username, event_type="learning_trail_updated", data=student_event_data)
+                stu_id = getattr(student, "id", None)
+                if stu_id and str(stu_id).strip().lower() != str(student.username).strip().lower():
+                    notify_user(user_id=str(stu_id), event_type="learning_trail_updated", data=student_event_data)
+                notify_teacher(
+                    event_type="dashboard_updated",
+                    data={
+                        "section": "learning_trails",
+                        "action": action,
+                        "student_username": student.username,
+                        "is_unlocked_for_student": is_unlocked,
+                    },
+                )
             except Exception as err:
                 logger.warning(f"[LearningTrail] Error broadcasting learning_trail_updated: {err}")
 
@@ -417,6 +431,7 @@ class LearningTrailService:
         student_username: str,
         trail_data: Dict[str, Any],
         preserve_student_progress: bool = False,
+        broadcast_action: str = "saved",
     ) -> Dict[str, Any]:
         """
         Saves a custom learning trail for a specific student and broadcasts live via WebSocket.
@@ -484,15 +499,16 @@ class LearningTrailService:
         from shared.cache import bump_cache_version, invalidate_exam_caches
 
         cache.delete(f"user_trail_{student.username}")
+        cache.delete(f"user_trail_{str(student.username).strip().lower()}")
         cache.delete(f"user_goals_{student.username}")
         bump_cache_version("dashboard_students_list_ver")
         invalidate_exam_caches(student.username)
 
         logger.info(
-            f"[LearningTrail] Student trail for {student.username} saved by {teacher_user.username}."
+            f"[LearningTrail] Student trail for {student.username} saved by {teacher_user.username} (action={broadcast_action})."
         )
         updated_trail = cls.get_student_trail(student)
-        cls._broadcast_full_trail(student, updated_trail, action="saved")
+        cls._broadcast_full_trail(student, updated_trail, action=broadcast_action)
         return updated_trail
 
     @classmethod
@@ -509,22 +525,13 @@ class LearningTrailService:
 
         trail = cls.get_student_trail(student)
         trail["is_unlocked_for_student"] = bool(is_unlocked)
-        updated = cls.save_student_trail(teacher_user, student.username, trail, preserve_student_progress=True)
-
-        # Also notify dashboard students list so unlock badges refresh live
-        try:
-            notify_teacher(
-                event_type="dashboard_updated",
-                data={
-                    "section": "learning_trails",
-                    "action": "access_updated",
-                    "student_username": student.username,
-                    "is_unlocked_for_student": bool(is_unlocked),
-                },
-            )
-        except Exception:
-            pass
-
+        updated = cls.save_student_trail(
+            teacher_user,
+            student.username,
+            trail,
+            preserve_student_progress=True,
+            broadcast_action="access_updated",
+        )
         return updated
 
     @classmethod
@@ -1028,4 +1035,9 @@ class LearningTrailService:
         prev_unlocked = cls.is_trail_unlocked_for_student(student)
         empty_trail = cls.create_empty_trail(student)
         empty_trail["is_unlocked_for_student"] = prev_unlocked
-        return cls.save_student_trail(teacher_user, student_username, empty_trail)
+        return cls.save_student_trail(
+            teacher_user,
+            student_username,
+            empty_trail,
+            broadcast_action="reset",
+        )

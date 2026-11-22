@@ -918,6 +918,50 @@ def reindex_cefr_embeddings_task(
             pass
 
 
+_COLAB_DEFAULT_IMG_MODEL = "stabilityai/stable-diffusion-xl-base-1.0"
+_COLAB_DEFAULT_NEG_PROMPT = (
+    "text, words, letters, numbers, digits, alphabet, typography, font, handwriting, "
+    "scoreboard, table, list, chart text, labels, captions, signage, subtitle, watermark, "
+    "signature, logo, gibberish, alien symbols, blurry, out of focus, low quality, ugly, "
+    "deformed, distorted, mutated, extra fingers, extra limbs, messy, cluttered, collage, "
+    "split screen, frame, border, dark horror, grotesque"
+)
+
+_TEXT_INDUCING_PROMPT_RE = re.compile(
+    r"\b(scoreboard|ranking\s+list|command\s+console|terminal\s+screen|blinking\s+cursor|"
+    r"text\s+lines|written\s+text|with\s+labels|labeled|numbered\s+list|chart\s+showing|"
+    r"top\s+\d+\s+ranking|spreadsheet|code\s+editor|words\s+on|letters\s+on)\b",
+    re.IGNORECASE,
+)
+
+_ABSTRACT_TECH_HINTS = (
+    "rag", "embedding", "vector", "chunk", "retrieval", "rerank", "re-rank", "pipeline",
+    "ingestion", "llm", "prompt", "token", "context", "hallucination", "top-k", "index",
+    "database", "api", "algorithm", "software", "cloud", "latency", "cache", "semantic",
+    "query", "transformer", "neural", "metadata", "workflow", "architecture", "microservice",
+)
+
+
+def _build_colab_job_payload(prompt_items: list[dict]) -> dict:
+    model_id = (os.getenv("COLAB_IMAGE_MODEL") or _COLAB_DEFAULT_IMG_MODEL).strip()
+    is_turbo = "turbo" in model_id.lower()
+    default_steps = 4 if is_turbo else 18
+    steps = int(os.getenv("COLAB_IMAGE_STEPS", str(default_steps)))
+    guidance = 0.0 if is_turbo else float(os.getenv("COLAB_IMAGE_GUIDANCE", "7.5"))
+    size = 512 if is_turbo else int(os.getenv("COLAB_IMAGE_SIZE", "768"))
+    return {
+        "model": model_id,
+        "steps": steps,
+        "guidance_scale": guidance,
+        "width": size,
+        "height": size,
+        "output_size": 640,
+        "quality": 85,
+        "negative_prompt": _COLAB_DEFAULT_NEG_PROMPT,
+        "items": prompt_items,
+    }
+
+
 def _build_didactic_flashcard_prompt(card) -> str:
     """Constrói prompt didático padronizado e sem texto para geração em lote no Colab GPU."""
     term = (getattr(card, "front", "") or "").strip()
@@ -934,20 +978,30 @@ def _build_custom_colab_prompt(
     topic: str = "",
 ) -> str:
     """
-    Constrói prompt final para o SDXL-Turbo no Colab GPU:
-    - Se o usuário (ou o LLM) forneceu um `custom_prompt`, respeita o conteúdo pedido e garante
-      instruções de clareza pedagógica + proibição de texto na imagem.
-    - Caso contrário, compõe automaticamente a partir de `front` + `topic` (com salvaguarda de alimentação).
+    Constrói prompt final de alta fidelidade visual para SDXL no Colab GPU:
+    - Bloqueia descrições que induzem texto ilegível/gibberish (ex: scoreboards, consoles, listas escritas).
+    - Adapta automaticamente conceitos técnicos/abstratos (ex: RAG, Chunking, Top-K) para ilustrações
+      3D isométricas limpas estilo editorial em estúdio, e vocabulário concreto para fotografia editorial nítida.
     """
     raw_custom = (custom_prompt or "").strip()
     term = (front or "").strip()
     clean_lower = f"{raw_custom} {term} {back} {topic}".lower()
+    is_tech_abstract = any(k in clean_lower for k in _ABSTRACT_TECH_HINTS)
 
     if raw_custom:
+        sanitized = _TEXT_INDUCING_PROMPT_RE.sub("clean glowing visual symbols without any text", raw_custom)
+        sanitized = re.sub(r"\s+", " ", sanitized).strip()
+        if is_tech_abstract and "isometric" not in sanitized.lower() and "3d" not in sanitized.lower():
+            style = (
+                "modern clean isometric 3D editorial illustration, soft studio lighting, "
+                "pastel minimalist background, Apple Keynote visual metaphor style, crystal clear subject, "
+                "strictly no text, no letters, no numbers, no watermark"
+            )
+            return f"{sanitized}, {style}"
         suffix = ""
-        if "no text" not in raw_custom.lower() and "sem texto" not in raw_custom.lower():
-            suffix = ", clean bright realistic educational photograph, sharp focus, strictly no text, no letters, no watermark"
-        return f"{raw_custom}{suffix}"
+        if "no text" not in sanitized.lower() and "sem texto" not in sanitized.lower():
+            suffix = ", clean bright editorial lighting, sharp focus, minimalist uncluttered background, strictly no text, no letters, no numbers, no watermark"
+        return f"{sanitized}{suffix}"
 
     is_food = any(
         k in clean_lower
@@ -955,15 +1009,22 @@ def _build_custom_colab_prompt(
     )
     if is_food:
         return (
-            f"Clean bright editorial photograph illustrating '{term}' with fresh healthy food on a wooden table, "
-            "natural daylight, sharp focus, minimalist background, educational flashcard illustration, "
-            "no text, no letters, no watermark, no medical equipment"
+            f"Clean bright editorial photograph illustrating '{term}' with fresh appetizing food on a warm wooden table, "
+            "natural soft daylight, shallow depth of field, minimalist uncluttered background, "
+            "strictly no text, no letters, no numbers, no watermark, no medical equipment"
         )
-    context_hint = f" (topic: {topic})" if topic else ""
+    if is_tech_abstract:
+        meaning_hint = f" representing {back[:110]}" if back else ""
+        return (
+            f"Modern clean isometric 3D editorial visual metaphor illustrating the software concept of '{term}'{meaning_hint}, "
+            "translucent glass geometric modules, glowing soft blue and amber light accents, organized studio composition, "
+            "clean light grey studio background, ultra sharp, strictly no text, no letters, no numbers, no code, no watermark"
+        )
+    context_hint = f" in an everyday {topic} setting" if topic else ""
     return (
-        f"Clean bright realistic educational photograph clearly illustrating '{term}'{context_hint}, "
-        "single clear subject centered, natural daylight, uncluttered background, high clarity, "
-        "strictly no text, no letters, no words, no labels, no watermark"
+        f"Clean bright editorial lifestyle photograph clearly showing '{term}'{context_hint}, "
+        "single clear focal subject centered in frame, natural daylight, sharp focus, uncluttered background, "
+        "strictly no text, no letters, no numbers, no signage, no watermark"
     )
 
 
@@ -1077,14 +1138,7 @@ def generate_flashcard_images_colab_task(
         output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
         with open(prompts_json, "w", encoding="utf-8") as f:
             json.dump(
-                {
-                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
-                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
-                    "width": 512,
-                    "height": 512,
-                    "quality": 82,
-                    "items": prompt_items,
-                },
+                _build_colab_job_payload(prompt_items),
                 f,
                 ensure_ascii=False,
             )
@@ -1263,14 +1317,7 @@ def generate_custom_flashcard_images_colab_task(
         output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
         with open(prompts_json, "w", encoding="utf-8") as f:
             json.dump(
-                {
-                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
-                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
-                    "width": 512,
-                    "height": 512,
-                    "quality": 82,
-                    "items": prompt_items,
-                },
+                _build_colab_job_payload(prompt_items),
                 f,
                 ensure_ascii=False,
             )
@@ -1378,6 +1425,53 @@ def generate_custom_flashcard_images_colab_task(
             pass
 
 
+def set_module_colab_img_status(module_id: str, payload: dict, timeout: int = 1800) -> None:
+    """Persiste estado de geração automática de fotos GPU Colab de um Module deck no Redis."""
+    if not module_id:
+        return
+    cache_key = f"tati:colab:module_img_status:{module_id}"
+    try:
+        cache.set(cache_key, payload, timeout=timeout)
+    except Exception:
+        pass
+    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    if redis_url.startswith(("redis://", "rediss://")):
+        try:
+            import redis as _redis
+
+            r = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            r.setex(cache_key, timeout, json.dumps(payload, ensure_ascii=False))
+        except Exception:
+            pass
+
+
+def get_module_colab_img_status(module_id: str) -> dict | None:
+    """Lê estado de geração automática de fotos GPU Colab de um Module deck."""
+    if not module_id:
+        return None
+    cache_key = f"tati:colab:module_img_status:{module_id}"
+    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    if redis_url.startswith(("redis://", "rediss://")):
+        try:
+            import redis as _redis
+
+            r = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            raw = r.get(cache_key)
+            if raw:
+                parsed = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+                if isinstance(parsed, dict):
+                    return parsed
+        except Exception:
+            pass
+    try:
+        data = cache.get(cache_key)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return None
+
+
 @shared_task(
     name="apps.activities.tasks.generate_module_flashcard_images_colab_task",
     soft_time_limit=1080,
@@ -1389,8 +1483,8 @@ def generate_module_flashcard_images_colab_task(
 ):
     """
     Gera imagens didáticas padronizadas (sem texto) em segundo plano no Google Colab GPU T4
-    (`stabilityai/sdxl-turbo`) para todos os cards de um baralho `Module.flashcards`,
-    atualizando exclusivamente o campo `image_url` de cada card e notificando o Dashboard.
+    para todos os cards de um baralho `Module.flashcards`,
+    atualizando exclusivamente o campo `image_url` de cada card e notificando o Dashboard em tempo real.
     """
     from .models import Module
     from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
@@ -1400,15 +1494,22 @@ def generate_module_flashcard_images_colab_task(
 
     module = Module.objects.filter(id=module_id).first()
     if not module:
+        set_module_colab_img_status(module_id, {"status": "error", "error": "Module not found"}, timeout=120)
         return {"success": False, "error": f"Module '{module_id}' não encontrado."}
 
     cards = list(module.flashcards or [])
     if not cards:
+        set_module_colab_img_status(module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120)
         return {"success": True, "updated": 0, "message": "Baralho sem cards."}
 
     if not ColabRunner.is_available():
         logger.warning(
             f"[Colab Module Img] Google Colab CLI indisponível para o baralho {module_id}."
+        )
+        set_module_colab_img_status(
+            module_id,
+            {"status": "error", "error": "Google Colab CLI indisponível."},
+            timeout=300,
         )
         return {
             "success": False,
@@ -1425,7 +1526,9 @@ def generate_module_flashcard_images_colab_task(
             if not isinstance(raw_card, dict):
                 continue
             existing_url = str(raw_card.get("image_url") or "").strip()
-            if not overwrite and existing_url and "flashcard_images/" in existing_url:
+            if not overwrite and existing_url and (
+                "flashcard_images/" in existing_url or "res.cloudinary.com/" in existing_url
+            ):
                 continue
             front = str(raw_card.get("front") or "").strip()
             custom_p = str(raw_card.get("image_prompt") or "").strip()
@@ -1446,20 +1549,39 @@ def generate_module_flashcard_images_colab_task(
             idx_by_file_id[file_id] = idx
 
         if not prompt_items:
+            set_module_colab_img_status(module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120)
             return {"success": True, "updated": 0, "message": "Nenhum card elegível."}
+
+        set_module_colab_img_status(
+            str(module.id),
+            {
+                "status": "running",
+                "total": len(prompt_items),
+                "updated": 0,
+                "started_at": int(time.time()),
+            },
+            timeout=1800,
+        )
+        try:
+            from apps.dashboard.services import _notify_dashboard_section
+
+            _notify_dashboard_section(
+                "flashcards",
+                "colab_images_running",
+                {
+                    "id": str(module.id),
+                    "colab_images_status": "running",
+                    "total_requested": len(prompt_items),
+                },
+            )
+        except Exception:
+            pass
 
         prompts_json = os.path.join(work_dir, "flashcard_prompts.json")
         output_tar = os.path.join(work_dir, "flashcard_images.tar.gz")
         with open(prompts_json, "w", encoding="utf-8") as f:
             json.dump(
-                {
-                    "model": os.getenv("COLAB_IMAGE_MODEL", "stabilityai/sdxl-turbo"),
-                    "steps": int(os.getenv("COLAB_IMAGE_STEPS", "4")),
-                    "width": 512,
-                    "height": 512,
-                    "quality": 82,
-                    "items": prompt_items,
-                },
+                _build_colab_job_payload(prompt_items),
                 f,
                 ensure_ascii=False,
             )
@@ -1506,6 +1628,18 @@ def generate_module_flashcard_images_colab_task(
                 latest_cards[idx]["image_url"] = final_url
                 updated += 1
 
+        set_module_colab_img_status(
+            str(module.id),
+            {
+                "status": "ready",
+                "total": len(prompt_items),
+                "updated": updated,
+                "engine": f"colab-gpu-{gpu}",
+                "finished_at": int(time.time()),
+            },
+            timeout=120,
+        )
+
         if updated > 0:
             module.flashcards = latest_cards
             module.save(update_fields=["flashcards"])
@@ -1517,6 +1651,7 @@ def generate_module_flashcard_images_colab_task(
                     "updated",
                     {
                         "id": str(module.id),
+                        "colab_images_status": "ready",
                         "colab_images_updated": updated,
                         "engine": f"colab-gpu-{gpu}",
                     },
@@ -1533,12 +1668,51 @@ def generate_module_flashcard_images_colab_task(
         }
     except ColabUnavailableError as exc:
         logger.warning(f"[Colab Module Img] Colab indisponível: {exc}")
+        set_module_colab_img_status(str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300)
         return {"success": False, "error": str(exc)}
     except Exception as exc:
         logger.error(f"[Colab Module Img] Erro inesperado no baralho {module_id}: {exc}", exc_info=True)
+        set_module_colab_img_status(str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300)
         return {"success": False, "error": str(exc)}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+
+
+@shared_task(
+    name="apps.activities.tasks.hermes_autonomous_cefr_review_task",
+    soft_time_limit=420,
+    time_limit=480,
+)
+def hermes_autonomous_cefr_review_task(
+    trigger: str = "periodic",
+    schedule_id: str | None = None,
+    max_groups: int = 5,
+    max_simulations: int = 5,
+):
+    """
+    Revisor autônomo do Hermes Agent para CEFR Materials gerados nos agendamentos.
+    Audita qualidade pedagógica (alinhamento CEFR, inglês natural, distratores, imagens),
+    corrige problemas automaticamente e NUNCA sobrescreve edições manuais de professores/programadores.
+    """
+    try:
+        from shared.hermes_autonomous_reviewer import HermesAutonomousCEFRReviewer
+
+        return HermesAutonomousCEFRReviewer.review_recent_cefr_materials(
+            trigger=trigger,
+            schedule_id=schedule_id,
+            max_groups=max_groups,
+            max_simulations=max_simulations,
+        )
+    except Exception as exc:
+        logger.error(f"[Hermes Auto-Review] Erro na revisão autônoma CEFR: {exc}", exc_info=True)
+        return {"success": False, "error": str(exc)}
+    finally:
         try:
             from django.db import close_old_connections
 

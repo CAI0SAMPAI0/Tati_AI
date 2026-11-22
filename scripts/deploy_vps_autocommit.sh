@@ -119,6 +119,12 @@ if [ -n "$WORKER_CONTAINERS" ]; then
     docker service update --force --detach=false tati_ai_celery_worker || docker service update --force tati_ai_celery_worker || true
 fi
 
+# 8.1 Recicla também o celery_beat para aplicar novos agendamentos periódicos (ex.: revisão autônoma CEFR)
+if docker service inspect tati_ai_celery_beat >/dev/null 2>&1; then
+    echo "Reciclando o serviço tati_ai_celery_beat no Swarm..."
+    docker service update --force tati_ai_celery_beat || true
+fi
+
 # 7. Teste de saúde da API
 echo "Testando endpoint de saúde na aplicação..."
 sleep 3

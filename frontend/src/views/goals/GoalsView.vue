@@ -29,10 +29,23 @@ import {
   Package,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
+import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 const router = useRouter();
 const toast = useToast();
+const { user: authUser } = useAuth();
+
+function getTrailCacheKey() {
+  const uname = String(authUser.value?.username || 'me').toLowerCase();
+  return `student:trail:${uname}`;
+}
+
+function getGoalsCacheKey() {
+  const uname = String(authUser.value?.username || 'me').toLowerCase();
+  return `student:goals_bundle:${uname}`;
+}
 
 // Aba principal: Trilha de Aprendizagem ou Metas Semanais
 const activeMainTab = ref<'trail' | 'weekly'>('trail');
@@ -518,17 +531,25 @@ const fullTrailLayout = computed(() => {
   };
 });
 
-// Carregamento dos dados da trilha
+// Carregamento dos dados da trilha (com stale-while-revalidate instantâneo)
 async function loadTrail(silent = false) {
+  const cacheKey = getTrailCacheKey();
   if (!silent) {
-    isLoadingTrail.value = true;
+    const cached = peekActivityCache<LearningTrail>(cacheKey);
+    if (cached) {
+      trail.value = cached;
+      isLoadingTrail.value = false;
+    } else {
+      isLoadingTrail.value = true;
+    }
   }
   try {
     const res = await apiGet<LearningTrail>('/users/trail');
     trail.value = res;
+    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
   } catch (err: any) {
     console.error('Error loading learning trail:', err);
-    if (!silent) {
+    if (!silent && !trail.value) {
       trail.value = {
         title: 'Learning Trail',
         level: 'B1',
@@ -545,8 +566,16 @@ async function loadTrail(silent = false) {
 
 // Carregamento das metas de estudo e sequência de dias
 async function loadGoals(silent = false) {
+  const cacheKey = getGoalsCacheKey();
   if (!silent) {
-    isLoadingGoals.value = true;
+    const cached = peekActivityCache<{ goals: Goal[]; streak: StreakData | null }>(cacheKey);
+    if (cached) {
+      goals.value = cached.goals || [];
+      streakData.value = cached.streak || null;
+      isLoadingGoals.value = false;
+    } else {
+      isLoadingGoals.value = true;
+    }
   }
   try {
     const [goalsRes, streakRes] = await Promise.allSettled([
@@ -564,6 +593,12 @@ async function loadGoals(silent = false) {
     if (streakRes.status === 'fulfilled' && streakRes.value) {
       streakData.value = streakRes.value;
     }
+
+    setActivityCache(
+      cacheKey,
+      { goals: goals.value, streak: streakData.value },
+      TTL_1_DAY_MS
+    );
   } catch (err) {
     console.error('Error loading study goals:', err);
   } finally {
@@ -703,26 +738,89 @@ function handleLearningTrailUpdate(event: any) {
       }
     }
     trail.value = { ...trail.value };
+    setActivityCache(getTrailCacheKey(), trail.value, TTL_1_DAY_MS);
   }
 }
 
-// Ouvinte de atualização em tempo real de trilha completa (ex: professora liberou a trilha ou adicionou atividades)
+// Reconcilia modais abertos quando a professora edita, adiciona, remove ou bloqueia itens em tempo real
+function reconcileOpenTrailModals(nextTrail: LearningTrail) {
+  const phases = nextTrail.phases || [];
+  if (selectedNode.value) {
+    const matchedPhase = phases.find((p) => p.id === selectedNode.value?.phase.id);
+    if (!matchedPhase || matchedPhase.status === 'locked') {
+      selectedNode.value = null;
+      toast.info('Your Learning Trail was updated by Teacher Tatiana.');
+    } else if (selectedNode.value.type === 'step' && selectedNode.value.step) {
+      const matchedStepIdx = (matchedPhase.steps || []).findIndex(
+        (s) => s.id === selectedNode.value?.step?.id
+      );
+      if (matchedStepIdx === -1) {
+        selectedNode.value = null;
+        toast.info('This activity was removed from your Learning Trail.');
+      } else {
+        selectedNode.value = {
+          ...selectedNode.value,
+          phase: matchedPhase,
+          step: matchedPhase.steps[matchedStepIdx],
+          index: matchedStepIdx,
+        };
+      }
+    } else if (selectedNode.value.type === 'exam') {
+      selectedNode.value = {
+        ...selectedNode.value,
+        phase: matchedPhase,
+        boss: matchedPhase.boss_fight,
+      };
+    }
+  }
+  if (selectedChest.value) {
+    const matchedPhase = phases.find((p) => p.id === selectedChest.value?.phase.id);
+    if (!matchedPhase) {
+      selectedChest.value = null;
+    } else {
+      selectedChest.value = {
+        ...selectedChest.value,
+        phase: matchedPhase,
+      };
+    }
+  }
+}
+
+// Ouvinte de atualização em tempo real de trilha completa (ex: professora liberou, bloqueou, adicionou ou removeu atividades)
 function handleFullTrailUpdate(event: any) {
   const data = event?.detail || event;
   if (!data) return;
+
+  const wasLocked = Boolean(trail.value?.is_in_testing || !trail.value?.phases?.length);
+
   if (data.is_unlocked_for_student === false) {
-    trail.value = {
+    selectedNode.value = null;
+    selectedChest.value = null;
+    const lockedTrail: LearningTrail = {
       title: 'Learning Trail',
       level: trail.value?.level || 'A1',
       is_in_testing: true,
       phases: [],
     };
+    trail.value = lockedTrail;
+    setActivityCache(getTrailCacheKey(), lockedTrail, TTL_1_DAY_MS);
+    if (!wasLocked) {
+      toast.info('Your Learning Trail was paused by Teacher Tatiana.');
+    }
     return;
   }
+
   if (data.trail && data.is_unlocked_for_student !== false) {
-    trail.value = { ...data.trail, is_in_testing: false };
+    const nextTrail: LearningTrail = { ...data.trail, is_in_testing: false };
+    trail.value = nextTrail;
+    setActivityCache(getTrailCacheKey(), nextTrail, TTL_1_DAY_MS);
+    reconcileOpenTrailModals(nextTrail);
+    if (wasLocked && (nextTrail.phases?.length || 0) > 0) {
+      toast.success('Teacher Tatiana unlocked your Learning Trail!');
+    }
     return;
   }
+
   loadTrail(true);
 }
 
