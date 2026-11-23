@@ -29,7 +29,7 @@ _DRIVE_SYNC_IN_MEMORY_STATUS: Dict[str, Any] = {
 }
 
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".txt", ".md", ".pptx", ".ppt", ".docx"}
-MAX_UPLOAD_SIZE_BYTES = 60 * 1024 * 1024  # 30 MB
+MAX_UPLOAD_SIZE_BYTES = 200 * 1024 * 1024  # 200 MB
 VALID_SOURCES = {choice.value for choice in RagMaterialSource}
 
 

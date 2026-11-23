@@ -1306,7 +1306,7 @@ onUnmounted(() => {
               {{ addFile ? addFile.name : 'Drop a PDF, TXT, MD, PPTX, or DOCX file here' }}
             </p>
             <p class="text-[0.7rem] text-text-muted mt-0.5">
-              {{ addFile ? formatBytes(addFile.size) : 'Max 60 MB · Automatically chunked & embedded into RAG' }}
+              {{ addFile ? formatBytes(addFile.size) : 'Max 200 MB · Automatically chunked & embedded into RAG' }}
             </p>
             <label class="inline-block mt-3 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer">
               <span>{{ addFile ? 'Change File' : 'Browse File' }}</span>
