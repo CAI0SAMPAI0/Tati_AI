@@ -26,6 +26,7 @@ import NewsSection from '@/components/dashboard/NewsSection.vue';
 import FeedbacksSection from '@/components/dashboard/FeedbacksSection.vue';
 import WhatsappSection from '@/components/dashboard/WhatsappSection.vue';
 import CefrSection from '@/components/dashboard/CefrSection.vue';
+import RagMaterialsSection from '@/components/dashboard/RagMaterialsSection.vue';
 import ExamSection from '@/components/dashboard/ExamSection.vue';
 import LearningTrailsSection from '@/components/dashboard/LearningTrailsSection.vue';
 import PremiumSection from '@/components/dashboard/PremiumSection.vue';
@@ -65,6 +66,7 @@ const validSections: DashSection[] = [
   'games',
   'news',
   'cefr',
+  'rag_materials',
   'exams',
   'premium',
   'feedbacks',
@@ -323,6 +325,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
   games: { title: 'Games', subtitle: 'WordWall games for students' },
   news: { title: 'News', subtitle: 'News, reels and links for students' },
   cefr: { title: 'CEFR Materials', subtitle: 'Diagnose and generate from PDFs' },
+  rag_materials: { title: 'RAG & Knowledge', subtitle: 'Manage Tatiana AI knowledge sources (CEFR, Drive, Notion & Uploads)' },
   exams: { title: 'Exams', subtitle: 'Review questions, AI improvements & student answers by level' },
   premium: { title: "Taty's Materials", subtitle: 'Premium materials & payments' },
   feedbacks: { title: 'Student Feedback', subtitle: 'Opinions and reviews submitted by students' },
@@ -625,6 +628,9 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
 
         <!-- 8. CEFR MATERIALS SECTION -->
         <CefrSection v-else-if="activeSection === 'cefr'" />
+
+        <!-- 8.2 RAG & KNOWLEDGE MANAGEMENT SECTION -->
+        <RagMaterialsSection v-else-if="activeSection === 'rag_materials'" />
 
         <!-- 8.5 EXAMS VERIFICATION & STUDENT ANSWERS SECTION -->
         <ExamSection v-else-if="activeSection === 'exams'" :initial-student="examTargetStudent" />

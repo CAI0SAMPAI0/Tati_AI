@@ -273,6 +273,19 @@ def invalidate_prompts_cache() -> None:
     sync_cache_delete("dashboard_config_prompts_v1")
 
 
+def invalidate_rag_materials_cache() -> None:
+    """
+    Invalida os caches da listagem, estatísticas e retrieval semântico de materiais RAG.
+    """
+    bump_cache_version("dashboard_rag_materials_ver")
+    try:
+        from shared.ai_cache import AICache
+
+        AICache.invalidate_retrieval_cache()
+    except Exception:
+        pass
+
+
 def invalidate_student_dashboard_caches(username: str) -> None:
     """
     Invalida os caches individuais de métricas e analytics de um aluno específico.

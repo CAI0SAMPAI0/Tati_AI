@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Settings,
   SlidersHorizontal,
+  Brain,
   X,
 } from 'lucide-vue-next';
 import TatiLogo from '../ui/TatiLogo.vue';
@@ -28,6 +29,7 @@ export type DashSection =
   | 'games'
   | 'news'
   | 'cefr'
+  | 'rag_materials'
   | 'exams'
   | 'premium'
   | 'feedbacks'
@@ -54,6 +56,7 @@ const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
   { id: 'games', icon: Gamepad2, label: 'Games' },
   { id: 'news', icon: Newspaper, label: 'News' },
   { id: 'cefr', icon: BookOpen, label: 'CEFR Materials' },
+  { id: 'rag_materials', icon: Brain, label: 'RAG & Knowledge' },
   { id: 'exams', icon: ExamIcon, label: 'Exams' },
   { id: 'learning_trails', icon: Compass, label: 'Learning Trails' },
   { id: 'premium', icon: Zap, label: "Taty's Materials" },

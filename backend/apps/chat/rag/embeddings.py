@@ -1,5 +1,6 @@
 import math
 import os
+import time
 import logging
 from typing import List, Optional
 from django.conf import settings
@@ -18,6 +19,7 @@ class EmbeddingService:
 
     DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
     TARGET_DIMENSION = 384
+    _hf_cooldown_until: float = 0.0
 
     def __init__(self, model_name: Optional[str] = None):
         try:
@@ -56,15 +58,15 @@ class EmbeddingService:
 
         vector = None
 
-        # 2. Tentativa via HuggingFace Inference Router (substitui api-inference.huggingface.co)
+        # 2. Tentativa via HuggingFace Inference Router (com circuit-breaker em caso de falha/timeout)
         hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_KEY")
-        if hf_token and not vector:
+        if hf_token and not vector and time.monotonic() >= EmbeddingService._hf_cooldown_until:
             try:
                 import httpx
 
                 url = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
                 headers = {"Authorization": f"Bearer {hf_token}"}
-                with httpx.Client(timeout=10.0) as client:
+                with httpx.Client(timeout=4.0) as client:
                     resp = client.post(url, headers=headers, json={"inputs": clean_text[:1000]})
                     if resp.status_code == 200:
                         data = resp.json()
@@ -81,8 +83,14 @@ class EmbeddingService:
                             candidate = [float(x) for x in raw_v]
                             if len(candidate) == self.TARGET_DIMENSION:
                                 vector = self._l2_normalize(candidate)
+                    else:
+                        EmbeddingService._hf_cooldown_until = time.monotonic() + 300.0
+                        logger.debug(
+                            f"[Embeddings] HF Router retornou HTTP {resp.status_code}; ativando fallback rápido por 5min."
+                        )
             except Exception as e:
-                logger.debug(f"[Embeddings] HF Router falhou: {e}")
+                EmbeddingService._hf_cooldown_until = time.monotonic() + 300.0
+                logger.debug(f"[Embeddings] HF Router falhou ({e}); ativando fallback rápido por 5min.")
 
         # 3. Fallback algorítmico determinístico normalizado (Dense Hash Vector 384d)
         if not vector:

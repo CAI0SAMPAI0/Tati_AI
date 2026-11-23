@@ -20,6 +20,7 @@ class AICache:
 
     _MEMORY_STORE: Dict[str, Dict[str, Any]] = {}
     _MAX_MEMORY_ITEMS = 2000
+    _REDIS_COOLDOWN_UNTIL: float = 0.0
 
     @classmethod
     def make_hash(cls, *args: Any) -> str:
@@ -43,12 +44,16 @@ class AICache:
 
     @classmethod
     def _get_redis(cls):
+        if time.monotonic() < cls._REDIS_COOLDOWN_UNTIL:
+            return None
         try:
             from app.shared.services.upstash import upstash_service
             if upstash_service._ensure_connected() and upstash_service._redis:
                 return upstash_service._redis
         except Exception:
             pass
+        # Evita repetir timeout TCP em cada chunk caso Redis esteja offline
+        cls._REDIS_COOLDOWN_UNTIL = time.monotonic() + 60.0
         return None
 
     # 1. CACHE DE RESPOSTAS DE LLM
@@ -158,12 +163,37 @@ class AICache:
         }
 
     # 3. CACHE DE RETRIEVAL SEMÂNTICO (RAG)
+    _RETRIEVAL_VERSION: int = 1
+
+    @classmethod
+    def _retrieval_version(cls) -> int:
+        try:
+            from shared.cache import get_cache_version
+
+            return max(cls._RETRIEVAL_VERSION, get_cache_version("rag_retrieval_ver"))
+        except Exception:
+            return cls._RETRIEVAL_VERSION
+
+    @classmethod
+    def invalidate_retrieval_cache(cls) -> None:
+        cls._RETRIEVAL_VERSION += 1
+        stale = [k for k in cls._MEMORY_STORE.keys() if k.startswith("ai:retrieval:")]
+        for k in stale:
+            cls._MEMORY_STORE.pop(k, None)
+        try:
+            from shared.cache import bump_cache_version
+
+            bump_cache_version("rag_retrieval_ver")
+        except Exception:
+            pass
+
     @classmethod
     def get_retrieval(cls, query: str, top_k: int = 4) -> Optional[List[Dict[str, Any]]]:
         if not cls._is_enabled():
             return None
 
-        cache_key = f"ai:retrieval:{cls.make_hash(query.strip().lower(), top_k)}"
+        ver = cls._retrieval_version()
+        cache_key = f"ai:retrieval:v{ver}:{cls.make_hash(query.strip().lower(), top_k)}"
 
         r = cls._get_redis()
         if r:
@@ -187,7 +217,8 @@ class AICache:
         if not cls._is_enabled() or not chunks:
             return
 
-        cache_key = f"ai:retrieval:{cls.make_hash(query.strip().lower(), top_k)}"
+        ver = cls._retrieval_version()
+        cache_key = f"ai:retrieval:v{ver}:{cls.make_hash(query.strip().lower(), top_k)}"
         data_str = json.dumps(chunks)
 
         r = cls._get_redis()

@@ -29,10 +29,21 @@ class Command(BaseCommand):
             help="Limpa o repositório vetorial e recarrega os módulos pedagógicos fundamentais.",
         )
         parser.add_argument(
+            "--sync-drive",
+            action="store_true",
+            help="Executa sincronização streaming da pasta pública do Google Drive para o pgvector (rag_chunks).",
+        )
+        parser.add_argument(
             "--drive-folder-id",
             type=str,
             default=DEFAULT_TATIANA_DRIVE_FOLDER_ID,
-            help="ID da pasta pública do Google Drive para sincronizar materiais.",
+            help="ID ou URL da pasta pública do Google Drive para sincronizar materiais.",
+        )
+        parser.add_argument(
+            "--drive-max-files",
+            type=int,
+            default=120,
+            help="Limite máximo de arquivos do Drive a processar por execução.",
         )
 
     def handle(self, *args, **options):
@@ -61,6 +72,23 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f"{count} chunks adicionados ao índice vetorial!"))
             else:
                 self.stdout.write(self.style.ERROR(f"Diretório não encontrado: {folder_path}"))
+
+        if options["sync_drive"]:
+            from apps.dashboard.rag_materials_service import RagMaterialsService
+
+            fid = options["drive_folder_id"]
+            self.stdout.write(f"Sincronizando Google Drive (streaming -> pgvector): {fid}...")
+            res = RagMaterialsService.run_drive_sync(
+                folder_url_or_id=fid,
+                max_files=options["drive_max_files"],
+            )
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Google Drive concluído: {res.get('indexed_files', 0)} indexados, "
+                    f"{res.get('skipped_files', 0)} já atualizados, "
+                    f"+{res.get('total_chunks_added', 0)} chunks."
+                )
+            )
 
         if options["eval"]:
             self.stdout.write("Iniciando avaliação contínua do RAG com 50 perguntas de alunos...")

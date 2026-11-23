@@ -44,7 +44,10 @@ class DocumentIngestion:
         chunks: List[DocumentChunk] = []
 
         try:
-            import fitz  # PyMuPDF
+            try:
+                import pymupdf as fitz  # PyMuPDF moderno (sem FutureWarning)
+            except ImportError:
+                import fitz  # fallback legado
 
             with fitz.open(file_path) as doc:
                 for page_num in range(len(doc)):
@@ -140,8 +143,48 @@ class DocumentIngestion:
 
         return chunks
 
-    def ingest_file(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
-        """Ingere um único arquivo (PDF, MD, TXT, PPTX) e opcionalmente adiciona ao vector_store."""
+    def extract_from_docx(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
+        """Extrai texto de documentos Word (.docx) sem exigir dependências extras."""
+        if self.is_forbidden_path(file_path):
+            return []
+
+        doc_title = title or os.path.splitext(os.path.basename(file_path))[0]
+        try:
+            import zipfile
+            import xml.etree.ElementTree as ET
+
+            paragraphs: List[str] = []
+            with zipfile.ZipFile(file_path) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+            for p in root.findall(".//w:p", ns):
+                texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
+                line = "".join(texts).strip()
+                if line:
+                    paragraphs.append(line)
+
+            full_text = "\n\n".join(paragraphs).strip()
+            if not full_text:
+                return []
+            return self.chunker.split_text(
+                text=full_text,
+                source=file_path,
+                title=doc_title,
+                doc_type="docx",
+                page=1,
+            )
+        except Exception as e:
+            logger.error(f"[RAG Ingestion] Erro ao extrair DOCX {file_path}: {e}")
+            return []
+
+    def ingest_file(
+        self,
+        file_path: str,
+        title: Optional[str] = None,
+        extra_metadata: Optional[dict] = None,
+    ) -> List[DocumentChunk]:
+        """Ingere um único arquivo (PDF, MD, TXT, PPTX, DOCX) e opcionalmente adiciona ao vector_store."""
         if self.is_forbidden_path(file_path) or not os.path.exists(file_path):
             return []
 
@@ -153,6 +196,14 @@ class DocumentIngestion:
             chunks = self.extract_from_markdown_or_txt(file_path, title=title)
         elif ext in (".pptx", ".ppt"):
             chunks = self.extract_from_pptx(file_path, title=title)
+        elif ext == ".docx":
+            chunks = self.extract_from_docx(file_path, title=title)
+
+        if extra_metadata and chunks:
+            for c in chunks:
+                if not isinstance(c.metadata, dict):
+                    c.metadata = {}
+                c.metadata.update(extra_metadata)
 
         if self.vector_store and chunks:
             self.vector_store.add_chunks(chunks)
@@ -186,6 +237,8 @@ class DocumentIngestion:
                     all_chunks.extend(self.extract_from_markdown_or_txt(file_path))
                 elif ext in (".pptx", ".ppt"):
                     all_chunks.extend(self.extract_from_pptx(file_path))
+                elif ext == ".docx":
+                    all_chunks.extend(self.extract_from_docx(file_path))
 
         if self.vector_store and all_chunks:
             self.vector_store.add_chunks(all_chunks)

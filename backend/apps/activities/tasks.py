@@ -1817,3 +1817,36 @@ def run_cefr_schedules_task():
         except Exception:
             pass
 
+
+@shared_task(name="apps.activities.tasks.sync_google_drive_rag_task")
+def sync_google_drive_rag_task(
+    folder_url_or_id=None,
+    selected_folder_ids=None,
+    max_files: int = 120,
+    force_reindex: bool = False,
+):
+    """
+    Executa sincronização streaming dos documentos públicos do Google Drive para o índice RAG
+    (PostgreSQL pgvector `rag_chunks`), preservando citações por página do PDF e ocupando 0 GB em disco.
+    """
+    try:
+        from apps.dashboard.rag_materials_service import RagMaterialsService
+
+        logger.info(f"[DriveRagSync Task] Iniciando sync streaming do Google Drive (max_files={max_files})...")
+        return RagMaterialsService.run_drive_sync(
+            folder_url_or_id=folder_url_or_id,
+            selected_folder_ids=selected_folder_ids,
+            max_files=max_files,
+            force_reindex=force_reindex,
+        )
+    except Exception as exc:
+        logger.error(f"[DriveRagSync Task] Erro fatal: {exc}", exc_info=True)
+        return {"status": "error", "error": str(exc)}
+    finally:
+        try:
+            from django.db import close_old_connections
+
+            close_old_connections()
+        except Exception:
+            pass
+

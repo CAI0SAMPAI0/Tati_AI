@@ -36,6 +36,7 @@ class RAGService:
         student_message: str,
         top_k: int = 3,
         score_threshold: float = 0.20,
+        use_cache: bool = True,
     ) -> Dict[str, Any]:
         """
         Executa retrieval para a mensagem do estudante e prepara o contexto com citações.
@@ -44,6 +45,7 @@ class RAGService:
             query=student_message,
             top_k=top_k,
             score_threshold=score_threshold,
+            use_cache=use_cache,
         )
 
         has_materials = len(results) > 0
@@ -79,10 +81,51 @@ class RAGService:
         else:
             return f"{system_prompt}\n\n{context_block}"
 
-    def ingest_document(self, file_path: str, title: Optional[str] = None) -> int:
-        """Ingere um único documento (PDF, PPTX, MD, TXT)."""
-        chunks = self.ingestion.ingest_file(file_path, title=title)
+    def ingest_document(
+        self,
+        file_path: str,
+        title: Optional[str] = None,
+        extra_metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Ingere um único documento (PDF, PPTX, DOCX, MD, TXT)."""
+        chunks = self.ingestion.ingest_file(
+            file_path,
+            title=title,
+            extra_metadata=extra_metadata,
+        )
         return len(chunks)
+
+    def ingest_text(
+        self,
+        text: str,
+        title: str,
+        source: str,
+        doc_type: str = "md",
+        extra_metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Ingere texto bruto (ex.: página do Notion, módulo CEFR ou nota pedagógica) no índice vetorial."""
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return 0
+        chunks = self.chunker.split_text(
+            text=cleaned,
+            source=source,
+            title=title,
+            doc_type=doc_type,
+            page=1,
+            extra_metadata=dict(extra_metadata or {}),
+        )
+        if chunks:
+            self.vector_store.add_chunks(chunks)
+        return len(chunks)
+
+    def remove_material_chunks(
+        self,
+        material_id: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> int:
+        """Remove todos os chunks de um material específico do índice vetorial."""
+        return self.vector_store.remove_chunks(material_id=material_id, source=source)
 
     def ingest_folder(self, folder_path: str) -> int:
         """Ingere um diretório inteiro, respeitando as proibições de pastas pessoais."""

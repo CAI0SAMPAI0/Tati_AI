@@ -28,15 +28,18 @@ interface RequestOptions extends Omit<RequestInit, 'headers'> {
   timeoutMs?: number;
 }
 
+const _envApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
+const _envWsBase = (import.meta.env.VITE_WS_BASE_URL || '').trim();
+
 export const API_BASE =
-  import.meta.env.VITE_API_BASE_URL ||
+  _envApiBase ||
   (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://127.0.0.1:8000'
     : '');
 
 export const WS_BASE =
-  import.meta.env.VITE_WS_BASE_URL ||
-  (API_BASE
+  _envWsBase ||
+  (API_BASE && /^https?:\/\//i.test(API_BASE)
     ? API_BASE.replace(/^http/, 'ws')
     : typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'ws://127.0.0.1:8000'
