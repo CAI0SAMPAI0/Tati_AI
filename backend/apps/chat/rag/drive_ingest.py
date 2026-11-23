@@ -32,7 +32,7 @@ MEDIA_SKIP_FOLDER_KEYWORDS = (
     "songs",
     "zoom",
 )
-MAX_DRIVE_FILE_BYTES = 60 * 1024 * 1024  # 60 MB cap per individual document
+MAX_DRIVE_FILE_BYTES = int(os.getenv("RAG_DRIVE_MAX_FILE_MB", "300")) * 1024 * 1024  # 300 MB cap per individual document
 
 
 def extract_drive_folder_id(url_or_id: Optional[str]) -> str:
@@ -134,7 +134,7 @@ class PublicDriveCrawler:
         root_folder_id: str,
         selected_subfolder_ids: Optional[List[str]] = None,
         max_depth: int = 5,
-        max_files: int = 600,
+        max_files: int = 2000,
         progress_cb: Optional[Callable[[str], None]] = None,
     ) -> List[Dict[str, Any]]:
         """
@@ -206,7 +206,7 @@ class PublicDriveCrawler:
         file_id: str,
         filename: str,
         max_bytes: int = MAX_DRIVE_FILE_BYTES,
-        timeout: float = 90.0,
+        timeout: float = 300.0,
     ) -> Tuple[str, int]:
         """
         Faz download em streaming de um arquivo público do Google Drive para arquivo temporário.

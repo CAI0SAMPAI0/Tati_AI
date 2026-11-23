@@ -29,7 +29,7 @@ _DRIVE_SYNC_IN_MEMORY_STATUS: Dict[str, Any] = {
 }
 
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".txt", ".md", ".pptx", ".ppt", ".docx"}
-MAX_UPLOAD_SIZE_BYTES = 200 * 1024 * 1024  # 200 MB
+MAX_UPLOAD_SIZE_BYTES = int(os.getenv("RAG_MAX_UPLOAD_MB", "300")) * 1024 * 1024  # 300 MB
 VALID_SOURCES = {choice.value for choice in RagMaterialSource}
 
 
@@ -399,17 +399,37 @@ class RagMaterialsService:
                 allowed_str = ", ".join(sorted(ALLOWED_UPLOAD_EXTENSIONS))
                 raise ValueError(f"Extensão '{ext}' não suportada. Use: {allowed_str}")
 
-            raw_bytes = uploaded_file.read()
-            if len(raw_bytes) > MAX_UPLOAD_SIZE_BYTES:
-                raise ValueError("Arquivo excede o limite máximo de 30 MB.")
-
             safe_name = f"{material_id.hex[:10]}_{_safe_filename(orig_name)}"
             storage_dir = cls._rag_storage_dir()
             saved_path = os.path.join(storage_dir, safe_name)
-            with open(saved_path, "wb") as f:
-                f.write(raw_bytes)
 
-            file_size = len(raw_bytes)
+            file_size = 0
+            try:
+                with open(saved_path, "wb") as f:
+                    if hasattr(uploaded_file, "chunks"):
+                        for chunk in uploaded_file.chunks(chunk_size=1024 * 1024):
+                            file_size += len(chunk)
+                            if file_size > MAX_UPLOAD_SIZE_BYTES:
+                                raise ValueError(
+                                    f"Arquivo excede o limite máximo de {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB."
+                                )
+                            f.write(chunk)
+                    else:
+                        raw_bytes = uploaded_file.read()
+                        file_size = len(raw_bytes)
+                        if file_size > MAX_UPLOAD_SIZE_BYTES:
+                            raise ValueError(
+                                f"Arquivo excede o limite máximo de {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB."
+                            )
+                        f.write(raw_bytes)
+            except Exception:
+                if os.path.exists(saved_path):
+                    try:
+                        os.remove(saved_path)
+                    except OSError:
+                        pass
+                raise
+
             saved_url = saved_url or f"/media/rag_materials/{safe_name}"
             doc_type = ext.lstrip(".")
             source_identifier = f"upload:{safe_name}"
@@ -766,7 +786,7 @@ class RagMaterialsService:
             files = PublicDriveCrawler.discover_indexable_files(
                 root_folder_id=target_id,
                 selected_subfolder_ids=effective_selected or None,
-                max_files=max(1, min(int(max_files or 120), 600)),
+                max_files=max(1, min(int(max_files or 200), 2000)),
                 progress_cb=_on_scan,
             )
 

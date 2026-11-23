@@ -792,7 +792,7 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="text-sm font-bold text-text">Google Drive Streaming Connector (pgvector)</h3>
               <span class="text-[0.62rem] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                0 GB Disk · Page-by-Page Citations
+                0 GB Disk · Up to 300 MB/PDF · Page Citations
               </span>
               <span
                 v-if="driveJob.running"
@@ -882,7 +882,7 @@ onUnmounted(() => {
             </div>
             <div class="flex flex-wrap items-center gap-3 text-[0.7rem]">
               <label class="inline-flex items-center gap-1.5 text-text-muted font-semibold">
-                <span>Batch cap:</span>
+                <span>Max files:</span>
                 <select
                   v-model.number="driveMaxFiles"
                   class="px-2 py-0.5 rounded-md bg-bg border border-border text-text text-[0.7rem]"
@@ -891,6 +891,7 @@ onUnmounted(() => {
                   <option :value="80">80 files</option>
                   <option :value="200">200 files</option>
                   <option :value="500">500 files</option>
+                  <option :value="2000">All (up to 2000)</option>
                 </select>
               </label>
               <label class="inline-flex items-center gap-1.5 text-text-muted font-semibold cursor-pointer">
@@ -1306,7 +1307,7 @@ onUnmounted(() => {
               {{ addFile ? addFile.name : 'Drop a PDF, TXT, MD, PPTX, or DOCX file here' }}
             </p>
             <p class="text-[0.7rem] text-text-muted mt-0.5">
-              {{ addFile ? formatBytes(addFile.size) : 'Max 200 MB · Automatically chunked & embedded into RAG' }}
+              {{ addFile ? formatBytes(addFile.size) : 'Max 300 MB · Automatically chunked & embedded into RAG' }}
             </p>
             <label class="inline-block mt-3 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer">
               <span>{{ addFile ? 'Change File' : 'Browse File' }}</span>
