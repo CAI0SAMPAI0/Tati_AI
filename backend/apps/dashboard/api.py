@@ -2048,7 +2048,7 @@ def reset_config_prompt(request: HttpRequest, prompt_name: str):
 
 # RAG MATERIALS MANAGEMENT ADMIN
 from apps.dashboard.models import RagMaterial, RagMaterialSource
-from apps.dashboard.services.rag_sync import ExistingMaterialsSyncService
+from apps.dashboard.rag_sync import ExistingMaterialsSyncService
 
 @dashboard_router.get("/rag-materials", auth=auth_required)
 def list_rag_materials(request: HttpRequest, source: Optional[str] = None, search: Optional[str] = None):

@@ -1,4 +1,4 @@
-from apps.dashboard.services.rag_sync import ExistingMaterialsSyncService
+from apps.dashboard.rag_sync import ExistingMaterialsSyncService
 from django.core.management.base import BaseCommand
 
 
