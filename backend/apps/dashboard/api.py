@@ -2046,3 +2046,55 @@ def reset_config_prompt(request: HttpRequest, prompt_name: str):
         raise HttpError(400, str(e))
 
 
+# RAG MATERIALS MANAGEMENT ADMIN
+from apps.dashboard.models import RagMaterial, RagMaterialSource
+from apps.dashboard.services.rag_sync import ExistingMaterialsSyncService
+
+@dashboard_router.get("/rag-materials", auth=auth_required)
+def list_rag_materials(request: HttpRequest, source: Optional[str] = None, search: Optional[str] = None):
+    """
+    Lista todos os materiais de RAG cadastrados no sistema (CEFR, Drive, Notion, Uploads).
+    """
+    require_staff_user(request)
+    qs = RagMaterial.objects.all()
+    if source and source != "ALL":
+        qs = qs.filter(source=source)
+    if search:
+        qs = qs.filter(title__icontains=search)
+    return [
+        {
+            "id": str(m.id),
+            "title": m.title,
+            "source": m.source,
+            "file_url": m.file_url,
+            "file_size": m.file_size,
+            "chunk_count": m.chunk_count,
+            "metadata_info": m.metadata_info,
+            "created_at": m.created_at,
+        }
+        for m in qs
+    ]
+
+
+@dashboard_router.post("/rag-materials/sync", auth=auth_required)
+def sync_rag_materials(request: HttpRequest):
+    """
+    Sincroniza materiais existentes (Drive mirror, CEFR, etc.) para a tabela de gestão RAG.
+    """
+    require_staff_user(request)
+    result = ExistingMaterialsSyncService.sync_all()
+    return {"success": True, **result}
+
+
+@dashboard_router.delete("/rag-materials/{material_id}", auth=auth_required)
+def delete_rag_material(request: HttpRequest, material_id: str):
+    """
+    Remove um material RAG da base de gestão.
+    """
+    require_staff_user(request)
+    material = get_object_or_404(RagMaterial, id=material_id)
+    material.delete()
+    return {"success": True, "message": "Material removido com sucesso."}
+
+
+
