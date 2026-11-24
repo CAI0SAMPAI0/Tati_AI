@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tati-ai-v2.4.4';
+const CACHE_NAME = 'tati-ai-v2.4.5';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192x192.png', '/icons/icon-512x512.png', '/icons/badge-96x96.png'];
 
 self.addEventListener('install', (event) => {

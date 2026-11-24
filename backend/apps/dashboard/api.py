@@ -33,6 +33,18 @@ def require_programmer_user(request: HttpRequest):
     return user
 
 
+def require_strict_programador_user(request: HttpRequest):
+    """
+    Restringe acesso EXCLUSIVAMENTE ao usuário programador (bloqueia professores e outros admins).
+    """
+    user = request.auth
+    role_clean = str(getattr(user, "role", "") or "").lower().strip()
+    username_clean = str(getattr(user, "username", "") or "").lower().strip()
+    if not user or not (role_clean == "programador" or username_clean == "programador"):
+        raise HttpError(403, "Acesso restrito exclusivamente ao Programador.")
+    return user
+
+
 #    ESTATÍSTICAS RÁPIDAS & OVERVIEW                                    
 
 
@@ -149,16 +161,16 @@ def _inspect_celery_live(timeout: float = 1.5) -> Dict[str, Any]:
 @dashboard_router.get("/celery/health", auth=auth_required)
 def get_celery_health(request: HttpRequest):
     """
-    Verifica a saúde real do worker Celery e filas em segundo plano.
+    Verifica a saúde real do worker Celery e filas em segundo plano (exclusivo Programador).
     """
-    require_staff_user(request)
+    require_strict_programador_user(request)
     return _inspect_celery_live(timeout=1.5)
 
 
 @dashboard_router.get("/system/health", auth=auth_required)
 def get_system_health(request: HttpRequest, force_colab: bool = False):
     """
-    Painel unificado de infraestrutura para Professora/Admin:
+    Painel unificado de infraestrutura (exclusivo Programador):
     PostgreSQL + pgvector, Redis, Celery Worker, Google Colab Pro, WAHA WhatsApp,
     Backup diário offsite (Google Drive) e Telemetria de IA.
     """
@@ -170,7 +182,7 @@ def get_system_health(request: HttpRequest, force_colab: bool = False):
     from shared.backup_drive import read_backup_status
     from shared.colab_runner import ColabRunner
 
-    require_staff_user(request)
+    require_strict_programador_user(request)
 
     # 1. PostgreSQL + pgvector coverage
     db_info: Dict[str, Any] = {"status": "ok", "latency_ms": 0.0, "pgvector_chunks": 0, "pgvector_with_embedding": 0}
@@ -251,10 +263,10 @@ def get_system_health(request: HttpRequest, force_colab: bool = False):
 
 @dashboard_router.post("/system/colab-test", auth=auth_required)
 def test_colab_connection(request: HttpRequest):
-    """Testa autenticação do Google Colab CLI em tempo real (sem provisionar VM / 0 unidades)."""
+    """Testa autenticação do Google Colab CLI em tempo real (exclusivo Programador)."""
     from shared.colab_runner import ColabRunner
 
-    require_staff_user(request)
+    require_strict_programador_user(request)
     return ColabRunner.check_health(force_refresh=True)
 
 

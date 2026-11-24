@@ -43,7 +43,7 @@ const CEFR_LEVELS = [
     step: '01',
     code: 'A1',
     name: 'Iniciante',
-    accent: '#4fd1a1',
+    accent: '#63c59c',
     desc: 'Expressões básicas do cotidiano e necessidades imediatas.',
     tag: 'Fundamentos & apresentações',
   },
@@ -51,7 +51,7 @@ const CEFR_LEVELS = [
     step: '02',
     code: 'A2',
     name: 'Básico',
-    accent: '#5ad1f2',
+    accent: '#7ea6b8',
     desc: 'Comunicação em tarefas simples e rotineiras do dia a dia.',
     tag: 'Rotina & passado simples',
   },
@@ -59,7 +59,7 @@ const CEFR_LEVELS = [
     step: '03',
     code: 'B1',
     name: 'Intermediário',
-    accent: '#ffd04a',
+    accent: '#c39acc',
     desc: 'Pontos principais em situações de viagem e trabalho.',
     tag: 'Experiências & opiniões',
   },
@@ -67,7 +67,7 @@ const CEFR_LEVELS = [
     step: '04',
     code: 'B2',
     name: 'Independente',
-    accent: '#b69cff',
+    accent: '#e08db8',
     desc: 'Textos complexos e fluência com falantes nativos.',
     tag: 'Argumentação & fluência',
   },
@@ -77,13 +77,13 @@ const FEATURES = [
   {
     index: '01',
     kind: 'Fala & Compreensão',
-    accent: '#5ad1f2',
+    accent: '#7ea6b8',
     icon: Volume2,
     title: 'Áudio & Pronúncia Natural',
     desc: 'Ouça pronúncia britânica ou americana nativa e envie seus próprios áudios. A Teacher Tati avalia ritmo, fluência e clareza da sua fala em tempo real.',
     steps: ['US', 'UK', 'Voz', 'Feedback'],
     bullets: [
-      'Sotaque americano (US) e britânico (UK)',
+      'Sotaque americano (US) e britânico (UK) e muitos outros',
       'Envio de áudio direto pelo microfone',
       'Avaliação imediata de clareza e ritmo',
     ],
@@ -95,7 +95,7 @@ const FEATURES = [
   {
     index: '02',
     kind: 'Feedback Pedagógico',
-    accent: '#4fd1a1',
+    accent: '#c39acc',
     icon: MessageSquare,
     title: 'Correção Gramatical Gentil',
     desc: 'Errar faz parte do aprendizado. A IA detecta seus desvios e explica o porquê de cada correção de maneira construtiva e didática, sem julgamentos.',
@@ -113,7 +113,7 @@ const FEATURES = [
   {
     index: '03',
     kind: 'Acervo Estruturado',
-    accent: '#ffcb45',
+    accent: '#e08db8',
     icon: BookOpen,
     title: 'Hub de Materiais & SRS',
     desc: 'Revise vocabulário com o algoritmo de Repetição Espaçada, acesse exercícios práticos e e-books didáticos organizados por nível CEFR.',
@@ -213,8 +213,8 @@ onUnmounted(() => {
 
 <template>
   <!-- Loading / Redirecting State -->
-  <div v-if="isRedirecting" class="min-h-screen bg-[#04090f] flex items-center justify-center">
-    <Loader2 class="w-8 h-8 text-[#2f9be4] animate-spin" />
+  <div v-if="isRedirecting" class="min-h-screen bg-[#0f0d17] flex items-center justify-center">
+    <Loader2 class="w-8 h-8 text-[#c39acc] animate-spin" />
   </div>
 
   <!-- Main Landing Page (PycodeBR Design Model) -->
@@ -774,22 +774,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Scoped PycodeBR-inspired design system — isolated to LandingView so other routes keep their theme */
+/* Scoped PycodeBR layout model harmonized with Taty's English Class logo (#80567a / #7ea6b8) & system dark theme (#0f0d17 / #825e8a / #e08db8) */
 .lp-root {
-  --bg: #04090f;
-  --bg-2: #06111b;
-  --surface: #0a1826;
-  --surface-2: #0e2132;
-  --line: rgba(150, 195, 230, 0.13);
-  --line-2: rgba(150, 195, 230, 0.24);
-  --text: #f1f6fa;
-  --muted: #a7bccb;
-  --soft: #7f97a9;
-  --blue: #2f9be4;
-  --blue-strong: #1683cf;
-  --blue-soft: #8fcaf2;
-  --yellow: #ffcb45;
-  --green: #5be3a6;
+  --bg: #0f0d17;
+  --bg-2: #151220;
+  --surface: #1c182a;
+  --surface-2: #241f35;
+  --line: rgba(195, 154, 204, 0.14);
+  --line-2: rgba(195, 154, 204, 0.26);
+  --text: #f4eff7;
+  --muted: #c2b5cc;
+  --soft: #9686a4;
+  --brand: #825e8a;
+  --brand-logo: #80567a;
+  --brand-strong: #9b6fa5;
+  --brand-soft: #d5b4dd;
+  --rose: #e08db8;
+  --teal: #7ea6b8;
+  --green: #63c59c;
   --sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --wrap: 1200px;
@@ -826,14 +828,14 @@ onUnmounted(() => {
   margin-inline: auto;
 }
 
-/* Promo Bar */
+/* Promo Bar (Plum-Rose brand gradient matching PycodeBR strip) */
 .lp-promo-bar {
   position: relative;
   z-index: 51;
   display: block;
-  background: linear-gradient(90deg, #0d0a02, #1b1403 45%, #0d0a02);
-  border-bottom: 1px solid rgba(255, 203, 69, 0.28);
-  color: #f6e6b8;
+  background: linear-gradient(90deg, #160f1d, #2c1d34 48%, #160f1d);
+  border-bottom: 1px solid rgba(213, 180, 221, 0.28);
+  color: #e9d7ee;
   text-decoration: none;
   font-size: 13.5px;
 }
@@ -851,11 +853,12 @@ onUnmounted(() => {
 .lp-promo-tag {
   flex: none;
   padding: 3px 8px;
-  border: 1px solid rgba(255, 203, 69, 0.55);
+  border: 1px solid rgba(224, 141, 184, 0.55);
   border-radius: 6px;
+  background: rgba(130, 94, 138, 0.22);
   font: 500 11px/1.2 var(--mono);
   letter-spacing: 0.08em;
-  color: var(--yellow);
+  color: var(--rose);
 }
 
 .lp-promo-bar b {
@@ -867,7 +870,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--yellow);
+  color: var(--rose);
   white-space: nowrap;
   font-weight: 500;
 }
@@ -888,7 +891,7 @@ onUnmounted(() => {
   top: 0;
   z-index: 50;
   height: var(--header);
-  background: rgba(4, 9, 15, 0.86);
+  background: rgba(15, 13, 23, 0.86);
   border-bottom: 1px solid transparent;
   backdrop-filter: saturate(140%) blur(12px);
   transition: border-color 0.2s, background-color 0.2s;
@@ -896,7 +899,7 @@ onUnmounted(() => {
 
 .lp-header.is-scrolled {
   border-bottom-color: var(--line);
-  background: rgba(4, 9, 15, 0.94);
+  background: rgba(15, 13, 23, 0.94);
 }
 
 .lp-header-inner {
@@ -920,13 +923,13 @@ onUnmounted(() => {
   height: 40px;
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid var(--line-2);
-  background: var(--surface);
+  border: 1px solid rgba(213, 180, 221, 0.32);
+  background: var(--brand-logo);
   display: grid;
   place-items: center;
   flex: none;
   font-weight: 700;
-  color: var(--blue-soft);
+  color: #fff;
 }
 
 .lp-brand-logo img {
@@ -1008,7 +1011,7 @@ onUnmounted(() => {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.15s, filter 0.15s;
 }
 
 .lp-btn-sm {
@@ -1018,37 +1021,41 @@ onUnmounted(() => {
 }
 
 .lp-btn-primary {
-  background: #1270b4;
+  background: linear-gradient(180deg, #966ea0, #795482);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 30px -14px rgba(22, 131, 207, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 12px 32px -14px rgba(130, 94, 138, 0.95);
 }
 
 .lp-btn-primary:hover {
-  background: #1683cf;
+  background: linear-gradient(180deg, #a67bb1, #845d8e);
 }
 
 .lp-btn-ghost {
   border: 1px solid var(--line-2);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(195, 154, 204, 0.04);
 }
 
 .lp-btn-ghost:hover {
-  border-color: rgba(150, 195, 230, 0.45);
-  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(213, 180, 221, 0.48);
+  background: rgba(195, 154, 204, 0.1);
 }
 
 .lp-btn-gold {
-  background: linear-gradient(180deg, #ffd665, #f0b72f);
-  color: #1b1403;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 12px 32px -14px rgba(240, 183, 47, 0.8);
+  background: linear-gradient(180deg, #ec9fc6, #cc73a4);
+  color: #1a0d19;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 12px 32px -14px rgba(224, 141, 184, 0.85);
 }
 
 .lp-btn-gold:hover {
-  background: linear-gradient(180deg, #ffdf7e, #f5c142);
+  background: linear-gradient(180deg, #f3b0d2, #d681b0);
 }
 
-/* Hero */
+/* Hero (Exact PycodeBR grid + radial plum-mauve glow) */
 .lp-hero {
   position: relative;
   overflow: hidden;
@@ -1061,8 +1068,8 @@ onUnmounted(() => {
   inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(rgba(150, 195, 230, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 195, 230, 0.06) 1px, transparent 1px);
+    linear-gradient(rgba(195, 154, 204, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(195, 154, 204, 0.07) 1px, transparent 1px);
   background-size: 56px 56px;
   -webkit-mask-image: radial-gradient(ellipse 80% 70% at 70% 40%, #000 20%, transparent 75%);
   mask-image: radial-gradient(ellipse 80% 70% at 70% 40%, #000 20%, transparent 75%);
@@ -1074,9 +1081,10 @@ onUnmounted(() => {
   pointer-events: none;
   right: -12%;
   top: -30%;
-  width: 70%;
-  height: 120%;
-  background: radial-gradient(closest-side, rgba(22, 131, 207, 0.22), transparent 70%);
+  width: 72%;
+  height: 122%;
+  background:
+    radial-gradient(closest-side, rgba(130, 94, 138, 0.34), rgba(128, 86, 122, 0.12) 45%, transparent 72%);
 }
 
 .lp-hero-inner {
@@ -1094,12 +1102,12 @@ onUnmounted(() => {
   gap: 8px;
   margin-bottom: 20px;
   padding: 5px 11px;
-  border: 1px solid rgba(47, 155, 228, 0.35);
+  border: 1px solid rgba(195, 154, 204, 0.38);
   border-radius: 8px;
-  background: rgba(22, 131, 207, 0.1);
+  background: rgba(130, 94, 138, 0.16);
   font: 500 11.5px/1.2 var(--mono);
   letter-spacing: 0.06em;
-  color: var(--blue-soft);
+  color: var(--brand-soft);
 }
 
 .lp-hero h1 {
@@ -1110,7 +1118,10 @@ onUnmounted(() => {
 }
 
 .lp-accent-text {
-  color: var(--blue-soft);
+  background: linear-gradient(95deg, #d5b4dd 0%, #e08db8 55%, #8cb8cb 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .lp-hero-lead {
@@ -1183,7 +1194,7 @@ onUnmounted(() => {
   color: var(--text);
 }
 
-/* Interactive Session Window (PycodeBR code-window DNA) */
+/* Interactive Session Window (PycodeBR code-window DNA in System Plum) */
 .lp-hero-window {
   margin: 0;
   min-width: 0;
@@ -1193,8 +1204,10 @@ onUnmounted(() => {
   position: relative;
   border: 1px solid var(--line-2);
   border-radius: 16px;
-  background: linear-gradient(180deg, #0b1a28, #07121c);
-  box-shadow: 0 0 0 6px rgba(150, 195, 230, 0.03), 0 50px 100px -40px rgba(0, 0, 0, 0.9);
+  background: linear-gradient(180deg, #1f1a2f, #141020);
+  box-shadow:
+    0 0 0 6px rgba(195, 154, 204, 0.04),
+    0 50px 100px -40px rgba(0, 0, 0, 0.92);
   overflow: hidden;
 }
 
@@ -1219,17 +1232,17 @@ onUnmounted(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #1d3346;
+  background: #362c47;
 }
 
 .lp-dots i:first-child {
-  background: var(--yellow);
-  opacity: 0.85;
+  background: var(--rose);
+  opacity: 0.9;
 }
 
 .lp-dots i:nth-child(2) {
-  background: var(--blue);
-  opacity: 0.85;
+  background: var(--teal);
+  opacity: 0.9;
 }
 
 .lp-window-title {
@@ -1243,7 +1256,7 @@ onUnmounted(() => {
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #050d15;
+  background: #0d0a15;
 }
 
 .lp-accent-switch button {
@@ -1258,7 +1271,7 @@ onUnmounted(() => {
 }
 
 .lp-accent-switch button.active {
-  background: #1270b4;
+  background: var(--brand);
   color: #fff;
 }
 
@@ -1291,7 +1304,7 @@ onUnmounted(() => {
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(4, 9, 15, 0.45);
+  background: rgba(15, 13, 23, 0.5);
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--muted);
@@ -1304,7 +1317,7 @@ onUnmounted(() => {
 .lp-msg-tag {
   font: 500 10.5px/1.6 var(--mono);
   letter-spacing: 0.06em;
-  color: var(--blue-soft);
+  color: var(--brand-soft);
 }
 
 .lp-msg-lead {
@@ -1314,27 +1327,27 @@ onUnmounted(() => {
 }
 
 .lp-msg-user {
-  border-color: rgba(150, 195, 230, 0.22);
-  background: rgba(14, 33, 50, 0.55);
+  border-color: rgba(126, 166, 184, 0.28);
+  background: rgba(36, 31, 53, 0.65);
   color: var(--text);
 }
 
 .lp-msg-user .lp-msg-tag {
-  color: var(--soft);
+  color: var(--teal);
 }
 
 .lp-msg-feedback {
-  border-color: rgba(255, 203, 69, 0.28);
-  background: rgba(255, 203, 69, 0.04);
+  border-color: rgba(224, 141, 184, 0.3);
+  background: rgba(130, 94, 138, 0.12);
 }
 
 .lp-msg-feedback .lp-msg-tag {
-  color: var(--yellow);
+  color: var(--rose);
 }
 
 .lp-msg-tip-title {
   font: 500 12px/1.3 var(--mono);
-  color: var(--yellow);
+  color: var(--rose);
   margin-bottom: 4px !important;
 }
 
@@ -1349,13 +1362,13 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   font: 500 11.5px/1.3 var(--mono);
-  color: var(--blue-soft);
+  color: var(--teal);
 }
 
 .lp-terminal {
   padding: 15px 20px 18px;
   border-top: 1px solid var(--line);
-  background: #050d15;
+  background: #0b0913;
   font: 400 12.5px/1.7 var(--mono);
   color: var(--muted);
   display: grid;
@@ -1403,7 +1416,7 @@ onUnmounted(() => {
 
 .lp-t-done svg,
 .lp-t-done em {
-  color: var(--yellow);
+  color: var(--rose);
 }
 
 .lp-t-done:hover em {
@@ -1437,7 +1450,7 @@ onUnmounted(() => {
 }
 
 .lp-section-head a {
-  color: var(--blue-soft);
+  color: var(--brand-soft);
 }
 
 .lp-group-title {
@@ -1459,10 +1472,12 @@ onUnmounted(() => {
   background: var(--line-2);
 }
 
-/* Spotlight Card (PycodeBR Dark-Gold Block) */
+/* Spotlight Card (PycodeBR Featured Card in Logo Plum-Rose Gradient) */
 .lp-spotlight {
   padding: 68px 0;
-  background: radial-gradient(70% 120% at 85% 0%, rgba(255, 203, 69, 0.08), transparent 60%), var(--bg);
+  background:
+    radial-gradient(70% 120% at 85% 0%, rgba(224, 141, 184, 0.1), transparent 60%),
+    var(--bg);
 }
 
 .lp-spotlight-card {
@@ -1471,9 +1486,9 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 48px;
   padding: 44px;
-  border: 1px solid rgba(255, 203, 69, 0.32);
+  border: 1px solid rgba(213, 180, 221, 0.34);
   border-radius: 20px;
-  background: linear-gradient(135deg, #120e04 0, #0a0f14 55%, #07121c 100%);
+  background: linear-gradient(135deg, #25172a 0%, #171221 55%, #161c26 100%);
   overflow: hidden;
 }
 
@@ -1483,8 +1498,8 @@ onUnmounted(() => {
   inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(rgba(255, 203, 69, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 203, 69, 0.05) 1px, transparent 1px);
+    linear-gradient(rgba(224, 141, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(224, 141, 184, 0.06) 1px, transparent 1px);
   background-size: 44px 44px;
   -webkit-mask-image: linear-gradient(90deg, #000, transparent 60%);
   mask-image: linear-gradient(90deg, #000, transparent 60%);
@@ -1502,14 +1517,15 @@ onUnmounted(() => {
   gap: 12px;
   margin: 0;
   font: 400 12.5px/1.4 var(--mono);
-  color: #d9c58e;
+  color: #dfc3d8;
 }
 
 .lp-spotlight-label span {
   padding: 4px 9px;
-  border: 1px solid rgba(255, 203, 69, 0.55);
+  border: 1px solid rgba(224, 141, 184, 0.55);
   border-radius: 6px;
-  color: var(--yellow);
+  background: rgba(130, 94, 138, 0.22);
+  color: var(--rose);
   letter-spacing: 0.08em;
 }
 
@@ -1542,15 +1558,15 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  border: 1px solid rgba(255, 203, 69, 0.18);
+  border: 1px solid rgba(213, 180, 221, 0.2);
   border-radius: 12px;
-  background: rgba(4, 9, 15, 0.6);
+  background: rgba(15, 13, 23, 0.62);
   font-size: 14.5px;
 }
 
 .lp-stack-row span {
   font: 400 12px/1 var(--mono);
-  color: var(--yellow);
+  color: var(--rose);
 }
 
 .lp-stack-row b {
@@ -1560,13 +1576,13 @@ onUnmounted(() => {
 
 .lp-stack-row small {
   font: 400 12px/1 var(--mono);
-  color: #bfae7c;
+  color: var(--brand-soft);
 }
 
 .lp-stack-main {
   padding: 17px 16px;
-  border-color: rgba(255, 203, 69, 0.42);
-  background: linear-gradient(90deg, rgba(255, 203, 69, 0.1), rgba(4, 9, 15, 0.6));
+  border-color: rgba(224, 141, 184, 0.42);
+  background: linear-gradient(90deg, rgba(130, 94, 138, 0.24), rgba(15, 13, 23, 0.62));
 }
 
 .lp-stack-plus {
@@ -1574,7 +1590,7 @@ onUnmounted(() => {
   font: 400 12px/1.4 var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #d9c58e;
+  color: var(--brand-soft);
 }
 
 /* Formations / Features Grid */
@@ -1591,7 +1607,7 @@ onUnmounted(() => {
   padding: 30px 28px 28px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: linear-gradient(180deg, var(--surface), #081420);
+  background: linear-gradient(180deg, var(--surface), #14111f);
   transition: border-color 0.2s, transform 0.2s;
 }
 
@@ -1609,14 +1625,14 @@ onUnmounted(() => {
   height: 3px;
   border-radius: 18px 18px 0 0;
   background: var(--accent);
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
 .lp-formation-elite {
-  border-color: rgba(255, 203, 69, 0.3);
+  border-color: rgba(224, 141, 184, 0.34);
   background:
-    radial-gradient(90% 60% at 100% 0%, rgba(255, 203, 69, 0.09), transparent 60%),
-    linear-gradient(180deg, var(--surface), #081420);
+    radial-gradient(90% 60% at 100% 0%, rgba(224, 141, 184, 0.12), transparent 60%),
+    linear-gradient(180deg, var(--surface), #14111f);
 }
 
 .lp-formation-kind {
@@ -1659,7 +1675,7 @@ onUnmounted(() => {
   height: 40px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #06111b;
+  background: #120f1c;
   position: relative;
   font: 400 11.5px/1 var(--mono);
   font-style: normal;
@@ -1728,7 +1744,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 28px 24px;
   border-right: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent);
+  background: linear-gradient(180deg, rgba(195, 154, 204, 0.03), transparent);
 }
 
 .lp-cefr-card:last-child {
@@ -1767,7 +1783,7 @@ onUnmounted(() => {
   height: 44px;
   border-radius: 11px;
   border: 1px solid var(--line-2);
-  background: #06111b;
+  background: #120f1c;
   font: 600 15px/1 var(--mono);
   color: var(--accent);
 }
@@ -1808,8 +1824,8 @@ onUnmounted(() => {
   margin-top: 28px;
   padding: 22px 26px;
   border-radius: var(--radius);
-  border: 1px solid rgba(47, 155, 228, 0.35);
-  background: rgba(22, 131, 207, 0.07);
+  border: 1px solid rgba(195, 154, 204, 0.36);
+  background: linear-gradient(90deg, rgba(130, 94, 138, 0.16), rgba(126, 166, 184, 0.08));
 }
 
 .lp-path-cta p {
@@ -1830,9 +1846,10 @@ onUnmounted(() => {
   position: relative;
   border-radius: 18px;
   overflow: hidden;
-  border: 1px solid var(--line-2);
-  background: var(--surface);
+  border: 1px solid rgba(213, 180, 221, 0.34);
+  background: var(--brand-logo);
   aspect-ratio: 1;
+  box-shadow: 0 24px 60px -30px rgba(128, 86, 122, 0.55);
 }
 
 .lp-school-photo img {
@@ -1845,7 +1862,7 @@ onUnmounted(() => {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 58%, rgba(4, 9, 15, 0.6));
+  background: linear-gradient(180deg, transparent 62%, rgba(15, 13, 23, 0.5));
   pointer-events: none;
 }
 
@@ -1855,7 +1872,7 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   font: 700 64px/1 var(--mono);
-  color: var(--blue-soft);
+  color: var(--brand-soft);
 }
 
 .lp-school-copy h2 {
@@ -1904,7 +1921,7 @@ onUnmounted(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
-  background: #06111b;
+  background: #141020;
 }
 
 .lp-facts-card div {
@@ -1936,7 +1953,7 @@ onUnmounted(() => {
 }
 
 .lp-facts-card a {
-  color: var(--blue-soft);
+  color: var(--brand-soft);
   text-decoration: none;
 }
 
@@ -2000,7 +2017,7 @@ onUnmounted(() => {
   height: 30px;
   border: 1px solid var(--line-2);
   border-radius: 50%;
-  color: var(--blue-soft);
+  color: var(--brand-soft);
   transition: transform 0.2s;
 }
 
@@ -2048,7 +2065,7 @@ onUnmounted(() => {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(60% 80% at 50% 100%, rgba(22, 131, 207, 0.2), transparent 70%);
+  background: radial-gradient(60% 80% at 50% 100%, rgba(130, 94, 138, 0.32), transparent 70%);
 }
 
 .lp-closing-inner {
@@ -2062,13 +2079,13 @@ onUnmounted(() => {
   height: 56px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--line-2);
-  background: var(--surface);
+  border: 1px solid rgba(213, 180, 221, 0.34);
+  background: var(--brand-logo);
   margin-bottom: 20px;
   display: grid;
   place-items: center;
   font-weight: 700;
-  color: var(--blue-soft);
+  color: #fff;
 }
 
 .lp-closing-logo img {
@@ -2098,7 +2115,7 @@ onUnmounted(() => {
 .lp-footer {
   padding: 68px 0 32px;
   border-top: 1px solid var(--line);
-  background: #03070c;
+  background: #0a0810;
 }
 
 .lp-footer-grid {
@@ -2222,7 +2239,7 @@ onUnmounted(() => {
     align-items: stretch;
     gap: 0;
     padding: 8px 24px 24px;
-    background: #050c14;
+    background: #120f1c;
     border-bottom: 1px solid var(--line);
   }
 

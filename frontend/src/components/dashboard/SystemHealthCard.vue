@@ -14,14 +14,19 @@ import {
   Sparkles,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
+import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { isProgramadorOnly } from '@/utils';
 
 const toast = useToast();
+const { user } = useAuth();
+const canViewSystemHealth = computed(() => isProgramadorOnly(user.value));
 const loading = ref(false);
 const testingColab = ref(false);
 const health = ref<any>(null);
 
 async function fetchHealth(forceColab = false) {
+  if (!canViewSystemHealth.value) return;
   loading.value = true;
   try {
     health.value = await apiGet<any>(
@@ -35,6 +40,7 @@ async function fetchHealth(forceColab = false) {
 }
 
 async function handleTestColab() {
+  if (!canViewSystemHealth.value) return;
   testingColab.value = true;
   try {
     const res = await apiPost<any>('/dashboard/system/colab-test', {});
@@ -81,12 +87,14 @@ const backupHealthy = computed(() => {
 });
 
 onMounted(() => {
-  fetchHealth(false);
+  if (canViewSystemHealth.value) {
+    fetchHealth(false);
+  }
 });
 </script>
 
 <template>
-  <section class="bg-surface border border-border rounded-3xl p-5 md:p-6 shadow-xs space-y-5">
+  <section v-if="canViewSystemHealth" class="bg-surface border border-border rounded-3xl p-5 md:p-6 shadow-xs space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2.5">
         <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">

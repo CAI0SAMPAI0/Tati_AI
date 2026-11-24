@@ -128,6 +128,17 @@ export function isStaff(user: { role?: string; username?: string } | null | unde
   return STAFF_ROLES.has(role) || STAFF_ROLES.has(username);
 }
 
+/**
+ * Retorna true EXCLUSIVAMENTE para o usuário com papel/conta 'programador'
+ * (não libera para professores nem para outros administradores).
+ */
+export function isProgramadorOnly(user: { role?: string; username?: string } | null | undefined): boolean {
+  if (!user) return false;
+  const role = (user.role || '').toLowerCase().trim();
+  const username = (user.username || '').toLowerCase().trim();
+  return role === 'programador' || username === 'programador';
+}
+
 export function canAccessExams(user: { role?: string; username?: string } | null | undefined): boolean {
   if (!user) return false;
   return isStaff(user);

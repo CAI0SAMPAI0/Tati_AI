@@ -13,7 +13,7 @@ import {
 import { apiGet } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
 import { useAuth } from '@/composables/useAuth';
-import { canAccessDashboard, formatLastActive, isUserActiveNow } from '@/utils';
+import { canAccessDashboard, formatLastActive, isProgramadorOnly, isUserActiveNow } from '@/utils';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import DashboardSidebar, { type DashSection } from '@/components/dashboard/DashboardSidebar.vue';
 import StatCard from '@/components/dashboard/StatCard.vue';
@@ -49,6 +49,7 @@ const { user, isLoaded } = useAuth();
 const hasAccess = computed(() => {
   return canAccessDashboard(user.value);
 });
+const isProgramador = computed(() => isProgramadorOnly(user.value));
 
 watch([isLoaded, hasAccess], ([loaded, access]) => {
   if (loaded && !access) {
@@ -429,8 +430,8 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
             </div>
           </div>
 
-          <!-- System & Infrastructure Health Panel -->
-          <SystemHealthCard />
+          <!-- System & Infrastructure Health Panel (exclusivo Programador) -->
+          <SystemHealthCard v-if="isProgramador" />
 
           <!-- Recent Students Table -->
           <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">
