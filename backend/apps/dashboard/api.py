@@ -2311,7 +2311,3 @@ def login_qrcode(request: HttpRequest):
     img.save(buffer, format="PNG")
     buffer.seek(0)
     return HttpResponse(buffer.getvalue(), content_type="image/png")
-
-
-
-
