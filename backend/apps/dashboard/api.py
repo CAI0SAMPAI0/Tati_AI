@@ -2292,4 +2292,26 @@ def delete_rag_material(request: HttpRequest, material_id: str):
         raise HttpError(404, str(exc))
 
 
+@dashboard_router.get("/login-qrcode", auth=None)
+def login_qrcode(request: HttpRequest):
+    """
+    Gera um QR Code em imagem PNG que redireciona diretamente para a tela de login.
+    """
+    import io
+    import qrcode
+    from django.http import HttpResponse
+
+    # URL de login dinâmica baseada na requisição ou configurada
+    scheme = request.scheme
+    host = request.get_host()
+    login_url = f"{scheme}://{host}/login"
+
+    img = qrcode.make(login_url)
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    buffer.seek(0)
+    return HttpResponse(buffer.getvalue(), content_type="image/png")
+
+
+
 
