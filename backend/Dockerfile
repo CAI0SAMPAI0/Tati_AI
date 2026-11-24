@@ -56,4 +56,4 @@ EXPOSE 7860 8080 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
   CMD curl -f -L http://localhost:${PORT:-7860}/health || curl -f -L http://localhost:8000/health || curl -f -L http://localhost:8080/health || exit 1
 
-CMD ["sh", "-c", "BIND_PORT=\"${PORT:-7860}\"; exec uvicorn app.asgi:application --host 0.0.0.0 --port ${BIND_PORT} --workers ${WORKERS:-2} --loop uvloop --http httptools --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips '*'"]
+CMD ["sh", "-c", "BIND_PORT=\"${PORT:-7860}\"; exec uvicorn app.asgi:application --host 0.0.0.0 --port ${BIND_PORT} --workers ${WORKERS:-2} --loop auto --http auto --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips '*'"]

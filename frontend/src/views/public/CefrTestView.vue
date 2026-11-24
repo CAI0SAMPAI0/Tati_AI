@@ -1,26 +1,27 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue';
-import { useRouter, RouterLink } from 'vue-router';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { RouterLink } from 'vue-router';
 import {
   Send,
   Volume2,
   Mic,
-  MicOff,
-  Sparkles,
+  Square,
+  X,
   ArrowLeft,
-  CheckCircle2,
   Award,
   Download,
-  User,
-  Mail,
-  Lock,
   ArrowRight,
   Loader2,
-  HelpCircle,
+  RotateCcw,
+  Flag,
+  CheckCircle2,
 } from 'lucide-vue-next';
 import { apiPost } from '@/api/client';
+import { ENDPOINTS } from '@/api/endpoints';
+import { isApkOrStandalone } from '@/router';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { useAudioRecorder } from '@/composables/useAudioRecorder';
 
 interface Message {
   id: string;
@@ -34,17 +35,27 @@ interface ScoreBreakdown {
   [level: string]: { correct: number; total: number };
 }
 
-const router = useRouter();
 const { setSession } = useAuth();
 const toast = useToast();
+const {
+  isRecording: isMediaRecording,
+  recordingDuration,
+  startRecording: startMediaRecording,
+  stopRecording: stopMediaRecording,
+  cancelRecording: cancelMediaRecording,
+} = useAudioRecorder();
+
+const showBackToLanding = ref(typeof window !== 'undefined' ? !isApkOrStandalone() : true);
 
 const sessionId = ref<string | null>(null);
 const messages = ref<Message[]>([]);
 const inputText = ref('');
+const inputRef = ref<HTMLInputElement | null>(null);
 const currentQuestion = ref(1);
 const totalQuestions = ref(8);
 const isLoading = ref(false);
 const isInitializing = ref(true);
+const initError = ref('');
 const accent = ref<'en-US' | 'en-GB'>('en-US');
 const isCompleted = ref(false);
 const assessedLevel = ref<string | null>(null);
@@ -54,9 +65,13 @@ const scores = ref<ScoreBreakdown | null>(null);
 const playingAudioId = ref<string | null>(null);
 let audioElement: HTMLAudioElement | null = null;
 
-// Speech Dictation
-const isRecording = ref(false);
-let recognition: any = null;
+// Speech recording / transcription state
+const isTranscribing = ref(false);
+const isSpeechRecRecording = ref(false);
+let speechRecognition: any = null;
+let autoStopTimer: number | null = null;
+
+const isRecording = computed(() => isMediaRecording.value || isSpeechRecRecording.value);
 
 // Completion Form State
 const fullName = ref('');
@@ -67,9 +82,62 @@ const password = ref('');
 const confirmPassword = ref('');
 const isSubmittingForm = ref(false);
 const formSubmitted = ref(false);
+const submitMessage = ref('');
+const accountCreated = ref(false);
 const downloadPdfB64 = ref<string | null>(null);
 
 const messagesContainer = ref<HTMLDivElement | null>(null);
+
+const levelLabel = computed(() => {
+  switch (assessedLevel.value) {
+    case 'A1':
+      return 'Iniciante (Beginner)';
+    case 'A2':
+      return 'Básico (Elementary)';
+    case 'B1':
+      return 'Intermediário (Intermediate)';
+    case 'B2':
+      return 'Independente (Upper-Intermediate)';
+    default:
+      return 'Avaliação CEFR';
+  }
+});
+
+const scoreRows = computed(() => {
+  if (!scores.value) return [];
+  return ['A1', 'A2', 'B1', 'B2']
+    .filter((lvl) => scores.value && scores.value[lvl])
+    .map((lvl) => {
+      const s = scores.value![lvl];
+      const total = s.total || 0;
+      const correct = s.correct || 0;
+      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      return { level: lvl, correct, total, pct };
+    });
+});
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMessageHtml(content: string): string {
+  const escaped = escapeHtml(content || '');
+  return escaped
+    .replace(/^\s*---\s*$/gm, '<hr class="my-2.5 border-border/70" />')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="font-bold text-text">$1</strong>')
+    .replace(/\n/g, '<br />');
+}
 
 function scrollToBottom() {
   nextTick(() => {
@@ -79,17 +147,21 @@ function scrollToBottom() {
   });
 }
 
-function playAudio(msgId: string, b64?: string) {
-  if (!b64) return;
+function stopAudioPlayback() {
   if (audioElement) {
     audioElement.pause();
     audioElement = null;
   }
+  playingAudioId.value = null;
+}
 
+function playAudio(msgId: string, b64?: string) {
+  if (!b64) return;
   if (playingAudioId.value === msgId) {
-    playingAudioId.value = null;
+    stopAudioPlayback();
     return;
   }
+  stopAudioPlayback();
 
   const src = b64.startsWith('data:') ? b64 : `data:audio/mp3;base64,${b64}`;
   audioElement = new Audio(src);
@@ -107,19 +179,45 @@ function playAudio(msgId: string, b64?: string) {
   });
 }
 
+function clearAutoStopTimer() {
+  if (autoStopTimer !== null) {
+    window.clearTimeout(autoStopTimer);
+    autoStopTimer = null;
+  }
+}
+
 async function startTest() {
   isInitializing.value = true;
+  initError.value = '';
+  isCompleted.value = false;
+  assessedLevel.value = null;
+  scores.value = null;
+  formSubmitted.value = false;
+  downloadPdfB64.value = null;
+  stopAudioPlayback();
+
   try {
-    const res = await apiPost<any>('/activities/leveling/start', { accent: accent.value });
-    sessionId.value = res.session_id || `session-${Date.now()}`;
+    const res = await apiPost<any>(ENDPOINTS.LEVELING_PUBLIC_START, {
+      total_questions: 8,
+      accent: accent.value,
+    });
+
+    if (!res?.session_id) {
+      throw new Error('Sessão de avaliação não retornada pelo servidor.');
+    }
+
+    sessionId.value = res.session_id;
     totalQuestions.value = res.total_questions || 8;
     currentQuestion.value = res.current_question || 1;
 
     const initialMsg: Message = {
       id: `assistant-${Date.now()}`,
       role: 'assistant',
-      content: res.message || res.initial_message || "Hello! Welcome to your CEFR English level assessment. Let's start with a few simple questions. What is your name and where are you from?",
-      audio_b64: res.audio_b64 || res.audio,
+      content:
+        res.reply ||
+        res.message ||
+        "Hello! Welcome to your CEFR English level assessment. What's your name and where are you from?",
+      audio_b64: res.audio_b64 || res.audio || undefined,
       isInitial: true,
     };
     messages.value = [initialMsg];
@@ -127,80 +225,188 @@ async function startTest() {
     if (initialMsg.audio_b64) {
       playAudio(initialMsg.id, initialMsg.audio_b64);
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error starting leveling test:', err);
-    // Fallback welcome message
-    sessionId.value = `mock-${Date.now()}`;
-    messages.value = [
-      {
-        id: `assistant-${Date.now()}`,
-        role: 'assistant',
-        content: "Hello! Welcome to your CEFR English level test. What is your name and why do you want to learn English?",
-        isInitial: true,
-      },
-    ];
+    sessionId.value = null;
+    initError.value =
+      err?.data?.detail ||
+      err?.message ||
+      'Não foi possível iniciar o teste CEFR agora. Tente novamente em instantes.';
+    toast.error(initError.value);
   } finally {
     isInitializing.value = false;
     scrollToBottom();
   }
 }
 
-onMounted(() => {
-  startTest();
+function hasMediaRecorderSupport(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    !!navigator.mediaDevices?.getUserMedia &&
+    typeof window.MediaRecorder !== 'undefined'
+  );
+}
 
-  // Setup Web Speech Recognition if available
+function startWebSpeechFallback() {
   const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-  if (SpeechRec) {
-    recognition = new SpeechRec();
-    recognition.lang = accent.value === 'en-US' ? 'en-US' : 'en-GB';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-
-    recognition.onresult = (e: any) => {
-      const transcript = e.results[0][0].transcript;
-      inputText.value = (inputText.value ? inputText.value + ' ' : '') + transcript;
-      isRecording.value = false;
-    };
-
-    recognition.onerror = () => {
-      isRecording.value = false;
-    };
-
-    recognition.onend = () => {
-      isRecording.value = false;
-    };
-  }
-});
-
-onUnmounted(() => {
-  if (audioElement) {
-    audioElement.pause();
-    audioElement = null;
-  }
-  if (recognition) {
-    recognition.stop();
-  }
-});
-
-function toggleRecording() {
-  if (!recognition) {
-    toast.error('Voice dictation is not supported in this browser.');
+  if (!SpeechRec) {
+    toast.error('Seu navegador não suporta gravação de áudio. Digite sua resposta ou use Chrome/Safari/Edge.');
     return;
   }
-  if (isRecording.value) {
-    recognition.stop();
-    isRecording.value = false;
-  } else {
-    recognition.start();
-    isRecording.value = true;
+
+  try {
+    speechRecognition = new SpeechRec();
+    speechRecognition.lang = accent.value === 'en-GB' ? 'en-GB' : 'en-US';
+    speechRecognition.continuous = false;
+    speechRecognition.interimResults = false;
+
+    speechRecognition.onresult = (e: any) => {
+      const transcript = e?.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        inputText.value = inputText.value.trim()
+          ? `${inputText.value.trim()} ${transcript}`
+          : transcript;
+        nextTick(() => inputRef.value?.focus());
+      }
+      isSpeechRecRecording.value = false;
+    };
+
+    speechRecognition.onerror = (e: any) => {
+      isSpeechRecRecording.value = false;
+      const code = e?.error || '';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        toast.error('Permissão do microfone negada. Libere o acesso ao microfone nas configurações do navegador.');
+      } else if (code === 'no-speech') {
+        toast.error('Nenhuma fala detectada. Tente falar mais perto do microfone.');
+      } else if (code !== 'aborted') {
+        toast.error('Não foi possível capturar o áudio. Tente novamente ou digite sua resposta.');
+      }
+    };
+
+    speechRecognition.onend = () => {
+      isSpeechRecRecording.value = false;
+    };
+
+    speechRecognition.start();
+    isSpeechRecRecording.value = true;
+  } catch (err) {
+    console.error('SpeechRecognition fallback error:', err);
+    isSpeechRecRecording.value = false;
+    toast.error('Não foi possível iniciar o microfone neste navegador.');
   }
 }
 
-async function handleSendMessage() {
-  const text = inputText.value.trim();
-  if (!text || isLoading.value || !sessionId.value) return;
+async function handleStartMic() {
+  if (!sessionId.value) {
+    toast.error('Inicie ou recarregue o teste antes de gravar.');
+    return;
+  }
+  if (isLoading.value || isTranscribing.value) return;
 
-  inputText.value = '';
+  stopAudioPlayback();
+
+  if (hasMediaRecorderSupport()) {
+    try {
+      await startMediaRecording();
+      clearAutoStopTimer();
+      autoStopTimer = window.setTimeout(() => {
+        if (isMediaRecording.value) {
+          handleStopAndTranscribe();
+        }
+      }, 60_000);
+    } catch (err: any) {
+      console.error('Microphone access error:', err);
+      const errName = err?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        toast.error('Permissão do microfone negada. Libere o acesso ao microfone no cadeado da barra de endereço.');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        toast.error('Nenhum microfone foi encontrado neste dispositivo.');
+      } else if (errName === 'NotReadableError') {
+        toast.error('O microfone está sendo usado por outro aplicativo. Feche-o e tente novamente.');
+      } else {
+        toast.error('Não foi possível acessar o microfone. Verifique as permissões do navegador.');
+      }
+    }
+  } else {
+    startWebSpeechFallback();
+  }
+}
+
+async function handleStopAndTranscribe() {
+  clearAutoStopTimer();
+
+  if (isSpeechRecRecording.value && speechRecognition) {
+    try {
+      speechRecognition.stop();
+    } catch {}
+    isSpeechRecRecording.value = false;
+    return;
+  }
+
+  if (!isMediaRecording.value) return;
+
+  try {
+    const { base64 } = await stopMediaRecording();
+    if (!base64 || !sessionId.value) {
+      toast.error('Gravação vazia. Tente falar novamente.');
+      return;
+    }
+
+    isTranscribing.value = true;
+    const res = await apiPost<{ ok?: boolean; text?: string; transcription?: string }>(
+      ENDPOINTS.LEVELING_PUBLIC_TRANSCRIBE,
+      {
+        session_id: sessionId.value,
+        audio: base64,
+        accent: accent.value,
+      }
+    );
+
+    const transcript = (res?.text || res?.transcription || '').trim();
+    if (transcript) {
+      inputText.value = inputText.value.trim()
+        ? `${inputText.value.trim()} ${transcript}`
+        : transcript;
+      nextTick(() => inputRef.value?.focus());
+    } else {
+      toast.error('Não foi possível entender o áudio. Tente falar um pouco mais perto do microfone.');
+    }
+  } catch (err: any) {
+    console.error('Error transcribing public leveling audio:', err);
+    toast.error(
+      err?.data?.detail ||
+        err?.message ||
+        'Erro ao transcrever o áudio. Tente gravar novamente ou digite sua resposta.'
+    );
+  } finally {
+    isTranscribing.value = false;
+  }
+}
+
+function handleCancelMic() {
+  clearAutoStopTimer();
+  if (isMediaRecording.value) {
+    cancelMediaRecording();
+  }
+  if (isSpeechRecRecording.value && speechRecognition) {
+    try {
+      speechRecognition.abort();
+    } catch {}
+    isSpeechRecRecording.value = false;
+  }
+}
+
+function toggleRecording() {
+  if (isRecording.value) {
+    handleStopAndTranscribe();
+  } else {
+    handleStartMic();
+  }
+}
+
+async function submitStepText(text: string) {
+  if (!text || isLoading.value || !sessionId.value) return;
 
   const userMsg: Message = {
     id: `user-${Date.now()}`,
@@ -212,11 +418,16 @@ async function handleSendMessage() {
 
   isLoading.value = true;
   try {
-    const res = await apiPost<any>('/activities/leveling/answer', {
+    const res = await apiPost<any>(ENDPOINTS.LEVELING_PUBLIC_STEP, {
       session_id: sessionId.value,
-      message: text,
+      user_text: text,
       accent: accent.value,
     });
+
+    if (res?.ok === false) {
+      toast.error(res.reply || 'Sessão expirada. Reinicie o teste.');
+      return;
+    }
 
     if (res.current_question) currentQuestion.value = res.current_question;
     if (res.total_questions) totalQuestions.value = res.total_questions;
@@ -224,8 +435,8 @@ async function handleSendMessage() {
     const botMsg: Message = {
       id: `assistant-${Date.now()}`,
       role: 'assistant',
-      content: res.message || res.reply || 'Thank you for your answer.',
-      audio_b64: res.audio_b64 || res.audio,
+      content: res.reply || res.message || 'Thank you for your answer.',
+      audio_b64: res.audio_b64 || res.audio || undefined,
     };
     messages.value.push(botMsg);
 
@@ -233,71 +444,148 @@ async function handleSendMessage() {
       playAudio(botMsg.id, botMsg.audio_b64);
     }
 
-    if (res.is_completed || res.assessed_level) {
+    if (res.completed || res.is_completed || res.new_level || res.assessed_level) {
       isCompleted.value = true;
-      assessedLevel.value = res.assessed_level || 'B1';
+      assessedLevel.value = res.new_level || res.assessed_level || 'A1';
       scores.value = res.scores || null;
       if (res.pdf_b64) downloadPdfB64.value = res.pdf_b64;
     }
   } catch (err: any) {
     console.error('Error submitting answer:', err);
-    // Simulação de transição para a próxima questão ou conclusão em caso de erro
-    if (currentQuestion.value >= totalQuestions.value) {
-      isCompleted.value = true;
-      assessedLevel.value = 'B1';
-    } else {
-      currentQuestion.value += 1;
-      messages.value.push({
-        id: `assistant-${Date.now()}`,
-        role: 'assistant',
-        content: 'Great! Now can you describe your typical morning routine?',
-      });
+    // Remove optimistic bubble and restore input so user can retry cleanly
+    messages.value = messages.value.filter((m) => m.id !== userMsg.id);
+    if (text !== '/finish') {
+      inputText.value = text;
     }
+    toast.error(
+      err?.data?.detail ||
+        err?.message ||
+        'Erro ao enviar sua resposta. Tente novamente.'
+    );
   } finally {
     isLoading.value = false;
     scrollToBottom();
   }
 }
 
+async function handleSendMessage() {
+  const text = inputText.value.trim();
+  if (!text || isLoading.value || isRecording.value || isTranscribing.value || !sessionId.value) {
+    return;
+  }
+  inputText.value = '';
+  await submitStepText(text);
+}
+
+async function handleFinishEarly() {
+  if (isLoading.value || !sessionId.value) return;
+  handleCancelMic();
+  await submitStepText('/finish');
+}
+
+function triggerPdfDownload() {
+  if (!downloadPdfB64.value) return;
+  try {
+    const binary = atob(downloadPdfB64.value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `CEFR_Report_${assessedLevel.value || 'Result'}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error('Error downloading PDF:', err);
+    toast.error('Não foi possível baixar o arquivo PDF.');
+  }
+}
+
 async function handleCompleteForm() {
+  if (!fullName.value.trim()) {
+    toast.error('Por favor, informe seu nome.');
+    return;
+  }
+  if (!email.value.trim() || !email.value.includes('@')) {
+    toast.error('Por favor, informe um e-mail válido para receber o relatório em PDF.');
+    return;
+  }
+
   if (wantAccount.value) {
-    if (!username.value || !password.value) {
-      toast.error('Please choose a username and password.');
+    if (!username.value.trim() || !password.value) {
+      toast.error('Escolha um nome de usuário e uma senha.');
+      return;
+    }
+    if (password.value.length < 6) {
+      toast.error('A senha precisa ter pelo menos 6 caracteres.');
       return;
     }
     if (password.value !== confirmPassword.value) {
-      toast.error('Passwords do not match.');
+      toast.error('As senhas não coincidem.');
       return;
     }
   }
 
   isSubmittingForm.value = true;
   try {
-    const res = await apiPost<any>('/activities/leveling/complete', {
+    const res = await apiPost<any>(ENDPOINTS.LEVELING_PUBLIC_SUBMIT, {
       session_id: sessionId.value,
-      full_name: fullName.value,
-      email: email.value,
+      name: fullName.value.trim(),
+      email: email.value.trim(),
       create_account: wantAccount.value,
-      username: username.value,
-      password: password.value,
-      level: assessedLevel.value,
+      username: wantAccount.value ? username.value.trim() : undefined,
+      password: wantAccount.value ? password.value : undefined,
     });
 
-    formSubmitted.value = true;
-    toast.success('Results saved successfully!');
-
-    if (res?.access_token && res?.user) {
-      setSession(res.access_token, res.user, res.refresh_token);
-      router.push('/chat');
+    if (res?.pdf_b64) {
+      downloadPdfB64.value = res.pdf_b64;
     }
+    if (res?.assigned_level) {
+      assessedLevel.value = res.assigned_level;
+    }
+
+    const tokenPayload = res?.token_response || res;
+    if (tokenPayload?.access_token && tokenPayload?.user) {
+      setSession(tokenPayload.access_token, tokenPayload.user, tokenPayload.refresh_token);
+      accountCreated.value = true;
+    } else {
+      accountCreated.value = Boolean(res?.account_created);
+    }
+
+    submitMessage.value =
+      res?.message ||
+      (res?.email_sent
+        ? 'Relatório em PDF enviado para o seu e-mail com sucesso!'
+        : 'Diagnóstico gerado com sucesso! Você pode baixar o PDF abaixo.');
+    formSubmitted.value = true;
+    toast.success(submitMessage.value);
   } catch (err: any) {
     console.error('Error completing leveling:', err);
-    formSubmitted.value = true;
-    toast.success('Your level assessment was saved.');
+    toast.error(
+      err?.data?.detail ||
+        err?.message ||
+        'Não foi possível salvar seu resultado agora. Tente novamente.'
+    );
   } finally {
     isSubmittingForm.value = false;
   }
 }
+
+onMounted(() => {
+  showBackToLanding.value = !isApkOrStandalone();
+  startTest();
+});
+
+onUnmounted(() => {
+  clearAutoStopTimer();
+  stopAudioPlayback();
+  handleCancelMic();
+});
 </script>
 
 <template>
@@ -306,7 +594,7 @@ async function handleCompleteForm() {
     <header class="border-b border-border bg-surface px-4 md:px-8 py-3.5 flex items-center justify-between sticky top-0 z-40">
       <div class="flex items-center gap-3">
         <RouterLink
-          to="/"
+          :to="showBackToLanding ? '/' : '/login'"
           class="flex items-center gap-1.5 text-xs font-bold text-text-muted hover:text-text transition-colors"
         >
           <ArrowLeft :size="16" />
@@ -321,27 +609,30 @@ async function handleCompleteForm() {
 
       <div class="flex items-center gap-3">
         <!-- Accent toggle -->
-        <div class="flex items-center gap-1 bg-bgSecondary p-1 rounded-xl text-xs font-bold">
+        <div class="flex items-center gap-1 bg-bg-secondary p-1 rounded-xl text-xs font-bold border border-border/60">
           <button
             type="button"
             @click="accent = 'en-US'"
-            :class="['px-2.5 py-1 rounded-lg transition-colors cursor-pointer', accent === 'en-US' ? 'bg-primary text-white' : 'text-text-muted']"
+            :class="[
+              'px-2.5 py-1 rounded-lg transition-colors cursor-pointer',
+              accent === 'en-US' ? 'bg-primary text-white' : 'text-text-muted hover:text-text',
+            ]"
           >
             🇺🇸 US
           </button>
           <button
             type="button"
             @click="accent = 'en-GB'"
-            :class="['px-2.5 py-1 rounded-lg transition-colors cursor-pointer', accent === 'en-GB' ? 'bg-primary text-white' : 'text-text-muted']"
+            :class="[
+              'px-2.5 py-1 rounded-lg transition-colors cursor-pointer',
+              accent === 'en-GB' ? 'bg-primary text-white' : 'text-text-muted hover:text-text',
+            ]"
           >
             🇬🇧 UK
           </button>
         </div>
 
-        <RouterLink
-          to="/login"
-          class="text-xs font-bold text-primary hover:underline"
-        >
+        <RouterLink to="/login" class="text-xs font-bold text-primary hover:underline">
           Entrar
         </RouterLink>
       </div>
@@ -349,24 +640,57 @@ async function handleCompleteForm() {
 
     <!-- Main Container -->
     <main class="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 flex flex-col">
-      <!-- Progress Bar (Questions 1 to 8) -->
-      <div v-if="!isCompleted" class="mb-4 space-y-1.5">
+      <!-- Progress Bar -->
+      <div v-if="!isCompleted && !initError" class="mb-4 space-y-1.5">
         <div class="flex justify-between items-center text-xs font-bold text-text-muted">
           <span>Pergunta {{ currentQuestion }} de {{ totalQuestions }}</span>
-          <span>{{ Math.round((currentQuestion / totalQuestions) * 100) }}%</span>
+          <div class="flex items-center gap-3">
+            <span>{{ Math.min(100, Math.round((currentQuestion / Math.max(1, totalQuestions)) * 100)) }}%</span>
+            <button
+              v-if="sessionId && currentQuestion > 1 && !isLoading"
+              type="button"
+              @click="handleFinishEarly"
+              class="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted hover:text-primary transition-colors cursor-pointer"
+              title="Encerrar e calcular nível com base nas respostas enviadas"
+            >
+              <Flag :size="12" />
+              <span>Encerrar agora</span>
+            </button>
+          </div>
         </div>
         <div class="w-full h-2 rounded-full bg-border overflow-hidden">
           <div
             class="h-full bg-primary transition-all duration-300 rounded-full"
-            :style="{ width: `${(currentQuestion / totalQuestions) * 100}%` }"
+            :style="{ width: `${Math.min(100, (currentQuestion / Math.max(1, totalQuestions)) * 100)}%` }"
           />
         </div>
       </div>
 
+      <!-- INIT ERROR STATE -->
+      <div
+        v-if="initError && !isInitializing"
+        class="rounded-3xl border border-border bg-surface p-8 text-center space-y-4 my-auto shadow-sm"
+      >
+        <p class="text-sm font-bold text-danger">{{ initError }}</p>
+        <button
+          type="button"
+          @click="startTest"
+          class="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white hover:opacity-90 cursor-pointer"
+        >
+          <RotateCcw :size="14" />
+          <span>Tentar Novamente</span>
+        </button>
+      </div>
+
       <!-- COMPLETED STATE: CEFR CERTIFICATE CARD & REGISTRATION -->
-      <div v-if="isCompleted" class="rounded-3xl border border-border bg-surface p-6 md:p-10 shadow-xl space-y-8 animate-fade-in my-auto">
+      <div
+        v-else-if="isCompleted"
+        class="rounded-3xl border border-border bg-surface p-6 md:p-10 shadow-xl space-y-8 animate-fade-in my-auto"
+      >
         <div class="text-center space-y-3">
-          <div class="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-primary/10 text-primary shadow-sm shadow-primary/20">
+          <div
+            class="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-primary/10 text-primary shadow-sm shadow-primary/20"
+          >
             <Award :size="36" />
           </div>
           <h2 class="text-3xl font-black text-text tracking-tight">Parabéns! Teste Concluído</h2>
@@ -378,24 +702,35 @@ async function handleCompleteForm() {
         <!-- Level Display Card -->
         <div class="max-w-xs mx-auto rounded-2xl border-2 border-primary bg-primary/5 p-6 text-center space-y-2">
           <p class="text-xs font-bold text-primary uppercase tracking-widest">Nível Estimado</p>
-          <div class="text-6xl font-black text-primary">{{ assessedLevel || 'B1' }}</div>
-          <p class="text-xs font-semibold text-text-muted">
-            {{ assessedLevel === 'A1' ? 'Iniciante' : assessedLevel === 'A2' ? 'Básico' : assessedLevel === 'B1' ? 'Intermediário' : 'Independente / Avançado' }}
-          </p>
+          <div class="text-6xl font-black text-primary">{{ assessedLevel || 'A1' }}</div>
+          <p class="text-xs font-semibold text-text-muted">{{ levelLabel }}</p>
+        </div>
+
+        <!-- CEFR Score Breakdown -->
+        <div v-if="scoreRows.length" class="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-xl mx-auto">
+          <div
+            v-for="row in scoreRows"
+            :key="row.level"
+            class="rounded-xl border border-border bg-bg-secondary/60 p-3 text-center"
+          >
+            <p class="text-[11px] font-bold text-text-muted uppercase">Nível {{ row.level }}</p>
+            <p class="text-lg font-black text-text mt-0.5">{{ row.correct }}/{{ row.total }}</p>
+            <p class="text-[11px] font-semibold text-primary">{{ row.pct }}%</p>
+          </div>
         </div>
 
         <!-- Registration & Report Form -->
         <div v-if="!formSubmitted" class="max-w-md mx-auto space-y-4 pt-4 border-t border-border/60">
-          <h3 class="font-bold text-text text-sm text-center">Salvar Diagnóstico e Criar Conta</h3>
-          
+          <h3 class="font-bold text-text text-sm text-center">Receber Relatório em PDF e Salvar Diagnóstico</h3>
+
           <div class="space-y-3">
             <div>
               <label class="block text-[11px] font-bold text-text-muted uppercase mb-1">Seu Nome</label>
               <input
                 v-model="fullName"
                 type="text"
-                class="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-hidden"
-                placeholder="Seu nome"
+                class="w-full rounded-xl border border-border bg-bg-secondary/40 px-3 py-2.5 text-xs text-text focus:border-primary focus:outline-hidden"
+                placeholder="Seu nome completo"
               />
             </div>
 
@@ -404,7 +739,7 @@ async function handleCompleteForm() {
               <input
                 v-model="email"
                 type="email"
-                class="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-hidden"
+                class="w-full rounded-xl border border-border bg-bg-secondary/40 px-3 py-2.5 text-xs text-text focus:border-primary focus:outline-hidden"
                 placeholder="seu.email@exemplo.com"
               />
             </div>
@@ -414,10 +749,10 @@ async function handleCompleteForm() {
                 v-model="wantAccount"
                 type="checkbox"
                 id="createAcc"
-                class="rounded border-border text-primary"
+                class="rounded border-border text-primary cursor-pointer"
               />
               <label for="createAcc" class="text-xs text-text font-medium cursor-pointer">
-                Criar conta gratuita para continuar praticando
+                Criar conta gratuita já configurada no meu nível ({{ assessedLevel || 'A1' }})
               </label>
             </div>
 
@@ -427,7 +762,7 @@ async function handleCompleteForm() {
                 <input
                   v-model="username"
                   type="text"
-                  class="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-hidden"
+                  class="w-full rounded-xl border border-border bg-bg-secondary/40 px-3 py-2.5 text-xs text-text focus:border-primary focus:outline-hidden"
                   placeholder="usuario"
                 />
               </div>
@@ -437,8 +772,8 @@ async function handleCompleteForm() {
                 <input
                   v-model="password"
                   type="password"
-                  class="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-hidden"
-                  placeholder="••••••••"
+                  class="w-full rounded-xl border border-border bg-bg-secondary/40 px-3 py-2.5 text-xs text-text focus:border-primary focus:outline-hidden"
+                  placeholder="Mínimo 6 caracteres"
                 />
               </div>
 
@@ -447,8 +782,8 @@ async function handleCompleteForm() {
                 <input
                   v-model="confirmPassword"
                   type="password"
-                  class="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-hidden"
-                  placeholder="••••••••"
+                  class="w-full rounded-xl border border-border bg-bg-secondary/40 px-3 py-2.5 text-xs text-text focus:border-primary focus:outline-hidden"
+                  placeholder="Repita sua senha"
                 />
               </div>
             </div>
@@ -460,22 +795,36 @@ async function handleCompleteForm() {
               class="w-full rounded-xl bg-primary py-3 text-xs font-bold text-white shadow-md hover:opacity-90 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2 mt-4"
             >
               <Loader2 v-if="isSubmittingForm" class="animate-spin" :size="16" />
-              <span>Salvar e Acessar Plataforma</span>
+              <span>{{ wantAccount ? 'Gerar PDF e Criar Conta' : 'Receber Relatório em PDF' }}</span>
             </button>
           </div>
         </div>
 
         <div v-else class="text-center space-y-4 pt-4 border-t border-border/60">
-          <p class="text-xs text-emerald-600 dark:text-emerald-400 font-bold">
-            Seus resultados foram registrados com sucesso!
-          </p>
-          <RouterLink
-            to="/chat"
-            class="inline-flex items-center gap-2 rounded-xl bg-primary px-8 py-3 text-xs font-bold text-white shadow-md hover:opacity-90"
-          >
-            <span>Iniciar Prática no Chat</span>
-            <ArrowRight :size="14" />
-          </RouterLink>
+          <div class="inline-flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400 font-bold">
+            <CheckCircle2 :size="16" />
+            <span>{{ submitMessage || 'Seus resultados foram registrados com sucesso!' }}</span>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            <button
+              v-if="downloadPdfB64"
+              type="button"
+              @click="triggerPdfDownload"
+              class="inline-flex items-center gap-2 rounded-xl border border-border bg-bg-secondary px-6 py-3 text-xs font-bold text-text hover:border-primary/50 cursor-pointer transition-colors"
+            >
+              <Download :size="14" />
+              <span>Baixar Relatório em PDF</span>
+            </button>
+
+            <RouterLink
+              :to="accountCreated ? '/chat' : '/login?tab=register'"
+              class="inline-flex items-center gap-2 rounded-xl bg-primary px-8 py-3 text-xs font-bold text-white shadow-md hover:opacity-90"
+            >
+              <span>{{ accountCreated ? 'Iniciar Prática no Chat' : 'Acessar Plataforma' }}</span>
+              <ArrowRight :size="14" />
+            </RouterLink>
+          </div>
         </div>
       </div>
 
@@ -483,87 +832,139 @@ async function handleCompleteForm() {
       <div v-else class="flex-1 flex flex-col rounded-3xl border border-border bg-surface overflow-hidden shadow-sm">
         <!-- Messages Area -->
         <div ref="messagesContainer" class="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
-          <div
-            v-for="msg in messages"
-            :key="msg.id"
-            :class="['flex items-start gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start']"
-          >
-            <div
-              v-if="msg.role === 'assistant'"
-              class="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0"
-            >
-              TT
-            </div>
+          <!-- Initializing loader -->
+          <div v-if="isInitializing" class="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
+            <Loader2 class="animate-spin text-primary" :size="28" />
+            <p class="text-xs font-semibold">Preparando suas perguntas com a Teacher Tatiana...</p>
+          </div>
 
+          <template v-else>
             <div
-              :class="[
-                'rounded-2xl p-4 max-w-[85%] text-xs leading-relaxed space-y-2',
-                msg.role === 'user'
-                  ? 'bg-primary text-white rounded-tr-xs font-medium'
-                  : 'bg-bgSecondary text-text rounded-tl-xs border border-border/60'
-              ]"
+              v-for="msg in messages"
+              :key="msg.id"
+              :class="['flex items-start gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start']"
             >
-              <p>{{ msg.content }}</p>
+              <div
+                v-if="msg.role === 'assistant'"
+                class="w-8 h-8 rounded-full overflow-hidden bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0 border border-primary/20"
+              >
+                <img src="/images/tati_logo.jpg" alt="Teacher Tati" class="w-full h-full object-cover" />
+              </div>
 
-              <!-- Audio button if available -->
-              <button
-                v-if="msg.audio_b64"
-                type="button"
-                @click="playAudio(msg.id, msg.audio_b64)"
+              <div
                 :class="[
-                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer',
-                  playingAudioId === msg.id
-                    ? 'bg-primary text-white animate-pulse'
-                    : 'bg-surface text-text hover:bg-border'
+                  'rounded-2xl p-4 max-w-[85%] text-xs md:text-[13px] leading-relaxed space-y-2.5',
+                  msg.role === 'user'
+                    ? 'bg-primary text-white rounded-tr-xs font-medium'
+                    : 'bg-bg-secondary text-text rounded-tl-xs border border-border/60',
                 ]"
               >
-                <Volume2 :size="13" />
-                <span>{{ playingAudioId === msg.id ? 'Tocando áudio...' : 'Ouvir pronúncia' }}</span>
-              </button>
-            </div>
-          </div>
+                <div v-if="msg.role === 'assistant'" v-html="formatMessageHtml(msg.content)" />
+                <p v-else class="whitespace-pre-wrap">{{ msg.content }}</p>
 
-          <!-- Loading response indicator -->
-          <div v-if="isLoading" class="flex items-center gap-2 text-xs text-text-muted italic p-2">
-            <Loader2 class="animate-spin text-primary" :size="14" />
-            <span>Teacher Tatiana está avaliando...</span>
-          </div>
+                <!-- Audio button if available -->
+                <button
+                  v-if="msg.audio_b64"
+                  type="button"
+                  @click="playAudio(msg.id, msg.audio_b64)"
+                  :class="[
+                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer',
+                    playingAudioId === msg.id
+                      ? 'bg-primary text-white animate-pulse'
+                      : 'bg-surface text-text border border-border/60 hover:border-primary/40',
+                  ]"
+                >
+                  <Volume2 :size="13" />
+                  <span>{{ playingAudioId === msg.id ? 'Tocando áudio...' : 'Ouvir pronúncia' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Loading response indicator -->
+            <div v-if="isLoading" class="flex items-center gap-2 text-xs text-text-muted italic p-2">
+              <Loader2 class="animate-spin text-primary" :size="14" />
+              <span>Teacher Tatiana está avaliando sua resposta...</span>
+            </div>
+          </template>
         </div>
 
         <!-- Input Bar -->
         <div class="border-t border-border p-3 md:p-4 bg-surface flex items-center gap-2">
-          <button
-            type="button"
-            @click="toggleRecording"
-            :class="[
-              'rounded-xl p-2.5 transition-colors cursor-pointer',
-              isRecording
-                ? 'bg-danger text-white animate-pulse'
-                : 'bg-bgSecondary text-text-muted hover:text-text'
-            ]"
-            :title="isRecording ? 'Parar gravação' : 'Falar por áudio'"
-          >
-            <MicOff v-if="isRecording" :size="18" />
-            <Mic v-else :size="18" />
-          </button>
+          <!-- Recording / Transcribing Active State -->
+          <template v-if="isRecording">
+            <button
+              type="button"
+              @click="handleCancelMic"
+              class="rounded-xl p-2.5 bg-bg-secondary text-text-muted hover:text-danger transition-colors cursor-pointer"
+              title="Cancelar gravação"
+            >
+              <X :size="18" />
+            </button>
 
-          <input
-            v-model="inputText"
-            type="text"
-            @keydown.enter="handleSendMessage"
-            :disabled="isLoading"
-            placeholder="Digite sua resposta em inglês..."
-            class="flex-1 rounded-xl border border-border bg-bgSecondary/60 px-4 py-2.5 text-xs text-gray-950 focus:border-primary focus:outline-hidden disabled:opacity-50"
-          />
+            <div
+              class="flex-1 flex items-center justify-center gap-2 rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs font-bold text-danger"
+            >
+              <span class="w-2 h-2 rounded-full bg-danger animate-pulse" />
+              <span>
+                {{
+                  isMediaRecording
+                    ? `Gravando áudio... ${formatDuration(recordingDuration)} (toque para transcrever)`
+                    : 'Ouvindo sua voz... fale em inglês'
+                }}
+              </span>
+            </div>
 
-          <button
-            type="button"
-            :disabled="!inputText.trim() || isLoading"
-            @click="handleSendMessage"
-            class="rounded-xl bg-primary p-2.5 text-white hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer shadow-xs"
-          >
-            <Send :size="16" />
-          </button>
+            <button
+              type="button"
+              @click="handleStopAndTranscribe"
+              class="rounded-xl bg-danger p-2.5 text-white hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+              title="Parar e transcrever"
+            >
+              <Square :size="16" class="fill-current" />
+            </button>
+          </template>
+
+          <template v-else-if="isTranscribing">
+            <div
+              class="flex-1 flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs font-bold text-primary"
+            >
+              <Loader2 class="animate-spin" :size="15" />
+              <span>Transcrevendo sua fala em inglês...</span>
+            </div>
+          </template>
+
+          <!-- Standard Input + Mic + Send -->
+          <template v-else>
+            <button
+              type="button"
+              @click="toggleRecording"
+              :disabled="isInitializing || isLoading || !sessionId"
+              class="rounded-xl p-2.5 bg-bg-secondary text-text-muted hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer disabled:opacity-40"
+              title="Responder falando no microfone"
+            >
+              <Mic :size="18" />
+            </button>
+
+            <input
+              ref="inputRef"
+              v-model="inputText"
+              type="text"
+              @keydown.enter="handleSendMessage"
+              :disabled="isInitializing || isLoading || !sessionId"
+              placeholder="Digite ou grave sua resposta em inglês..."
+              class="flex-1 rounded-xl border border-border bg-bg-secondary/60 px-4 py-2.5 text-xs md:text-sm text-text placeholder:text-text-muted focus:border-primary focus:outline-hidden disabled:opacity-50"
+            />
+
+            <button
+              type="button"
+              :disabled="!inputText.trim() || isLoading || !sessionId"
+              @click="handleSendMessage"
+              class="rounded-xl bg-primary p-2.5 text-white hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer shadow-xs"
+              title="Enviar resposta"
+            >
+              <Send :size="16" />
+            </button>
+          </template>
         </div>
       </div>
     </main>

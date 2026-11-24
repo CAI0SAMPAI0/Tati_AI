@@ -41,4 +41,4 @@ RUN sed -i 's/\r$//' /app/entrypoint.sh /app/worker-entrypoint.sh \
 EXPOSE 8000
 
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["uvicorn", "app.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--loop", "uvloop", "--http", "httptools", "--backlog", "2048", "--limit-concurrency", "500", "--timeout-keep-alive", "5", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "app.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--loop", "auto", "--http", "auto", "--backlog", "2048", "--limit-concurrency", "500", "--timeout-keep-alive", "5", "--proxy-headers", "--forwarded-allow-ips", "*"]

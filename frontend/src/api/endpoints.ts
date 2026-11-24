@@ -45,6 +45,7 @@ export const ENDPOINTS = {
   LEVELING_FINISH: '/chat/leveling/finish',
   LEVELING_PUBLIC_START: '/chat/leveling/public/start',
   LEVELING_PUBLIC_STEP: '/chat/leveling/public/step',
+  LEVELING_PUBLIC_TRANSCRIBE: '/chat/leveling/public/transcribe',
   LEVELING_PUBLIC_SUBMIT: '/chat/leveling/public/submit',
   WORD_LOOKUP: '/chat/word-lookup',
 

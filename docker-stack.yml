@@ -86,13 +86,13 @@ services:
       --host 0.0.0.0
       --port 8000
       --workers 2
-      --loop uvloop
-      --http httptools
+      --loop auto
+      --http auto
       --backlog 2048
       --limit-concurrency 500
       --timeout-keep-alive 5
       --proxy-headers
-      --forwarded-allow-ips '*'
+      --forwarded-allow-ips *
     env_file: .env
     environment:
       ENVIRONMENT: "production"

@@ -60,13 +60,21 @@ class PublicLevelingStartInput(BaseModel):
 
 class PublicLevelingStepInput(BaseModel):
     session_id: str
-    user_text: str
+    user_text: Optional[str] = None
+    message: Optional[str] = None
+    accent: Optional[str] = "en-US"
+
+
+class PublicLevelingTranscribeInput(BaseModel):
+    session_id: str
+    audio: str
     accent: Optional[str] = "en-US"
 
 
 class PublicLevelingSubmitInput(BaseModel):
     session_id: str
-    name: str
+    name: Optional[str] = None
+    full_name: Optional[str] = None
     email: str
     create_account: bool = False
     username: Optional[str] = None

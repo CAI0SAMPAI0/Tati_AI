@@ -15,6 +15,7 @@ from .schemas import (
     SendMessageInput,
     PublicLevelingStartInput,
     PublicLevelingStepInput,
+    PublicLevelingTranscribeInput,
     PublicLevelingSubmitInput,
 )
 from .services import AIService, ConversationService
@@ -159,13 +160,72 @@ def step_public_leveling(request: HttpRequest, payload: PublicLevelingStepInput)
     """
     Processa resposta de visitante no teste de nivelamento público.
     """
+    from ninja.errors import HttpError
     from .leveling_service import LevelingService
+
+    answer_text = (payload.user_text or payload.message or "").strip()
+    if not answer_text:
+        raise HttpError(400, "Answer text is required.")
 
     return LevelingService.process_public_leveling_step(
         session_id=payload.session_id,
-        user_text=payload.user_text,
+        user_text=answer_text,
         accent=payload.accent,
     )
+
+
+@chat_router.post("/leveling/public/transcribe", auth=auth_optional)
+async def transcribe_public_leveling_voice(request: HttpRequest, payload: PublicLevelingTranscribeInput):
+    """
+    Transcreve áudio de visitante durante uma sessão ativa do Teste CEFR público
+    usando Whisper Large V3 / Gemini STT assíncrono (fallback universal para qualquer navegador).
+    """
+    import base64
+    from django.core.cache import cache
+    from ninja.errors import HttpError
+    from .audio_service import AudioService
+
+    session_id = (payload.session_id or "").strip()
+    if not session_id:
+        raise HttpError(400, "Session ID is required.")
+
+    session = await cache.aget(f"public_cefr_session_{session_id}")
+    if not session or not isinstance(session, dict):
+        raise HttpError(404, "Public CEFR session not found or expired.")
+
+    # Limite de uso por sessão para evitar abuso de STT público (até 40 transcrições por teste)
+    quota_key = f"public_cefr_stt_count_{session_id}"
+    used_count = int((await cache.aget(quota_key)) or 0)
+    if used_count >= 40:
+        raise HttpError(429, "Transcription limit reached for this assessment session.")
+
+    raw_audio = (payload.audio or "").strip()
+    if not raw_audio:
+        raise HttpError(400, "Audio payload is required.")
+
+    pure_b64 = raw_audio.split(",")[-1].strip() if "," in raw_audio else raw_audio
+    # 5 MB decoded ~= 6.7 MB base64
+    if len(pure_b64) > 7_000_000:
+        raise HttpError(413, "Audio recording exceeds the 5 MB limit.")
+
+    try:
+        decoded = base64.b64decode(pure_b64, validate=False)
+    except Exception:
+        raise HttpError(400, "Invalid base64 audio payload.")
+
+    if len(decoded) < 100:
+        return {"ok": True, "text": "", "transcription": ""}
+    if len(decoded) > 5 * 1024 * 1024:
+        raise HttpError(413, "Audio recording exceeds the 5 MB limit.")
+
+    await cache.aset(quota_key, used_count + 1, timeout=86400)
+
+    text = await AudioService.transcribe_audio_async(
+        decoded,
+        prompt="CEFR English level placement test spoken response in English.",
+        language="en",
+    )
+    return {"ok": True, "text": text, "transcription": text}
 
 
 @chat_router.post("/leveling/public/submit", auth=auth_optional)
@@ -173,11 +233,16 @@ def submit_public_leveling(request: HttpRequest, payload: PublicLevelingSubmitIn
     """
     Finaliza o teste CEFR do visitante, envia PDF por e-mail e cria conta como Lead se solicitado.
     """
+    from ninja.errors import HttpError
     from .leveling_service import LevelingService
+
+    student_name = (payload.name or payload.full_name or "").strip()
+    if not student_name:
+        raise HttpError(400, "Name is required.")
 
     return LevelingService.submit_public_leveling(
         session_id=payload.session_id,
-        name=payload.name,
+        name=student_name,
         email=payload.email,
         create_account=payload.create_account,
         username=payload.username,

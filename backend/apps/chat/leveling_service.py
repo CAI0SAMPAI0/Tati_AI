@@ -1178,6 +1178,14 @@ class LevelingService:
             if pool and n > 0:
                 selected_questions.extend(random.sample(pool, n))
 
+        if not selected_questions:
+            selected_questions = [
+                {"id": "A1_1", "level": "A1", "question": "What's your name and where are you from?", "target": "Basic introduction"},
+                {"id": "A2_1", "level": "A2", "question": "What did you do last weekend?", "target": "Past simple tense"},
+                {"id": "B1_1", "level": "B1", "question": "What's something you used to do but don't do anymore?", "target": "Used to habit"},
+                {"id": "B2_1", "level": "B2", "question": "Do you think people today are more impatient than before? Why?", "target": "Abstract opinion"},
+            ]
+
         total_q = len(selected_questions)
         user_accent = accent if accent and str(accent).lower() not in ["default", ""] else "en-US"
 

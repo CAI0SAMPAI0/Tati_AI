@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { useRouter, useRoute, RouterLink } from 'vue-router';
 import { Bug, ArrowLeft } from 'lucide-vue-next';
+import { isApkOrStandalone } from '@/router';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
 import OtpCodeInput from '@/components/auth/OtpCodeInput.vue';
@@ -33,6 +34,16 @@ const error = ref('');
 const success = ref('');
 const loading = ref(false);
 const showBugModal = ref(false);
+// Exibe o botão "Back to Landing Page" apenas em navegadores web (nunca no APK Android / standalone)
+const showBackToLanding = ref(typeof window !== 'undefined' ? !isApkOrStandalone() : true);
+
+function syncBrowserMode() {
+  showBackToLanding.value = !isApkOrStandalone();
+}
+
+function handleFlutterBridgeReady() {
+  showBackToLanding.value = false;
+}
 
 // Login state
 const loginId = ref('');
@@ -109,9 +120,27 @@ function handleGoogleMessage(event: MessageEvent) {
   }
 }
 
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'register') {
+      activeTab.value = 'register';
+    } else if (tab === 'login') {
+      activeTab.value = 'login';
+    }
+  }
+);
+
 onMounted(() => {
+  syncBrowserMode();
+
+  if (route.query.tab === 'register' || route.name === 'register') {
+    activeTab.value = 'register';
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('message', handleGoogleMessage);
+    window.addEventListener('flutterInAppWebViewPlatformReady', handleFlutterBridgeReady);
   }
 
   // Verifica tokens de retorno do Google nos parâmetros da rota ou diretamente na URL
@@ -158,6 +187,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('message', handleGoogleMessage);
+    window.removeEventListener('flutterInAppWebViewPlatformReady', handleFlutterBridgeReady);
   }
 });
 
@@ -370,6 +400,17 @@ async function handleResetSubmit() {
 
 <template>
   <main class="min-h-screen w-full flex flex-col items-center justify-center bg-bg relative overflow-y-auto py-6 px-4 sm:px-6">
+    <!-- Botão "Back to Landing Page" exclusivo para navegadores web (oculto no app Android/APK) -->
+    <div v-if="showBackToLanding" class="w-full max-w-[28.125rem] mb-4 flex justify-start relative z-10">
+      <RouterLink
+        to="/"
+        class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-border bg-surface/90 text-xs font-semibold text-text-muted hover:text-text hover:border-primary/40 hover:bg-bg-secondary transition-all shadow-xs"
+      >
+        <ArrowLeft class="w-3.5 h-3.5" />
+        <span>Back to Landing Page</span>
+      </RouterLink>
+    </div>
+
     <div class="relative z-10 w-full max-w-[28.125rem] flex flex-col items-center my-auto">
       
       <!-- Logo / Header -->

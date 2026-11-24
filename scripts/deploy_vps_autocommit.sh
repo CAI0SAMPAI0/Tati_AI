@@ -8,11 +8,12 @@ cd "$REPO_DIR"
 # 1. Garante permissão de execução nos scripts
 chmod +x scripts/*.sh backend/*.sh 2>/dev/null || true
 
-# 1.1 Se Dockerfile, requirements.txt ou docker-stack.yml mudaram desde PREV_HEAD,
-#     executa deploy completo (rebuild zero-downtime + stack reconcile) automaticamente.
+# 1.1 Se backend/requirements.txt mudou desde PREV_HEAD,
+#     executa deploy completo (rebuild zero-downtime) automaticamente.
+#     Alteracoes apenas em codigo Python / Dockerfile CMD / docker-stack.yml usam o caminho rapido abaixo.
 if [ -n "${PREV_HEAD:-}" ] && [ "$PREV_HEAD" != "$(git rev-parse HEAD 2>/dev/null || echo '')" ]; then
-    if git diff --name-only "$PREV_HEAD" HEAD | grep -qE '^(Dockerfile|backend/requirements\.txt|docker-stack\.yml)$'; then
-        echo "Alteração em Dockerfile / requirements.txt / docker-stack.yml detectada — executando ./scripts/deploy.sh (zero-downtime)..."
+    if git diff --name-only "$PREV_HEAD" HEAD | grep -qE '^backend/requirements\.txt$'; then
+        echo "Alteração em backend/requirements.txt detectada — executando ./scripts/deploy.sh (zero-downtime)..."
         exec bash "$REPO_DIR/scripts/deploy.sh"
     fi
 fi
@@ -74,8 +75,18 @@ docker exec "$FIRST_APP" python manage.py migrate --noinput || echo "Aviso: Erro
 
 # 7. Rolling update zero-downtime (order: start-first) no Swarm usando a nova imagem local.
 #    --no-resolve-image evita consulta ao GHCR e usa a imagem local recém-criada no nó Swarm.
-echo "Executando rolling update zero-downtime em tati_ai_app com imagem $NEW_IMG..."
-docker service update --no-resolve-image --force --image "$NEW_IMG" --detach=false tati_ai_app
+#    Garante também que o serviço tati_ai_app esteja rodando em Uvicorn nativo (2 workers x 3 réplicas, DB_CONN_MAX_AGE=60).
+echo "Executando rolling update zero-downtime em tati_ai_app com imagem $NEW_IMG (Uvicorn nativo)..."
+UVICORN_CMD="uvicorn app.asgi:application --host 0.0.0.0 --port 8000 --workers 2 --loop auto --http auto --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips *"
+docker service update \
+    --no-resolve-image \
+    --force \
+    --image "$NEW_IMG" \
+    --replicas 3 \
+    --env-add "DB_CONN_MAX_AGE=60" \
+    --args "$UVICORN_CMD" \
+    --detach=false \
+    tati_ai_app
 
 # 8. Atualiza e recicla o celery worker usando a mesma imagem nova
 if docker service inspect tati_ai_celery_worker >/dev/null 2>&1; then
