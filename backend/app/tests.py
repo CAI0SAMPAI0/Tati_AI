@@ -32,3 +32,34 @@ class SystemHealthAndMiddlewareTestCase(TestCase):
         # 26a requisicao deve retornar 429 Too Many Requests
         blocked_res = middleware(req)
         self.assertEqual(blocked_res.status_code, 429)
+
+    def test_api_health_aliases_bypass_rate_limit_under_burst(self):
+        from app.middleware import RateLimitMiddleware
+        from django.http import HttpResponse, HttpRequest
+
+        middleware = RateLimitMiddleware(lambda req: HttpResponse('OK'))
+        middleware.enabled = True
+
+        for path in ('/health', '/api/health', '/api/v1/health', '/metrics', '/api/metrics'):
+            req = HttpRequest()
+            req.path = path
+            req.META['REMOTE_ADDR'] = '192.168.1.99'
+            for _ in range(260):
+                res = middleware(req)
+                self.assertEqual(res.status_code, 200)
+
+    def test_async_health_endpoints_return_200_concurrently(self):
+        import asyncio
+        from django.test import AsyncClient
+
+        async def _burst():
+            client = AsyncClient()
+            tasks = [client.get('/api/health') for _ in range(50)]
+            responses = await asyncio.gather(*tasks)
+            return responses
+
+        responses = asyncio.run(_burst())
+        self.assertEqual(len(responses), 50)
+        for resp in responses:
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.json().get('status'), 'ok')

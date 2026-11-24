@@ -1,4 +1,4 @@
-# Dockerfile de Produção para o Backend Django (ASGI / Gunicorn + Uvicorn Workers)
+# Dockerfile de Produção para o Backend Django (ASGI / Uvicorn nativo com uvloop + httptools)
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DJANGO_SETTINGS_MODULE=app.settings.production \
     ENABLE_NOTIFICATION_SCHEDULER=false \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    WORKERS=1
+    WORKERS=2
 
 # Instalar dependências de sistema para compilação, conversão de documentos e Google Colab CLI (SSH)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -56,4 +56,4 @@ EXPOSE 7860 8080 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
   CMD curl -f -L http://localhost:${PORT:-7860}/health || curl -f -L http://localhost:8000/health || curl -f -L http://localhost:8080/health || exit 1
 
-CMD ["sh", "-c", "BIND_PORT=\"${PORT:-7860}\"; exec gunicorn app.asgi:application -w ${WORKERS:-1} -k uvicorn.workers.UvicornWorker -b 0.0.0.0:${BIND_PORT} --forwarded-allow-ips '*' --timeout 120 --graceful-timeout 30 --access-logfile -"]
+CMD ["sh", "-c", "BIND_PORT=\"${PORT:-7860}\"; exec uvicorn app.asgi:application --host 0.0.0.0 --port ${BIND_PORT} --workers ${WORKERS:-2} --loop uvloop --http httptools --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips '*'"]

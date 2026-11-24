@@ -1,9 +1,38 @@
 from ninja import NinjaAPI, Router
 from django.http import JsonResponse, HttpRequest
+import asyncio
 import os
+import time
 import logging
+import weakref
 
 logger = logging.getLogger(__name__)
+
+_HEALTH_CACHE_TTL_SEC = 5.0
+_health_cache_state = {
+    "checked_at": 0.0,
+    "db_status": "ok",
+    "db_msg": "Database connection verified successfully",
+}
+_health_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_health_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _health_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _health_locks[loop] = lock
+    return lock
+
+
+def _run_db_ping_sync():
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
 
 
 class AppNinjaAPI(NinjaAPI):
@@ -61,7 +90,7 @@ def global_exception_handler(request, exc):
 
 
 @api.api_operation(["GET", "HEAD"], "/", tags=["System"])
-def root_status(request):
+async def root_status(request):
     """
     Status raiz da API para balanceadores de carga e health checks (suporta GET e HEAD).
     """
@@ -74,7 +103,7 @@ def root_status(request):
 
 
 @api.get("/gradio_api/info", tags=["System"])
-def gradio_api_info(request):
+async def gradio_api_info(request):
     """
     Responde à sondagem do iframe da Hugging Face Spaces evitando erros 404 nos logs.
     """
@@ -82,7 +111,7 @@ def gradio_api_info(request):
 
 
 @api.api_operation(["GET", "POST"], "/api/predict", tags=["System"])
-def gradio_predict_stub(request):
+async def gradio_predict_stub(request):
     """
     Responde à sondagem de inferência do Hugging Face Spaces/Gradio evitando erros 404 nos logs.
     """
@@ -90,32 +119,40 @@ def gradio_predict_stub(request):
 
 
 @api.get("/health", tags=["System"])
-def health_check(request):
+async def health_check(request):
     """
-    Health check da API e do banco de dados (Django ORM).
+    Health check assíncrono de alta concorrência da API e do banco de dados (Django ORM).
+    Coalesce sondagens simultâneas e aplica cache curto de 5s no ping SELECT 1 para aguentar
+    picos de 1.000+ req/s no Uvicorn sem saturar o pool de conexões do PostgreSQL.
     """
-    from django.db import connection
+    now = time.monotonic()
 
-    db_status = "ok"
-    db_msg = "Database connection verified successfully"
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
-    except Exception as e:
-        db_status = "error"
-        db_msg = f"TEST_FAILED: {e}"
+    if (now - _health_cache_state["checked_at"]) >= _HEALTH_CACHE_TTL_SEC:
+        async with _get_health_lock():
+            now_inner = time.monotonic()
+            if (now_inner - _health_cache_state["checked_at"]) >= _HEALTH_CACHE_TTL_SEC:
+                from asgiref.sync import sync_to_async
+
+                try:
+                    await sync_to_async(_run_db_ping_sync, thread_sensitive=False)()
+                    _health_cache_state["db_status"] = "ok"
+                    _health_cache_state["db_msg"] = "Database connection verified successfully"
+                except Exception as e:
+                    _health_cache_state["db_status"] = "error"
+                    _health_cache_state["db_msg"] = f"TEST_FAILED: {e}"
+                _health_cache_state["checked_at"] = time.monotonic()
 
     return {
         "status": "ok",
-        "database": db_status,
+        "database": _health_cache_state["db_status"],
         "service": "Teacher Tati API (Django-Ninja)",
         "version": "2.2.0",
-        "db_check": db_msg,
+        "db_check": _health_cache_state["db_msg"],
     }
 
 
 @api.get("/metrics", tags=["System"])
-def metrics(request):
+async def metrics(request):
     """
     Endpoint de métricas de uptime e integridade para HuggingFace/Railway.
     """
@@ -138,7 +175,7 @@ def metrics_prometheus(request):
 
 
 @api.get("/app/version", tags=["System"])
-def app_version(request):
+async def app_version(request):
     """
     Retorna a versão mínima do app móvel e URL de download do APK.
     """

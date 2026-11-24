@@ -238,18 +238,7 @@ const routes: RouteRecordRaw[] = [
 export function isApkOrStandalone(): boolean {
   if (typeof window === 'undefined') return false;
 
-  // 1. Memória persistente no dispositivo
-  if (
-    localStorage.getItem('is_apk') === '1' ||
-    localStorage.getItem('is_pwa') === '1' ||
-    localStorage.getItem('app_source') === 'apk' ||
-    (typeof document !== 'undefined' &&
-      (document.cookie.includes('is_pwa=1') || document.cookie.includes('is_apk=1')))
-  ) {
-    return true;
-  }
-
-  // 2. Ponte Flutter InAppWebView nativa do APK
+  // 1. Ponte Flutter InAppWebView nativa do APK
   const w = window as any;
   if (w.flutter_inappwebview || w.isFlutterApp || w.FlutterBridge) {
     try {
@@ -258,10 +247,11 @@ export function isApkOrStandalone(): boolean {
     return true;
   }
 
-  // 3. Assinatura do User-Agent (WebView Android, Flutter, TatiAI)
+  // 2. Assinatura real de WebView Android (apenas '; wv)') ou App nativo TatiAI/Flutter
+  // Evita falso positivo em navegadores móveis comuns (Samsung Internet, Opera, Xiaomi, Edge)
   const ua = navigator.userAgent || '';
   if (
-    /wv|Android.*Version\/[\d.]+/i.test(ua) ||
+    /;\s*wv\)/i.test(ua) ||
     /TatiAI|Flutter|InAppWebView|TatiApp/i.test(ua)
   ) {
     try {
@@ -270,7 +260,7 @@ export function isApkOrStandalone(): boolean {
     return true;
   }
 
-  // 4. Parâmetros de URL (?apk, ?apk=1, ?source=apk, ?source=pwa, ?mode=standalone)
+  // 3. Parâmetros explícitos de URL (?apk, ?apk=1, ?source=apk, ?source=pwa, ?mode=standalone)
   if (window.location.search) {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -289,17 +279,25 @@ export function isApkOrStandalone(): boolean {
     } catch {}
   }
 
-  // 5. Standalone PWA / TWA instalada
-  if (
-    window.matchMedia('(display-mode: standalone)').matches ||
+  // 4. Standalone PWA / TWA instalada de fato
+  const isStandaloneDisplay =
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
     Boolean((navigator as any).standalone) ||
-    (document.referrer && document.referrer.includes('android-app://'))
-  ) {
+    Boolean(document.referrer && document.referrer.includes('android-app://'));
+  if (isStandaloneDisplay) {
     try {
       localStorage.setItem('is_pwa', '1');
     } catch {}
     return true;
   }
+
+  // 5. Se está em aba normal de navegador (não-standalone e não-WebView), limpa flags antigas
+  // que possam ter sido gravadas por falso positivo anterior de User-Agent em celulares Android
+  try {
+    localStorage.removeItem('is_apk');
+    localStorage.removeItem('is_pwa');
+    localStorage.removeItem('app_source');
+  } catch {}
 
   return false;
 }

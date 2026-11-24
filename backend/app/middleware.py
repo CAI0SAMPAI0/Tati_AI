@@ -54,12 +54,18 @@ class PerformanceMiddleware:
             markcoroutinefunction(self)
 
     def _log_perf(self, request, response, duration_ms):
-        path = getattr(request, "path", "")
+        path = getattr(request, "path", "").rstrip("/")
         if path.startswith(("/static", "/media", "/favicon.ico")) or path in (
             "/metrics",
+            "/api/metrics",
+            "/api/v1/metrics",
             "/health",
+            "/api/health",
+            "/api/v1/health",
             "/healthz",
+            "/api/healthz",
             "/ping",
+            "/api/ping",
             "/gradio_api/info",
         ):
             return
@@ -116,12 +122,11 @@ class RateLimitMiddleware:
         if self.async_mode:
             markcoroutinefunction(self)
 
-    def _check_rate_limit(self, request):
+    def _resolve_rate_limit_rule(self, request):
         if not self.enabled:
             return None
 
         path = getattr(request, "path", "").rstrip("/")
-
         headers = getattr(request, "headers", {})
         meta = getattr(request, "META", {})
 
@@ -136,10 +141,22 @@ class RateLimitMiddleware:
             if req_bypass and req_bypass.strip() == bypass_secret:
                 return None
 
-        # Ignora arquivos estáticos, media, websocket e healthchecks
+        # Ignora arquivos estáticos, media, websocket e TODOS os aliases de healthcheck/metrics
         if (
             path.startswith(("/static", "/media", "/favicon.ico"))
-            or path in ("", "/health", "/healthz", "/ping")
+            or path in (
+                "",
+                "/health",
+                "/api/health",
+                "/api/v1/health",
+                "/healthz",
+                "/api/healthz",
+                "/ping",
+                "/api/ping",
+                "/metrics",
+                "/api/metrics",
+                "/api/v1/metrics",
+            )
             or "/ws/" in path
             or headers.get("Upgrade") == "websocket"
         ):
@@ -169,18 +186,29 @@ class RateLimitMiddleware:
 
         now_min = int(time.time() // 60)
         cache_key = f"ratelimit:{bucket}:{ip}:{now_min}"
+        return cache_key, limit
+
+    @staticmethod
+    def _rate_limit_exceeded_response():
+        return JsonResponse(
+            {
+                "detail": "Muitas requisições. Por favor, aguarde um momento antes de tentar novamente.",
+                "error": "rate_limit_exceeded",
+            },
+            status=429,
+            headers={"Retry-After": "60"},
+        )
+
+    def _check_rate_limit(self, request):
+        rule = self._resolve_rate_limit_rule(request)
+        if rule is None:
+            return None
+        cache_key, limit = rule
 
         try:
             current_count = cache.get(cache_key, 0)
             if current_count >= limit:
-                return JsonResponse(
-                    {
-                        "detail": "Muitas requisições. Por favor, aguarde um momento antes de tentar novamente.",
-                        "error": "rate_limit_exceeded",
-                    },
-                    status=429,
-                    headers={"Retry-After": "60"},
-                )
+                return self._rate_limit_exceeded_response()
 
             if current_count == 0:
                 cache.set(cache_key, 1, timeout=65)
@@ -194,6 +222,30 @@ class RateLimitMiddleware:
 
         return None
 
+    async def _acheck_rate_limit(self, request):
+        """Executa checagem de rate-limit sem bloquear o event loop do Uvicorn."""
+        rule = self._resolve_rate_limit_rule(request)
+        if rule is None:
+            return None
+        cache_key, limit = rule
+
+        try:
+            current_count = await cache.aget(cache_key, 0)
+            if current_count >= limit:
+                return self._rate_limit_exceeded_response()
+
+            if current_count == 0:
+                await cache.aset(cache_key, 1, timeout=65)
+            else:
+                try:
+                    await cache.aincr(cache_key)
+                except Exception:
+                    await cache.aset(cache_key, current_count + 1, timeout=65)
+        except Exception as e:
+            logger.debug(f"[RateLimit] Erro no cache async: {e}")
+
+        return None
+
     def __call__(self, request):
         if self.async_mode:
             return self.__acall__(request)
@@ -204,7 +256,7 @@ class RateLimitMiddleware:
         return self.get_response(request)
 
     async def __acall__(self, request):
-        blocked = self._check_rate_limit(request)
+        blocked = await self._acheck_rate_limit(request)
         if blocked is not None:
             return blocked
         try:
@@ -269,12 +321,18 @@ class StructuredLoggingMiddleware:
 
     def _log_request(self, request, response, duration_ms, request_id):
         try:
-            path = getattr(request, "path", "")
+            path = getattr(request, "path", "").rstrip("/")
             if path.startswith(("/static", "/media", "/favicon.ico")) or path in (
                 "/metrics",
+                "/api/metrics",
+                "/api/v1/metrics",
                 "/health",
+                "/api/health",
+                "/api/v1/health",
                 "/healthz",
+                "/api/healthz",
                 "/ping",
+                "/api/ping",
                 "/gradio_api/info",
             ):
                 return

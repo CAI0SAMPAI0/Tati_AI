@@ -107,9 +107,12 @@ function handleFlutterReady() {
   try {
     localStorage.setItem('is_apk', '1');
   } catch { }
-  if (router.currentRoute.value.path === '/') {
-    router.replace(authStore.isAuthenticated ? '/chat' : '/login');
-  }
+  router.isReady().then(() => {
+    const browserPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (browserPath === '/' && router.currentRoute.value.path === '/') {
+      router.replace(authStore.isAuthenticated ? '/chat' : '/login');
+    }
+  });
 }
 
 function startNotificationPolling() {
@@ -134,10 +137,15 @@ onMounted(() => {
   // Register service worker for PWA / push notifications
   registerServiceWorker();
 
-  // Proteção APK: Se carregar na raiz (/), redireciona imediatamente
-  if (isApkOrStandalone() && router.currentRoute.value.path === '/') {
-    router.replace(authStore.isAuthenticated ? '/chat' : '/login');
-  }
+  // Proteção APK/PWA: aguarda router.isReady() e confirma pathname real === '/'
+  // (em Vue Router 4, antes do isReady() o currentRoute.path é START_LOCATION='/',
+  // o que causava redirecionamento indevido para /chat ao recarregar outras páginas no celular)
+  router.isReady().then(() => {
+    const browserPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (isApkOrStandalone() && browserPath === '/' && router.currentRoute.value.path === '/') {
+      router.replace(authStore.isAuthenticated ? '/chat' : '/login');
+    }
+  });
 
   if (typeof window !== 'undefined') {
     window.addEventListener('message', handleGoogleMessage);
