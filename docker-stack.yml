@@ -76,7 +76,7 @@ services:
         - "traefik.http.routers.traefik-dashboard.tls.certresolver=letsencrypt"
         - "traefik.http.routers.traefik-dashboard.service=api@internal"
         - "traefik.http.routers.traefik-dashboard.middlewares=traefik-auth"
-        - "traefik.http.middlewares.traefik-auth.basicauth.users=admin:$$2b$$12$$ejsA6pdJNsljVJT2BhdJAeQtVZ4P9p.25bIJQFMPgN4ngQ26s6cTO"
+        - "traefik.http.middlewares.traefik-auth.basicauth.users=admin:$$2y$$05$$z5rwjt13.9SfVjikfRDeGedm/zk/UEaGUj8iumto5pyG2b2W6Jyd6"
         - "traefik.http.services.traefik.loadbalancer.server.port=8080"
 
   app:

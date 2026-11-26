@@ -36,7 +36,7 @@ services:
         - "traefik.http.routers.prometheus.tls=true"
         - "traefik.http.routers.prometheus.tls.certresolver=letsencrypt"
         - "traefik.http.routers.prometheus.middlewares=prom-auth"
-        - "traefik.http.middlewares.prom-auth.basicauth.users=admin:$$2b$$12$$ejsA6pdJNsljVJT2BhdJAeQtVZ4P9p.25bIJQFMPgN4ngQ26s6cTO"
+        - "traefik.http.middlewares.prom-auth.basicauth.users=admin:$$2y$$05$$z5rwjt13.9SfVjikfRDeGedm/zk/UEaGUj8iumto5pyG2b2W6Jyd6"
         - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
 
   node_exporter:
