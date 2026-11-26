@@ -380,6 +380,22 @@ Use estas informações com naturalidade de professora humana para personalizar 
     if not prompt:
         prompt = f"You are Tatiana Duarte (Teacher Tati) talking with {name} at CEFR Level {level}. {level_guidelines}\n{memory_section}"
 
+    # Injeta Skills e Plugins (prompt_extension) ativados pelos gestores especificamente para o agente Teacher Tati AI
+    try:
+        from shared.integrations_service import StaffIntegrationsService
+
+        ext = StaffIntegrationsService.get_active_agent_extensions("teacher_tati")
+        ext_blocks = []
+        for sk in (ext.get("skills") or [])[:8]:
+            ext_blocks.append(f"[Skill: {sk.get('name')}] {str(sk.get('content') or '')[:1500]}")
+        for plg in (ext.get("plugins") or [])[:8]:
+            if plg.get("plugin_type") == "prompt_extension" and plg.get("instructions"):
+                ext_blocks.append(f"[Plugin: {plg.get('name')}] {str(plg.get('instructions') or '')[:1500]}")
+        if ext_blocks:
+            prompt = f"{prompt.strip()}\n\n=== SKILLS & PLUGINS ATIVOS PARA TEACHER TATI ===\n" + "\n\n".join(ext_blocks)
+    except Exception:
+        pass
+
     return prompt.strip()
 
 

@@ -1601,3 +1601,542 @@ class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
                 body = resp_ok.json()
                 self.assertTrue(body["ok"])
                 self.assertEqual(body["decks"][0]["title"], "RAG System for Student Support")
+
+
+class HermesExtendedToolsMcpSkillsInstinctTestCase(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.teacher = User.objects.create_user(
+            username="tatiana_ext_test",
+            email="tatiana_ext@test.com",
+            password="Password123!",
+            name="Teacher Tatiana",
+            role=UserRole.PROFESSOR,
+        )
+        self.programmer = User.objects.create_user(
+            username="prog_ext_test",
+            email="prog_ext@test.com",
+            password="Password123!",
+            name="Caio Dev",
+            role=UserRole.PROGRAMADOR,
+        )
+        self.student = User.objects.create_user(
+            username="maria_perf_test",
+            email="maria_perf@test.com",
+            password="Password123!",
+            name="Maria Eduarda",
+            role=UserRole.STUDENT,
+            level="A2",
+            focus="Business & Travel",
+            streak_count=6,
+            total_xp=540,
+        )
+
+    def test_list_activities_and_topics_filtered_by_topic_and_level(self):
+        from apps.activities.models import Module, ScrapedActivityContent
+        from apps.chat.models import CEFRSimulation
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+        Module.objects.create(
+            title="Past Simple Verbs Mastery",
+            level="A2",
+            levels=["A2", "B1"],
+            flashcards=[{"front": "Went", "explanation": "Past tense of go"}],
+            is_published=True,
+        )
+        CEFRSimulation.objects.create(
+            topic="Job Interview Past Experience",
+            level="B1",
+            scenario="Discussing past work projects.",
+            goal="Use past simple accurately.",
+            is_published=False,
+        )
+        ScrapedActivityContent.objects.create(
+            url="https://test-english.com/grammar-points/a2/past-simple-extra/",
+            slug="past-simple-extra",
+            title="Past Simple Irregular Verbs Drill",
+            category="grammar",
+            level="A2",
+        )
+
+        # 1. Filter by topic "past simple" and level A2
+        res_act = HermesTatiToolExecutor.execute(
+            user=self.teacher,
+            action_obj={
+                "action": "tati_list_activities",
+                "level": "A2",
+                "topic": "past simple",
+            },
+        )
+        self.assertTrue(res_act["ok"])
+        self.assertTrue(res_act["needs_followup"])
+        self.assertGreaterEqual(res_act["total_matched"], 2)
+        titles = [a["title"] for a in res_act["activities"]]
+        self.assertTrue(any("Past Simple" in t for t in titles))
+
+        # 2. Group topics by CEFR levels A1 and A2 (grammar only)
+        res_topics = HermesTatiToolExecutor.execute(
+            user=self.teacher,
+            action_obj={
+                "action": "tati_list_topics_by_level",
+                "levels": ["A1", "A2"],
+                "category": "grammar",
+            },
+        )
+        self.assertTrue(res_topics["ok"])
+        self.assertIn("A1", res_topics["by_level"])
+        self.assertIn("A2", res_topics["by_level"])
+        self.assertGreaterEqual(res_topics["by_level"]["A1"]["count"], 1)
+        self.assertGreaterEqual(res_topics["by_level"]["A2"]["count"], 1)
+
+        # 3. Slash commands /activities and /topics work cleanly
+        cmd_act = HermesAgentService.send_chat_message(self.teacher, "/activities A2 grammar past")
+        self.assertTrue(cmd_act["ok"])
+        self.assertIn("Past Simple", cmd_act["reply"])
+
+        cmd_top = HermesAgentService.send_chat_message(self.programmer, "/topics A1 A2 grammar")
+        self.assertTrue(cmd_top["ok"])
+        self.assertIn("A1", cmd_top["reply"])
+        self.assertIn("A2", cmd_top["reply"])
+
+    def test_student_360_performance_analysis_and_platform_overview(self):
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+        ActivitySubmission.objects.create(
+            username=self.student.username,
+            activity_type="grammar",
+            score=55,
+            status="completed",
+            metadata={"title": "Past Simple Quiz"},
+        )
+        ActivitySubmission.objects.create(
+            username=self.student.username,
+            activity_type="vocabulary",
+            score=95,
+            status="completed",
+            metadata={"title": "Travel Words"},
+        )
+        UserError.objects.create(
+            username=self.student.username,
+            incorrect_text="She don't like coffee",
+            correct_text="She doesn't like coffee",
+            category="grammar",
+        )
+        PronunciationHistory.objects.create(
+            username=self.student.username,
+            target_phrase="Three thoughtful thieves.",
+            spoken_phrase="Tree toughtful tieves.",
+            score=62.0,
+            accuracy_score=60.0,
+            fluency_score=65.0,
+            feedback="Focus on voiced/voiceless 'th'.",
+        )
+        UserVocabulary.objects.create(
+            username=self.student.username,
+            word="itinerary",
+            definition="a planned travel route",
+            last_score=1,
+        )
+
+        res = HermesTatiToolExecutor.execute(
+            user=self.teacher,
+            action_obj={"action": "tati_analyze_student_performance", "username": "Maria Eduarda"},
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["student"]["username"], self.student.username)
+        self.assertEqual(res["weakest_areas"][0], "grammar")
+        self.assertEqual(res["strongest_areas"][0], "vocabulary")
+        self.assertEqual(res["pronunciation"]["total_practices"], 1)
+        self.assertEqual(res["vocabulary"]["struggling_words"][0]["word"], "itinerary")
+        self.assertEqual(res["errors_by_category"][0]["category"], "grammar")
+
+        # Slash commands /analyze and /overview
+        ana_cmd = HermesAgentService.send_chat_message(self.teacher, f"/analyze {self.student.username}")
+        self.assertTrue(ana_cmd["ok"])
+        self.assertIn("Maria Eduarda", ana_cmd["reply"])
+        self.assertIn("grammar", ana_cmd["reply"])
+
+        ov_cmd = HermesAgentService.send_chat_message(self.programmer, "/overview")
+        self.assertTrue(ov_cmd["ok"])
+        self.assertIn("Global Platform Overview", ov_cmd["reply"])
+
+    def test_mcp_server_jsonrpc_custom_skills_and_instinct_bridge(self):
+        import json as _json
+        from unittest.mock import MagicMock
+
+        # Configure MCP servers, Custom Skill, Large Context & Instinct (with encrypted secret)
+        cfg = StaffIntegrationsService.update_config(
+            self.programmer,
+            {
+                "hermes": {
+                    "context_mode": "large",
+                    "max_context_turns": 30,
+                    "enable_tati_mcp": True,
+                    "mcp_servers": [
+                        {
+                            "name": "github",
+                            "transport": "stdio",
+                            "command": "npx",
+                            "args": ["-y", "@modelcontextprotocol/server-github"],
+                            "enabled": True,
+                        },
+                        {
+                            "name": "custom_http",
+                            "transport": "http",
+                            "url": "https://mcp.example.com/mcp",
+                            "enabled": True,
+                        },
+                    ],
+                    "custom_skills": [
+                        {
+                            "name": "business-english-coach",
+                            "description": "Prepare executive English lesson plans.",
+                            "content": "# Business English\nAlways include roleplay emails and KPIs.",
+                            "enabled": True,
+                        }
+                    ],
+                    "instinct": {
+                        "enabled": True,
+                        "name": "Instinct",
+                        "api_url": "https://instinct.example.com",
+                        "protocol": "open_instinct",
+                    },
+                },
+                "secrets": {"instinct_api_key": "mk_instinct_secret_token_9876"},
+            },
+        )
+        self.assertEqual(cfg["hermes"]["context_mode"], "large")
+        self.assertEqual(cfg["hermes"]["max_context_turns"], 30)
+        self.assertEqual(len(cfg["hermes"]["mcp_servers"]), 2)
+        self.assertEqual(len(cfg["hermes"]["custom_skills"]), 1)
+        self.assertTrue(cfg["hermes"]["instinct"]["api_key_configured"])
+        self.assertIn("••••", cfg["hermes"]["instinct"]["api_key_masked"])
+        self.assertEqual(
+            StaffIntegrationsService.get_decrypted_secret(self.programmer, "instinct_api_key"),
+            "mk_instinct_secret_token_9876",
+        )
+
+        # Verify Hermes disk sync writes config.yaml (with mcp_servers + mcp toolset) & all 5 built-in + custom skills
+        with tempfile.TemporaryDirectory() as tmp_hermes:
+            with patch.dict(
+                os.environ,
+                {
+                    "HERMES_HOME_DIR": tmp_hermes,
+                    "HERMES_API_KEY": "mcp_secret_abc",
+                    "API_URL": "https://tati-ai-api.duckdns.org",
+                },
+            ):
+                sync_res = HermesAgentService.sync_profile_to_hermes(self.programmer)
+                self.assertTrue(sync_res["ok"])
+                cfg_yaml = os.path.join(tmp_hermes, "profiles", "programador", "config.yaml")
+                with open(cfg_yaml, "r", encoding="utf-8") as f:
+                    yaml_txt = f.read()
+                self.assertIn("api_server: [memory, session_search, cronjob, web, skills, mcp]", yaml_txt)
+                self.assertIn("mcp_servers:", yaml_txt)
+                self.assertIn("tati_ai:", yaml_txt)
+                self.assertIn("https://tati-ai-api.duckdns.org/dashboard/config/hermes/mcp", yaml_txt)
+                self.assertIn("github:", yaml_txt)
+                self.assertIn("custom_http:", yaml_txt)
+
+                # Built-in & custom skills written to disk
+                for sk_slug in (
+                    "tati-ai",
+                    "tati-activity-curator",
+                    "tati-student-analyst",
+                    "tati-content-creator",
+                    "instinct-bridge",
+                    "business-english-coach",
+                ):
+                    self.assertTrue(
+                        os.path.isfile(os.path.join(tmp_hermes, "profiles", "programador", "skills", sk_slug, "SKILL.md")),
+                        f"Expected SKILL.md for '{sk_slug}'",
+                    )
+
+                # Verify live JSON-RPC 2.0 MCP Server endpoint (/dashboard/config/hermes/mcp)
+                r_unauth = self.client.post(
+                    "/dashboard/config/hermes/mcp",
+                    data=_json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
+                    content_type="application/json",
+                )
+                self.assertEqual(r_unauth.status_code, 401)
+
+                r_init = self.client.post(
+                    "/dashboard/config/hermes/mcp",
+                    data=_json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer mcp_secret_abc",
+                    HTTP_X_HERMES_PROFILE="programador",
+                )
+                self.assertEqual(r_init.status_code, 200)
+                self.assertEqual(r_init.json()["result"]["serverInfo"]["name"], "tati-ai-mcp")
+
+                r_list = self.client.post(
+                    "/dashboard/config/hermes/mcp",
+                    data=_json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer mcp_secret_abc",
+                    HTTP_X_HERMES_PROFILE="programador",
+                )
+                self.assertEqual(r_list.status_code, 200)
+                tool_names = {t["name"] for t in r_list.json()["result"]["tools"]}
+                self.assertIn("tati_list_activities", tool_names)
+                self.assertIn("tati_list_topics_by_level", tool_names)
+                self.assertIn("tati_analyze_student_performance", tool_names)
+                self.assertIn("instinct_delegate", tool_names)
+
+                r_call = self.client.post(
+                    "/dashboard/config/hermes/mcp",
+                    data=_json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "tati_list_topics_by_level",
+                                "arguments": {"levels": ["A1"], "category": "grammar"},
+                            },
+                        }
+                    ),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer mcp_secret_abc",
+                    HTTP_X_HERMES_PROFILE="programador",
+                )
+                self.assertEqual(r_call.status_code, 200)
+                call_payload = _json.loads(r_call.json()["result"]["content"][0]["text"])
+                self.assertTrue(call_payload["ok"])
+                self.assertIn("A1", call_payload["by_level"])
+
+        # Verify /instinct delegation via mocked HTTP response
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.headers = {"content-type": "application/json"}
+        mock_resp.json.return_value = {"reply": "Instinct booked the study reminder and synced calendar!"}
+        mock_client.post.return_value = mock_resp
+
+        with patch("shared.hermes_extended_tools.httpx.Client", return_value=mock_client):
+            inst_cmd = HermesAgentService.send_chat_message(self.programmer, "/instinct Check my calendar for Friday")
+            self.assertTrue(inst_cmd["ok"])
+            self.assertIn("Instinct booked the study reminder", inst_cmd["reply"])
+
+        mcps_cmd = HermesAgentService.send_chat_message(self.programmer, "/mcps")
+        self.assertTrue(mcps_cmd["ok"])
+        self.assertIn("github", mcps_cmd["reply"])
+        self.assertIn("/dashboard/config/hermes/mcp", mcps_cmd["reply"])
+
+        sk_cmd = HermesAgentService.send_chat_message(self.programmer, "/skills")
+        self.assertTrue(sk_cmd["ok"])
+        self.assertIn("business-english-coach", sk_cmd["reply"])
+        self.assertIn("tati-student-analyst", sk_cmd["reply"])
+
+    def test_multi_agent_plugins_mcps_skills_runtime_and_target_isolation(self):
+        import json as _json
+        from unittest.mock import MagicMock
+
+        from apps.chat.services import get_tati_system_prompt
+        from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+        with tempfile.TemporaryDirectory() as tmp_hermes, patch.dict(
+            os.environ,
+            {
+                "HERMES_HOME_DIR": tmp_hermes,
+                "HERMES_API_KEY": "multi_agent_key_123",
+                "API_URL": "https://tati-ai-api.duckdns.org",
+            },
+        ):
+            # 1. Add custom MCP via tati_manage_mcp targeting both Hermes & Instinct
+            mcp_res = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_mcp",
+                    "operation": "upsert",
+                    "name": "playwright_browser",
+                    "transport": "stdio",
+                    "command": "npx",
+                    "args": ["-y", "@playwright/mcp@latest"],
+                    "env": {"HEADLESS": "true"},
+                    "target_agents": ["hermes", "instinct"],
+                    "enabled": True,
+                },
+            )
+            self.assertTrue(mcp_res["ok"])
+            self.assertEqual(mcp_res["target_agents"], ["hermes", "instinct"])
+
+            # 2. Add custom Skills targeting specific agents:
+            #    - 'pronunciation-coach-skill' -> teacher_tati + instinct
+            #    - 'hermes-only-ops' -> hermes only
+            sk_tati = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_skill",
+                    "operation": "upsert",
+                    "name": "pronunciation-coach-skill",
+                    "description": "Phonetic coaching hints for Brazilian learners.",
+                    "content": "Always contrast voiced TH vs D sounds gently when relevant.",
+                    "target_agents": ["teacher_tati", "instinct"],
+                },
+            )
+            self.assertTrue(sk_tati["ok"])
+
+            sk_hermes = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_skill",
+                    "operation": "upsert",
+                    "name": "hermes-only-ops",
+                    "description": "Internal Hermes admin skill.",
+                    "content": "HERMES_SECRET_INTERNAL_RULE_XYZ",
+                    "target_agents": ["hermes"],
+                },
+            )
+            self.assertTrue(sk_hermes["ok"])
+
+            # 3. Add Plugins of multiple types via tati_manage_plugin:
+            #    a) http_tool -> hermes
+            plg_http = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_plugin",
+                    "operation": "upsert",
+                    "name": "dictionary-lookup",
+                    "plugin_type": "http_tool",
+                    "description": "Fetch phonetic definitions from external dictionary API.",
+                    "endpoint_url": "https://api.dictionary.example.com/v1/define",
+                    "method": "POST",
+                    "headers": {"X-Api-Client": "tati-ai"},
+                    "instructions": "Pass {\"word\": \"...\"} in payload.",
+                    "target_agents": ["hermes"],
+                },
+            )
+            self.assertTrue(plg_http["ok"])
+
+            #    b) prompt_extension -> teacher_tati + instinct
+            plg_prompt = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_plugin",
+                    "operation": "upsert",
+                    "name": "exam-prep-booster",
+                    "plugin_type": "prompt_extension",
+                    "description": "Highlight Cambridge B1 key phrases.",
+                    "instructions": "Encourage students to use linking words like however and although.",
+                    "target_agents": ["teacher_tati", "instinct"],
+                },
+            )
+            self.assertTrue(plg_prompt["ok"])
+
+            #    c) hermes_package -> hermes
+            plg_pkg = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={
+                    "action": "tati_manage_plugin",
+                    "operation": "upsert",
+                    "name": "anki-exporter",
+                    "plugin_type": "hermes_package",
+                    "description": "Export decks to Anki.",
+                    "package_ref": "hermes-plugin-anki",
+                    "config_json": {"deck_prefix": "TatiAI"},
+                    "target_agents": ["hermes"],
+                },
+            )
+            self.assertTrue(plg_pkg["ok"])
+
+            # 4. Verify Teacher Tati AI runtime prompt receives ONLY teacher_tati skills & prompt_extension plugins
+            tati_prompt = get_tati_system_prompt(self.student)
+            self.assertIn("pronunciation-coach-skill", tati_prompt)
+            self.assertIn("Always contrast voiced TH vs D sounds gently", tati_prompt)
+            self.assertIn("exam-prep-booster", tati_prompt)
+            self.assertIn("Encourage students to use linking words", tati_prompt)
+            self.assertNotIn("HERMES_SECRET_INTERNAL_RULE_XYZ", tati_prompt)
+
+            # 5. Verify Hermes disk sync writes plugins in config.yaml, plugin.json, plugin SKILL wrapper & instinct_extensions.json
+            profile_dir = os.path.join(tmp_hermes, "profiles", "tatiana")
+            with open(os.path.join(profile_dir, "config.yaml"), "r", encoding="utf-8") as f:
+                yaml_txt = f.read()
+            self.assertIn("playwright_browser:", yaml_txt)
+            self.assertIn("plugins:", yaml_txt)
+            self.assertIn('name: "anki-exporter"', yaml_txt)
+            self.assertIn('package: "hermes-plugin-anki"', yaml_txt)
+
+            self.assertTrue(os.path.isfile(os.path.join(profile_dir, "plugins", "dictionary-lookup", "plugin.json")))
+            self.assertTrue(os.path.isfile(os.path.join(profile_dir, "skills", "plugin-dictionary-lookup", "SKILL.md")))
+            self.assertTrue(os.path.isfile(os.path.join(profile_dir, "skills", "hermes-only-ops", "SKILL.md")))
+            self.assertFalse(os.path.isfile(os.path.join(profile_dir, "skills", "pronunciation-coach-skill", "SKILL.md")))
+
+            with open(os.path.join(profile_dir, "instinct_extensions.json"), "r", encoding="utf-8") as f:
+                inst_manifest = _json.load(f)
+            self.assertIn("tati-ai", inst_manifest["mcpServers"])
+            self.assertIn("playwright_browser", inst_manifest["mcpServers"])
+            self.assertEqual([s["name"] for s in inst_manifest["skills"]], ["pronunciation-coach-skill"])
+            self.assertEqual([p["name"] for p in inst_manifest["plugins"]], ["exam-prep-booster"])
+
+            # 6. Verify tati_run_plugin executes HTTP Tool plugin cleanly with custom headers & payload
+            mock_client = MagicMock()
+            mock_client.__enter__.return_value = mock_client
+            mock_client.__exit__.return_value = False
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.headers = {"content-type": "application/json"}
+            mock_resp.json.return_value = {"word": "resilient", "phonetic": "/rɪˈzɪl.jənt/"}
+            mock_client.request.return_value = mock_resp
+
+            with patch("shared.hermes_extended_tools.httpx.Client", return_value=mock_client):
+                run_res = HermesTatiToolExecutor.execute(
+                    user=self.teacher,
+                    action_obj={
+                        "action": "tati_run_plugin",
+                        "name": "dictionary-lookup",
+                        "payload": {"word": "resilient"},
+                    },
+                )
+            self.assertTrue(run_res["ok"])
+            self.assertEqual(run_res["response"]["phonetic"], "/rɪˈzɪl.jənt/")
+            call_args = mock_client.request.call_args
+            self.assertEqual(call_args.args[0], "POST")
+            self.assertEqual(call_args.args[1], "https://api.dictionary.example.com/v1/define")
+            self.assertEqual(call_args.kwargs["headers"]["X-Api-Client"], "tati-ai")
+            self.assertEqual(call_args.kwargs["json"], {"word": "resilient"})
+
+            # 7. Verify instinct_delegate automatically prepends instinct-targeted skill & prompt_extension plugin
+            StaffIntegrationsService.update_config(
+                self.teacher,
+                {"hermes": {"instinct": {"enabled": True, "api_url": "https://instinct.test", "protocol": "open_instinct"}}},
+            )
+            mock_inst_resp = MagicMock()
+            mock_inst_resp.status_code = 200
+            mock_inst_resp.headers = {"content-type": "application/json"}
+            mock_inst_resp.json.return_value = {"reply": "Done with TH coaching and linking words!"}
+            mock_client.post.return_value = mock_inst_resp
+
+            with patch("shared.hermes_extended_tools.httpx.Client", return_value=mock_client):
+                del_res = HermesTatiToolExecutor.execute(
+                    user=self.teacher,
+                    action_obj={"action": "instinct_delegate", "task": "Draft a pronunciation exercise"},
+                )
+            self.assertTrue(del_res["ok"])
+            sent_msg = mock_client.post.call_args.kwargs["json"]["message"]
+            self.assertIn("[Skill: pronunciation-coach-skill]", sent_msg)
+            self.assertIn("[Plugin: exam-prep-booster]", sent_msg)
+            self.assertNotIn("HERMES_SECRET_INTERNAL_RULE_XYZ", sent_msg)
+
+            # 8. Verify /plugins slash command & deletion cleanup
+            plg_cmd = HermesAgentService.send_chat_message(self.teacher, "/plugins")
+            self.assertTrue(plg_cmd["ok"])
+            self.assertIn("dictionary-lookup", plg_cmd["reply"])
+            self.assertIn("exam-prep-booster", plg_cmd["reply"])
+            self.assertIn("anki-exporter", plg_cmd["reply"])
+
+            del_plg = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={"action": "tati_manage_plugin", "operation": "delete", "name": "anki-exporter"},
+            )
+            self.assertTrue(del_plg["ok"])
+            del_mcp = HermesTatiToolExecutor.execute(
+                user=self.teacher,
+                action_obj={"action": "tati_manage_mcp", "operation": "delete", "name": "playwright_browser"},
+            )
+            self.assertTrue(del_mcp["ok"])

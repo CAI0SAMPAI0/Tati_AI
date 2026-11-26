@@ -41,6 +41,10 @@ import {
   CheckSquare,
   Square,
   FolderTree,
+  Plug,
+  Wand2,
+  Copy,
+  Puzzle,
 } from 'lucide-vue-next';
 import { API_BASE, apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
@@ -89,6 +93,49 @@ interface SetupTutorialVideo {
   enabled?: boolean;
   updated_at?: string | null;
   updated_by?: string;
+}
+
+type TargetAgentId = 'hermes' | 'instinct' | 'teacher_tati';
+
+interface HermesMcpServerItem {
+  id: string;
+  name: string;
+  transport: 'http' | 'sse' | 'stdio';
+  url: string;
+  command: string;
+  args: string[];
+  args_text?: string;
+  headers?: Record<string, string>;
+  headers_json?: string;
+  env?: Record<string, string>;
+  env_json?: string;
+  target_agents: TargetAgentId[];
+  notes: string;
+  enabled: boolean;
+}
+
+interface HermesCustomSkillItem {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  target_agents: TargetAgentId[];
+  enabled: boolean;
+}
+
+interface HermesPluginItem {
+  id: string;
+  name: string;
+  plugin_type: 'http_tool' | 'webhook' | 'prompt_extension' | 'hermes_package';
+  description: string;
+  endpoint_url: string;
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  headers?: Record<string, string>;
+  headers_json?: string;
+  package_ref: string;
+  instructions: string;
+  target_agents: TargetAgentId[];
+  enabled: boolean;
 }
 
 interface HermesProviderDef {
@@ -375,9 +422,206 @@ const showHermesAiKey = ref(false);
 const hermesAiKeyConfigured = ref(false);
 const hermesAiKeyMasked = ref('');
 const hermesChannel = ref<'dashboard' | 'telegram' | 'both'>('dashboard');
+const hermesContextMode = ref<'large' | 'compact'>('large');
+const hermesMaxContextTurns = ref<number>(20);
+const hermesEnableTatiMcp = ref(true);
 const hermesSyncNotion = ref(true);
 const hermesPersona = ref('');
 const hermesLastSyncedAt = ref<string | null>(null);
+
+// MCP Servers, Custom Skills, Plugins & External Agent (Instinct)
+const hermesMcpServers = ref<HermesMcpServerItem[]>([]);
+const hermesCustomSkills = ref<HermesCustomSkillItem[]>([]);
+const hermesPlugins = ref<HermesPluginItem[]>([]);
+const hermesMcpInfo = ref<any>(null);
+
+const TARGET_AGENT_OPTIONS: Array<{ id: TargetAgentId; label: string }> = [
+  { id: 'hermes', label: 'Hermes' },
+  { id: 'instinct', label: 'Instinct' },
+  { id: 'teacher_tati', label: 'Teacher Tati AI' },
+];
+
+const PLUGIN_TYPE_OPTIONS = [
+  { value: 'http_tool', label: 'HTTP API Tool (Callable REST)' },
+  { value: 'webhook', label: 'Webhook Automation' },
+  { value: 'prompt_extension', label: 'Prompt / Behavior Plugin' },
+  { value: 'hermes_package', label: 'Hermes Native Package' },
+];
+
+function toggleTargetAgent(item: { target_agents: TargetAgentId[] }, agentId: TargetAgentId) {
+  const cur: TargetAgentId[] = Array.isArray(item.target_agents) ? [...item.target_agents] : ['hermes'];
+  const idx = cur.indexOf(agentId);
+  if (idx >= 0) {
+    if (cur.length === 1) return; // keep at least 1 agent selected
+    cur.splice(idx, 1);
+  } else {
+    cur.push(agentId);
+  }
+  item.target_agents = cur;
+}
+
+function safeParseJsonObj(raw?: string): Record<string, string> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const instinctEnabled = ref(false);
+const instinctName = ref('Instinct');
+const instinctApiUrl = ref('');
+const instinctProtocol = ref<'auto' | 'open_instinct' | 'openai_compatible' | 'mcp_http' | 'webhook'>('auto');
+const instinctModel = ref('');
+const instinctApiKeyInput = ref('');
+const showInstinctApiKey = ref(false);
+const instinctApiKeyConfigured = ref(false);
+const instinctApiKeyMasked = ref('');
+const isTestingInstinct = ref(false);
+
+const INSTINCT_PROTOCOL_OPTIONS = [
+  { value: 'auto', label: 'Auto (Open-Instinct /chat or OpenAI)' },
+  { value: 'open_instinct', label: 'Open-Instinct (/chat)' },
+  { value: 'mcp_http', label: 'MCP HTTP (JSON-RPC /mcp)' },
+  { value: 'openai_compatible', label: 'OpenAI-Compatible (/v1/chat/completions)' },
+  { value: 'webhook', label: 'Direct Webhook POST' },
+];
+
+function addMcpServer(preset?: 'github' | 'playwright' | 'fetch') {
+  const base: HermesMcpServerItem = {
+    id: `mcp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    name: '',
+    transport: 'http',
+    url: '',
+    command: '',
+    args: [],
+    args_text: '',
+    headers: {},
+    headers_json: '',
+    env: {},
+    env_json: '',
+    target_agents: ['hermes', 'instinct'],
+    notes: '',
+    enabled: true,
+  };
+  if (preset === 'github') {
+    base.name = 'github';
+    base.transport = 'stdio';
+    base.command = 'npx';
+    base.args_text = '-y @modelcontextprotocol/server-github';
+    base.env_json = '{"GITHUB_PERSONAL_ACCESS_TOKEN": ""}';
+  } else if (preset === 'playwright') {
+    base.name = 'playwright';
+    base.transport = 'stdio';
+    base.command = 'npx';
+    base.args_text = '-y @playwright/mcp@latest';
+  } else if (preset === 'fetch') {
+    base.name = 'fetch';
+    base.transport = 'stdio';
+    base.command = 'uvx';
+    base.args_text = 'mcp-server-fetch';
+  }
+  hermesMcpServers.value.push(base);
+}
+
+function removeMcpServer(id: string) {
+  hermesMcpServers.value = hermesMcpServers.value.filter((s) => s.id !== id);
+}
+
+function addCustomSkill() {
+  hermesCustomSkills.value.push({
+    id: `sk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    name: '',
+    description: '',
+    content: '',
+    target_agents: ['hermes'],
+    enabled: true,
+  });
+}
+
+function removeCustomSkill(id: string) {
+  hermesCustomSkills.value = hermesCustomSkills.value.filter((s) => s.id !== id);
+}
+
+function addPlugin() {
+  hermesPlugins.value.push({
+    id: `plg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    name: '',
+    plugin_type: 'http_tool',
+    description: '',
+    endpoint_url: '',
+    method: 'POST',
+    headers: {},
+    headers_json: '',
+    package_ref: '',
+    instructions: '',
+    target_agents: ['hermes'],
+    enabled: true,
+  });
+}
+
+function removePlugin(id: string) {
+  hermesPlugins.value = hermesPlugins.value.filter((p) => p.id !== id);
+}
+
+async function loadHermesMcpInfo() {
+  try {
+    const res = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_MCP_INFO);
+    if (res?.ok) {
+      hermesMcpInfo.value = res;
+    }
+  } catch {
+    // non-blocking
+  }
+}
+
+async function copyTatiMcpSnippet() {
+  const snippet = hermesMcpInfo.value?.client_config_example
+    ? JSON.stringify(hermesMcpInfo.value.client_config_example, null, 2)
+    : JSON.stringify(
+        {
+          mcpServers: {
+            'tati-ai': {
+              url: `${API_BASE.replace(/\/$/, '')}/dashboard/config/hermes/mcp`,
+              headers: {
+                Authorization: 'Bearer <HERMES_API_KEY>',
+                'X-Hermes-Profile': hermesProfileName.value || 'tatiana',
+              },
+            },
+          },
+        },
+        null,
+        2,
+      );
+  try {
+    await navigator.clipboard.writeText(snippet);
+    toast.success('JSON de configuração MCP copiado! Cole no Instinct / Open-Instinct, Hermes, Claude ou Cursor.');
+  } catch {
+    toast.info('Não foi possível copiar automaticamente.');
+  }
+}
+
+async function handleTestInstinct() {
+  isTestingInstinct.value = true;
+  try {
+    const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_INSTINCT_TEST, {
+      api_url: instinctApiUrl.value.trim() || null,
+      api_key: instinctApiKeyInput.value.trim() || null,
+      protocol: instinctProtocol.value,
+    });
+    if (res?.ok) {
+      toast.success(res.detail || `Conectado ao agente ${instinctName.value || 'Instinct'}!`);
+    } else {
+      toast.error(res?.error || 'Não foi possível conectar ao agente Instinct.');
+    }
+  } catch (err: any) {
+    toast.error(err?.message || 'Erro ao testar conexão com Instinct.');
+  } finally {
+    isTestingInstinct.value = false;
+  }
+}
 
 // Hermes Telegram settings
 const telegramBotTokenInput = ref('');
@@ -608,9 +852,47 @@ function hydrateConfig(data: any) {
   const rawChannel = String(h.channel || 'dashboard').toLowerCase();
   hermesChannel.value =
     rawChannel === 'telegram' || rawChannel === 'both' ? rawChannel : 'dashboard';
+  hermesContextMode.value = String(h.context_mode || 'large').toLowerCase() === 'compact' ? 'compact' : 'large';
+  hermesMaxContextTurns.value = Number(h.max_context_turns || 20);
+  hermesEnableTatiMcp.value = Boolean(h.enable_tati_mcp ?? true);
   hermesSyncNotion.value = Boolean(h.sync_notion_to_hermes ?? true);
   hermesPersona.value = h.persona_instructions || '';
   hermesLastSyncedAt.value = h.last_synced_at || null;
+  hermesMcpServers.value = Array.isArray(h.mcp_servers)
+    ? h.mcp_servers.map((m: any) => ({
+        ...m,
+        args: Array.isArray(m.args) ? m.args : [],
+        args_text: Array.isArray(m.args) ? m.args.join(' ') : '',
+        headers: m.headers || {},
+        headers_json: m.headers && Object.keys(m.headers).length ? JSON.stringify(m.headers) : '',
+        env: m.env || {},
+        env_json: m.env && Object.keys(m.env).length ? JSON.stringify(m.env) : '',
+        target_agents: Array.isArray(m.target_agents) && m.target_agents.length ? m.target_agents : ['hermes', 'instinct'],
+      }))
+    : [];
+  hermesCustomSkills.value = Array.isArray(h.custom_skills)
+    ? h.custom_skills.map((s: any) => ({
+        ...s,
+        target_agents: Array.isArray(s.target_agents) && s.target_agents.length ? s.target_agents : ['hermes'],
+      }))
+    : [];
+  hermesPlugins.value = Array.isArray(h.plugins)
+    ? h.plugins.map((p: any) => ({
+        ...p,
+        headers: p.headers || {},
+        headers_json: p.headers && Object.keys(p.headers).length ? JSON.stringify(p.headers) : '',
+        target_agents: Array.isArray(p.target_agents) && p.target_agents.length ? p.target_agents : ['hermes'],
+      }))
+    : [];
+  const inst = h.instinct || {};
+  instinctEnabled.value = Boolean(inst.enabled);
+  instinctName.value = inst.name || 'Instinct';
+  instinctApiUrl.value = inst.api_url || '';
+  instinctProtocol.value = inst.protocol || 'auto';
+  instinctModel.value = inst.model || '';
+  instinctApiKeyConfigured.value = Boolean(inst.api_key_configured);
+  instinctApiKeyMasked.value = inst.api_key_masked || '';
+  instinctApiKeyInput.value = '';
 
   // Check if saved model is outside curated catalog for selected provider
   const pDef = providersCatalog.value.find((p) => p.id === hermesProvider.value);
@@ -709,7 +991,7 @@ function importDiscoveredPage(item: DiscoveredNotionItem) {
   toast.success(`Imported "${item.title}" — click Save Configuration to persist.`);
 }
 
-function markClearSecret(key: 'notion_api_key' | 'hermes_ai_api_key' | 'telegram_bot_token') {
+function markClearSecret(key: 'notion_api_key' | 'hermes_ai_api_key' | 'telegram_bot_token' | 'instinct_api_key') {
   secretsToClear.value.add(key);
   if (key === 'notion_api_key') {
     notionApiKeyInput.value = '';
@@ -723,6 +1005,10 @@ function markClearSecret(key: 'notion_api_key' | 'hermes_ai_api_key' | 'telegram
     telegramBotTokenInput.value = '';
     telegramBotTokenConfigured.value = false;
     telegramBotTokenMasked.value = '';
+  } else if (key === 'instinct_api_key') {
+    instinctApiKeyInput.value = '';
+    instinctApiKeyConfigured.value = false;
+    instinctApiKeyMasked.value = '';
   }
   toast.info('Key marked for removal. Click Save Configuration to apply.');
 }
@@ -740,6 +1026,40 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     if (telegramBotTokenInput.value.trim()) {
       secretsPayload.telegram_bot_token = telegramBotTokenInput.value.trim();
     }
+    if (instinctApiKeyInput.value.trim()) {
+      secretsPayload.instinct_api_key = instinctApiKeyInput.value.trim();
+    }
+
+    const normalizedMcps = hermesMcpServers.value.map((m) => ({
+      id: m.id,
+      name: m.name,
+      transport: m.transport,
+      url: m.url,
+      command: m.command,
+      args: (m.args_text || '')
+        .split(/\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      headers: safeParseJsonObj(m.headers_json),
+      env: safeParseJsonObj(m.env_json),
+      target_agents: m.target_agents?.length ? m.target_agents : ['hermes', 'instinct'],
+      notes: m.notes,
+      enabled: m.enabled,
+    }));
+
+    const normalizedPlugins = hermesPlugins.value.map((p) => ({
+      id: p.id,
+      name: p.name,
+      plugin_type: p.plugin_type,
+      description: p.description,
+      endpoint_url: p.endpoint_url,
+      method: p.method,
+      headers: safeParseJsonObj(p.headers_json),
+      package_ref: p.package_ref,
+      instructions: p.instructions,
+      target_agents: p.target_agents?.length ? p.target_agents : ['hermes'],
+      enabled: p.enabled,
+    }));
 
     const hadNewNotionKey = Boolean(notionApiKeyInput.value.trim());
     const res = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS, {
@@ -757,8 +1077,21 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
         model: hermesModel.value,
         custom_base_url: hermesCustomBaseUrl.value,
         channel: hermesChannel.value,
+        context_mode: hermesContextMode.value,
+        max_context_turns: hermesMaxContextTurns.value,
+        enable_tati_mcp: hermesEnableTatiMcp.value,
         sync_notion_to_hermes: hermesSyncNotion.value,
         persona_instructions: hermesPersona.value,
+        mcp_servers: normalizedMcps,
+        custom_skills: hermesCustomSkills.value,
+        plugins: normalizedPlugins,
+        instinct: {
+          enabled: instinctEnabled.value,
+          name: instinctName.value || 'Instinct',
+          api_url: instinctApiUrl.value,
+          protocol: instinctProtocol.value,
+          model: instinctModel.value,
+        },
         telegram: {
           chat_id: telegramChatId.value,
           allowed_users: telegramAllowedUsers.value,
@@ -840,16 +1173,23 @@ const DEFAULT_HERMES_SLASH_COMMANDS: HermesSlashCommand[] = [
   { command: '/model', usage: '/model [provider/model-name]', description: 'View available models or switch your active Hermes AI model.', category: 'system' },
   { command: '/notion', usage: '/notion [search term]', description: 'List or search pages and Wikis in your Notion workspace.', category: 'tati' },
   { command: '/catalog', usage: '/catalog [A1|A2|B1|B2|C1|C2|ALL]', description: 'Inspect real Tati_AI materials (flashcards, simulations, activities).', category: 'tati' },
+  { command: '/activities', usage: '/activities [level] [category] [topic]', description: 'List and filter ALL activities by level, category and topic.', category: 'tati' },
+  { command: '/topics', usage: '/topics [level] [category] [keyword]', description: 'Group and filter activity topics by CEFR level (A1..C2).', category: 'tati' },
   { command: '/students', usage: '/students [level or name]', description: 'List active Tati_AI students with CEFR level, streak and XP.', category: 'tati' },
+  { command: '/analyze', usage: '/analyze <student>', description: 'Run a 360-degree performance analysis for a student.', category: 'tati' },
+  { command: '/overview', usage: '/overview', description: 'Show platform-wide analytics, difficulties and inactive students.', category: 'tati' },
+  { command: '/mcps', usage: '/mcps', description: 'List MCP servers, Tati_AI MCP endpoint & Instinct link.', category: 'system' },
+  { command: '/instinct', usage: '/instinct <task>', description: 'Delegate a task directly to your connected Instinct agent.', category: 'system' },
   { command: '/jobs', usage: '/jobs', description: 'List scheduled recurring Hermes tasks (cron jobs).', category: 'system' },
-  { command: '/skills', usage: '/skills', description: 'List installed skills on the Hermes Agent server.', category: 'system' },
-  { command: '/sync', usage: '/sync', description: 'Sync your Notion, AI model and Telegram settings to Hermes now.', category: 'system' },
+  { command: '/skills', usage: '/skills', description: 'List built-in, custom, and remote Hermes Agent skills.', category: 'system' },
+  { command: '/plugins', usage: '/plugins', description: 'List configured agent plugins (HTTP APIs, webhooks, prompt extensions, packages).', category: 'system' },
+  { command: '/sync', usage: '/sync', description: 'Sync your Notion, AI model, MCPs, skills and Telegram settings to Hermes.', category: 'system' },
   { command: '/compress', usage: '/compress', description: 'Compact the current conversation context.', category: 'session' },
   { command: '/review', usage: '/review [now]', description: 'View autonomous CEFR quality reviews or run one now (preserves manual edits).', category: 'tati' },
   { command: '/clear', usage: '/clear', description: 'Clear the current Dashboard chat view.', category: 'session' },
 ];
 
-const SLASH_ARG_COMMANDS = new Set(['/model', '/notion', '/catalog', '/students']);
+const SLASH_ARG_COMMANDS = new Set(['/model', '/notion', '/catalog', '/activities', '/topics', '/students', '/analyze', '/instinct']);
 const showSlashPalette = ref(false);
 const slashSelectedIndex = ref(0);
 
@@ -920,10 +1260,11 @@ function formatSessionTimestamp(ts?: number | string | null): string {
 }
 
 const HERMES_QUICK_PROMPTS = [
-  'List my connected Notion pages and Wikis.',
+  'Liste todas as atividades e filtre os tópicos de gramática por nível (A1 a C1).',
+  'Mostre o panorama geral da turma (/overview) e destaque alunos inativos.',
+  'Analise o desempenho completo dos alunos mais ativos e sugira próximos passos.',
   'Create a 10-card English draft flashcard deck in Tati_AI with Colab images using my Notion.',
   'Create an English draft Learning Trail for level A2 using platform materials and Notion.',
-  'Create a draft B1 English roleplay simulation in Tati_AI about Travel & Airport.',
 ];
 
 let hermesStatusFetchSeq = 0;
@@ -1459,6 +1800,7 @@ function handleConfigWsUpdate(event?: any) {
 
 onMounted(() => {
   loadIntegrations(false);
+  loadHermesMcpInfo();
   loadPrompts(false);
   window.addEventListener('dashboard-updated', handleConfigWsUpdate);
 });
@@ -2411,12 +2753,37 @@ onUnmounted(() => {
               </p>
             </div>
 
+            <!-- Context Size & Memory Mode -->
+            <div class="space-y-1.5">
+              <label class="text-xs font-bold text-text">Context Window Mode</label>
+              <select
+                v-model="hermesContextMode"
+                class="w-full px-3 py-2.5 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+              >
+                <option value="large">Large Context (Recommended — up to 5 tool hops, full Notion &amp; 32k tool payloads)</option>
+                <option value="compact">Compact Context (For small-window / rate-limited models)</option>
+              </select>
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-xs font-bold text-text">Conversation History Window (Turns)</label>
+              <select
+                v-model.number="hermesMaxContextTurns"
+                class="w-full px-3 py-2.5 rounded-xl bg-input border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+              >
+                <option :value="8">8 turns</option>
+                <option :value="16">16 turns</option>
+                <option :value="20">20 turns (Default)</option>
+                <option :value="30">30 turns (Deep)</option>
+                <option :value="40">40 turns (Max)</option>
+              </select>
+            </div>
+
             <!-- Brief Hermes Assistant Instructions -->
             <div class="space-y-1.5 md:col-span-2">
-              <label class="text-xs font-bold text-text">Hermes Behavior Instructions (Optional)</label>
+              <label class="text-xs font-bold text-text">Hermes Behavior Instructions (Optional — up to 4,000 chars)</label>
               <textarea
                 v-model="hermesPersona"
-                rows="2"
+                rows="3"
                 placeholder="e.g., Always organize new Notion lesson plans by CEFR level with warm-up, grammar rules, examples, and speaking questions."
                 class="w-full px-3 py-2.5 rounded-xl bg-input border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary"
               />
@@ -2564,6 +2931,478 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+
+        <!-- CARD 4: MCP SERVERS, CUSTOM SKILLS & EXTERNAL AGENT (INSTINCT) -->
+        <div class="bg-surface border border-border rounded-2xl p-5 md:p-6 space-y-5 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-bg-secondary border border-border text-primary flex items-center justify-center">
+                <Plug class="w-5 h-5" />
+              </div>
+              <div>
+                <h2 class="text-base font-bold text-text flex items-center gap-2 flex-wrap">
+                  MCP Servers, Hermes Skills &amp; Instinct Agent
+                  <span
+                    v-if="instinctEnabled && instinctApiUrl"
+                    class="inline-flex items-center gap-1 text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
+                  >
+                    <CheckCircle2 class="w-3 h-3" /> {{ instinctName || 'Instinct' }} Linked
+                  </span>
+                </h2>
+                <p class="text-xs text-text-muted">
+                  Connect external MCP servers, create custom Hermes <code class="font-mono">SKILL.md</code> workflows, expose Tati_AI as an MCP server, and link your Instinct / Open-Instinct agent.
+                </p>
+              </div>
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-semibold text-text-muted cursor-pointer">
+              <input
+                v-model="hermesEnableTatiMcp"
+                type="checkbox"
+                class="rounded border-border text-primary focus:ring-primary"
+              />
+              Auto-register Tati_AI MCP in Hermes
+            </label>
+          </div>
+
+          <!-- Built-in Tati_AI MCP Server Info -->
+          <div class="rounded-xl border border-primary/40 bg-bg-secondary p-4 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-bold text-text flex items-center gap-2">
+                <Terminal class="w-4 h-4 text-primary" />
+                Tati_AI Built-in MCP Server (JSON-RPC 2.0 HTTP — {{ hermesMcpInfo?.tools_count || 36 }} tools)
+              </div>
+              <button
+                type="button"
+                @click="copyTatiMcpSnippet"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-[0.7rem] font-bold hover:opacity-90 cursor-pointer"
+              >
+                <Copy class="w-3.5 h-3.5" />
+                Copy MCP JSON (Instinct / Hermes / Claude)
+              </button>
+            </div>
+            <p class="text-[0.7rem] text-text-muted leading-relaxed">
+              Endpoint: <code class="font-mono text-text">{{ hermesMcpInfo?.mcp_url || `${API_BASE.replace(/\/$/, '')}/dashboard/config/hermes/mcp` }}</code>
+              — Paste the JSON into <strong>Instinct / Open-Instinct</strong>, <strong>Hermes</strong>, or any MCP client so it can list/filter activities, analyze students, and create Tati_AI materials directly.
+            </p>
+          </div>
+
+          <!-- External Agent Connection: Instinct / Open-Instinct -->
+          <div class="rounded-xl border border-border bg-bg-secondary p-4 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <Bot class="w-4 h-4 text-primary" />
+                <span class="text-xs font-bold text-text">Connect External Agent (Instinct / Open-Instinct)</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-text cursor-pointer">
+                  <input
+                    v-model="instinctEnabled"
+                    type="checkbox"
+                    class="rounded border-border text-primary focus:ring-primary"
+                  />
+                  Enable Delegation (<code class="font-mono">/instinct</code>)
+                </label>
+                <button
+                  type="button"
+                  @click="handleTestInstinct"
+                  :disabled="isTestingInstinct || !instinctApiUrl.trim()"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-primary bg-surface text-primary text-[0.7rem] font-bold hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                >
+                  <FlaskConical class="w-3.5 h-3.5" />
+                  {{ isTestingInstinct ? 'Testing...' : 'Test Connection' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div class="md:col-span-3 space-y-1">
+                <label class="text-[0.68rem] font-bold text-text-muted uppercase">Agent Name</label>
+                <input
+                  v-model="instinctName"
+                  type="text"
+                  placeholder="Instinct"
+                  class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+                />
+              </div>
+              <div class="md:col-span-4 space-y-1">
+                <label class="text-[0.68rem] font-bold text-text-muted uppercase">Protocol</label>
+                <select
+                  v-model="instinctProtocol"
+                  class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+                >
+                  <option v-for="opt in INSTINCT_PROTOCOL_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </div>
+              <div class="md:col-span-5 space-y-1">
+                <label class="text-[0.68rem] font-bold text-text-muted uppercase">Instinct API / MCP / Webhook URL</label>
+                <input
+                  v-model="instinctApiUrl"
+                  type="url"
+                  placeholder="https://your-open-instinct.example.com or .../mcp"
+                  class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+                />
+              </div>
+              <div class="md:col-span-7 space-y-1">
+                <div class="flex items-center justify-between">
+                  <label class="text-[0.68rem] font-bold text-text-muted uppercase">Instinct Bearer API Key (Encrypted)</label>
+                  <button
+                    v-if="instinctApiKeyConfigured"
+                    type="button"
+                    @click="markClearSecret('instinct_api_key')"
+                    class="text-[0.65rem] font-semibold text-red-500 hover:underline cursor-pointer"
+                  >
+                    Remove key
+                  </button>
+                </div>
+                <div class="relative">
+                  <input
+                    v-model="instinctApiKeyInput"
+                    :type="showInstinctApiKey ? 'text' : 'password'"
+                    :placeholder="
+                      instinctApiKeyConfigured
+                        ? `Saved (${instinctApiKeyMasked}) — leave blank to keep`
+                        : 'Optional Bearer token / MARITIME_API_KEY'
+                    "
+                    autocomplete="off"
+                    class="w-full pl-3 pr-9 py-2 rounded-lg bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    @click="showInstinctApiKey = !showInstinctApiKey"
+                    class="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text cursor-pointer"
+                  >
+                    <EyeOff v-if="showInstinctApiKey" class="w-3.5 h-3.5" />
+                    <Eye v-else class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div class="md:col-span-5 space-y-1">
+                <label class="text-[0.68rem] font-bold text-text-muted uppercase">Optional Model Override</label>
+                <input
+                  v-model="instinctModel"
+                  type="text"
+                  placeholder="instinct (optional for OpenAI-compatible)"
+                  class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Custom MCP Servers -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-bold text-text">External MCP Servers (assign to Hermes, Instinct, or Teacher Tati)</h3>
+                <p class="text-[0.68rem] text-text-muted">Add any HTTP, SSE, or stdio MCP server (GitHub, Playwright, Fetch, Drive, Supabase, etc.) with optional Headers/Env JSON.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  @click="addMcpServer('github')"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.68rem] font-bold text-text-muted hover:text-text hover:border-primary cursor-pointer"
+                >
+                  + GitHub
+                </button>
+                <button
+                  type="button"
+                  @click="addMcpServer('playwright')"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.68rem] font-bold text-text-muted hover:text-text hover:border-primary cursor-pointer"
+                >
+                  + Playwright
+                </button>
+                <button
+                  type="button"
+                  @click="addMcpServer('fetch')"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-bg-secondary text-[0.68rem] font-bold text-text-muted hover:text-text hover:border-primary cursor-pointer"
+                >
+                  + Fetch
+                </button>
+                <button
+                  type="button"
+                  @click="addMcpServer()"
+                  class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-primary bg-primarySoft dark:bg-bg-secondary text-xs font-bold text-primary hover:opacity-90 cursor-pointer"
+                >
+                  <Plus class="w-3.5 h-3.5" /> Add MCP
+                </button>
+              </div>
+            </div>
+            <div v-if="hermesMcpServers.length === 0" class="rounded-xl border border-dashed border-border p-3 text-xs text-text-muted">
+              No external MCP servers added yet. Built-in <code class="font-mono">tati_ai</code> MCP server is ready automatically!
+            </div>
+            <div v-for="srv in hermesMcpServers" :key="srv.id" class="rounded-xl border border-border bg-bg-secondary p-3.5 space-y-2.5">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                <div class="md:col-span-3 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Name</label>
+                  <input v-model="srv.name" type="text" placeholder="e.g. github" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                </div>
+                <div class="md:col-span-2 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Transport</label>
+                  <select v-model="srv.transport" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text">
+                    <option value="http">HTTP</option>
+                    <option value="sse">SSE</option>
+                    <option value="stdio">stdio</option>
+                  </select>
+                </div>
+                <div v-if="srv.transport !== 'stdio'" class="md:col-span-5 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">MCP Endpoint URL</label>
+                  <input v-model="srv.url" type="url" placeholder="https://server.example.com/mcp" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                </div>
+                <template v-else>
+                  <div class="md:col-span-2 space-y-1">
+                    <label class="text-[0.65rem] font-bold text-text-muted uppercase">Command</label>
+                    <input v-model="srv.command" type="text" placeholder="npx" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                  </div>
+                  <div class="md:col-span-3 space-y-1">
+                    <label class="text-[0.65rem] font-bold text-text-muted uppercase">Args (space-separated)</label>
+                    <input v-model="srv.args_text" type="text" placeholder="-y @modelcontextprotocol/server-github" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                  </div>
+                </template>
+                <div class="md:col-span-2 flex items-center justify-end gap-2">
+                  <label class="inline-flex items-center gap-1 text-[0.7rem] text-text cursor-pointer">
+                    <input v-model="srv.enabled" type="checkbox" class="rounded border-border text-primary" /> On
+                  </label>
+                  <button type="button" @click="removeMcpServer(srv.id)" class="p-1.5 rounded-lg border border-border bg-surface text-text-muted hover:text-red-500 cursor-pointer">
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                <div class="md:col-span-6 space-y-1">
+                  <label class="text-[0.62rem] font-bold text-text-muted uppercase">
+                    {{ srv.transport === 'stdio' ? 'Env Vars JSON (optional)' : 'Headers JSON (optional)' }}
+                  </label>
+                  <input
+                    v-if="srv.transport === 'stdio'"
+                    v-model="srv.env_json"
+                    type="text"
+                    placeholder='{"API_KEY": "..."}'
+                    class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-[0.7rem] font-mono text-text"
+                  />
+                  <input
+                    v-else
+                    v-model="srv.headers_json"
+                    type="text"
+                    placeholder='{"Authorization": "Bearer ..."}'
+                    class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-[0.7rem] font-mono text-text"
+                  />
+                </div>
+                <div class="md:col-span-6 space-y-1">
+                  <label class="text-[0.62rem] font-bold text-text-muted uppercase">Target Agents</label>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="ag in TARGET_AGENT_OPTIONS"
+                      :key="ag.id"
+                      type="button"
+                      @click="toggleTargetAgent(srv, ag.id)"
+                      class="px-2 py-1 rounded-md text-[0.65rem] font-bold border transition-colors cursor-pointer"
+                      :class="
+                        srv.target_agents?.includes(ag.id)
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-surface border-border text-text-muted hover:text-text'
+                      "
+                    >
+                      {{ ag.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Custom Skills (Multi-Agent) -->
+          <div class="space-y-3 pt-2 border-t border-border">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-bold text-text flex items-center gap-1.5">
+                  <Wand2 class="w-3.5 h-3.5 text-primary" />
+                  Custom Agent Skills (<code class="font-mono">SKILL.md</code> — Hermes, Instinct &amp; Teacher Tati AI)
+                </h3>
+                <p class="text-[0.68rem] text-text-muted">
+                  5 built-in Hermes skills are installed automatically. Add any custom skill below and pick which agent(s) should load it!
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="addCustomSkill"
+                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-primary bg-primarySoft dark:bg-bg-secondary text-xs font-bold text-primary hover:opacity-90 cursor-pointer shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" /> Add Skill
+              </button>
+            </div>
+            <div v-for="sk in hermesCustomSkills" :key="sk.id" class="rounded-xl border border-border bg-bg-secondary p-3.5 space-y-2.5">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                <div class="md:col-span-4 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Skill Slug</label>
+                  <input v-model="sk.name" type="text" placeholder="e.g. business-english-coach" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                </div>
+                <div class="md:col-span-6 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Description (when agents should apply it)</label>
+                  <input v-model="sk.description" type="text" placeholder="Use when preparing Business English B2/C1 lesson plans..." class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text" />
+                </div>
+                <div class="md:col-span-2 flex items-center justify-end gap-2">
+                  <label class="inline-flex items-center gap-1 text-[0.7rem] text-text cursor-pointer">
+                    <input v-model="sk.enabled" type="checkbox" class="rounded border-border text-primary" /> On
+                  </label>
+                  <button type="button" @click="removeCustomSkill(sk.id)" class="p-1.5 rounded-lg border border-border bg-surface text-text-muted hover:text-red-500 cursor-pointer">
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[0.62rem] font-bold text-text-muted uppercase mr-1">Agents:</span>
+                <button
+                  v-for="ag in TARGET_AGENT_OPTIONS"
+                  :key="ag.id"
+                  type="button"
+                  @click="toggleTargetAgent(sk, ag.id)"
+                  class="px-2 py-0.5 rounded-md text-[0.65rem] font-bold border transition-colors cursor-pointer"
+                  :class="
+                    sk.target_agents?.includes(ag.id)
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-surface border-border text-text-muted hover:text-text'
+                  "
+                >
+                  {{ ag.label }}
+                </button>
+              </div>
+              <textarea
+                v-model="sk.content"
+                rows="3"
+                placeholder="Write Markdown instructions, checklists, or rules for this skill..."
+                class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          <!-- Custom Agent Plugins -->
+          <div class="space-y-3 pt-2 border-t border-border">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-bold text-text flex items-center gap-1.5">
+                  <Puzzle class="w-3.5 h-3.5 text-primary" />
+                  Custom Agent Plugins (HTTP APIs, Webhooks, Prompt Extensions &amp; Hermes Packages)
+                </h3>
+                <p class="text-[0.68rem] text-text-muted">
+                  Attach custom plugins to Hermes, Instinct, and/or Teacher Tati AI — HTTP/Webhook plugins can be executed live via <code class="font-mono">tati_run_plugin</code>!
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="addPlugin"
+                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-primary bg-primarySoft dark:bg-bg-secondary text-xs font-bold text-primary hover:opacity-90 cursor-pointer shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" /> Add Plugin
+              </button>
+            </div>
+            <div v-if="hermesPlugins.length === 0" class="rounded-xl border border-dashed border-border p-3 text-xs text-text-muted">
+              No custom plugins added yet. Click <strong>+ Add Plugin</strong> (or ask Hermes in chat) to connect any REST API, Webhook, Prompt Extension, or Hermes package!
+            </div>
+            <div v-for="plg in hermesPlugins" :key="plg.id" class="rounded-xl border border-border bg-bg-secondary p-3.5 space-y-2.5">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                <div class="md:col-span-3 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Plugin Name</label>
+                  <input v-model="plg.name" type="text" placeholder="e.g. n8n-lesson-sync" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                </div>
+                <div class="md:col-span-3 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Plugin Type</label>
+                  <select v-model="plg.plugin_type" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text">
+                    <option v-for="pt in PLUGIN_TYPE_OPTIONS" :key="pt.value" :value="pt.value">{{ pt.label }}</option>
+                  </select>
+                </div>
+                <div class="md:col-span-4 space-y-1">
+                  <label class="text-[0.65rem] font-bold text-text-muted uppercase">Description</label>
+                  <input v-model="plg.description" type="text" placeholder="What this plugin does for your agents..." class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs text-text" />
+                </div>
+                <div class="md:col-span-2 flex items-center justify-end gap-2">
+                  <label class="inline-flex items-center gap-1 text-[0.7rem] text-text cursor-pointer">
+                    <input v-model="plg.enabled" type="checkbox" class="rounded border-border text-primary" /> On
+                  </label>
+                  <button type="button" @click="removePlugin(plg.id)" class="p-1.5 rounded-lg border border-border bg-surface text-text-muted hover:text-red-500 cursor-pointer">
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="plg.plugin_type === 'http_tool' || plg.plugin_type === 'webhook'" class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                <div class="md:col-span-2 space-y-1">
+                  <label class="text-[0.62rem] font-bold text-text-muted uppercase">Method</label>
+                  <select v-model="plg.method" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text">
+                    <option value="POST">POST</option>
+                    <option value="GET">GET</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                  </select>
+                </div>
+                <div class="md:col-span-5 space-y-1">
+                  <label class="text-[0.62rem] font-bold text-text-muted uppercase">Endpoint URL</label>
+                  <input v-model="plg.endpoint_url" type="url" placeholder="https://hooks.example.com/plugin" class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+                </div>
+                <div class="md:col-span-5 space-y-1">
+                  <label class="text-[0.62rem] font-bold text-text-muted uppercase">Headers JSON (optional)</label>
+                  <input v-model="plg.headers_json" type="text" placeholder='{"Authorization": "Bearer ..."}' class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-[0.7rem] font-mono text-text" />
+                </div>
+              </div>
+
+              <div v-else-if="plg.plugin_type === 'hermes_package'" class="space-y-1">
+                <label class="text-[0.62rem] font-bold text-text-muted uppercase">Hermes Package / Repo Ref</label>
+                <input v-model="plg.package_ref" type="text" placeholder="e.g. hermes-plugin-google-calendar or git+https://..." class="w-full px-2.5 py-1.5 rounded-lg bg-input border border-border text-xs font-mono text-text" />
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[0.62rem] font-bold text-text-muted uppercase mr-1">Agents:</span>
+                <button
+                  v-for="ag in TARGET_AGENT_OPTIONS"
+                  :key="ag.id"
+                  type="button"
+                  @click="toggleTargetAgent(plg, ag.id)"
+                  class="px-2 py-0.5 rounded-md text-[0.65rem] font-bold border transition-colors cursor-pointer"
+                  :class="
+                    plg.target_agents?.includes(ag.id)
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-surface border-border text-text-muted hover:text-text'
+                  "
+                >
+                  {{ ag.label }}
+                </button>
+              </div>
+
+              <textarea
+                v-model="plg.instructions"
+                rows="2"
+                :placeholder="
+                  plg.plugin_type === 'prompt_extension'
+                    ? 'Write behavior/pedagogical rules injected directly into the selected agent(s)...'
+                    : 'Optional usage instructions & expected JSON payload schema for this plugin...'
+                "
+                class="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              @click="handleSaveIntegrations(false)"
+              :disabled="isSavingConfig"
+              class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-bg-secondary border border-border text-text text-xs font-bold hover:bg-surface-hover disabled:opacity-50 transition-all cursor-pointer"
+            >
+              <Save class="w-4 h-4" />
+              {{ isSavingConfig ? 'Saving...' : 'Save Configuration' }}
+            </button>
+            <button
+              type="button"
+              @click="handleSaveIntegrations(true)"
+              :disabled="isSavingConfig || isSyncingHermes"
+              class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-50 transition-all cursor-pointer shadow-sm"
+            >
+              <Sparkles class="w-4 h-4" />
+              {{ isSyncingHermes ? 'Syncing...' : 'Save & Sync to Hermes' }}
+            </button>
+          </div>
+        </div>
       </template>
     </div>
 
@@ -2649,9 +3488,11 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="rounded-xl bg-bg-secondary border border-border p-3">
-            <div class="text-[0.65rem] font-bold uppercase text-text-muted">Scheduled Jobs</div>
-            <div class="text-xs font-bold text-text mt-1">
-              {{ hermesStatus?.jobs?.length ?? 0 }} active
+            <div class="text-[0.65rem] font-bold uppercase text-text-muted">MCP · Skills · Plugins</div>
+            <div class="text-xs font-bold text-text mt-1 truncate">
+              {{ (hermesStatus?.mcp_servers_count ?? hermesMcpServers.length) + (hermesEnableTatiMcp ? 1 : 0) }} MCP ·
+              {{ (hermesStatus?.builtin_skills_count ?? 5) + (hermesStatus?.custom_skills_count ?? hermesCustomSkills.length) }} Skills ·
+              {{ hermesStatus?.plugins_count ?? hermesPlugins.length }} Plugins
             </div>
           </div>
         </div>

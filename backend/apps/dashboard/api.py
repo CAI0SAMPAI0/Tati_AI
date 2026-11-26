@@ -1621,6 +1621,12 @@ class HermesSessionCreateInput(BaseModel):
     title: Optional[str] = ""
 
 
+class HermesInstinctTestInput(BaseModel):
+    api_url: Optional[str] = None
+    api_key: Optional[str] = None
+    protocol: Optional[str] = None
+
+
 class PromptUpdateInput(BaseModel):
     content: str
 
@@ -1939,6 +1945,155 @@ def hermes_telegram_tool_bridge(request: HttpRequest):
     )
     res["profile"] = HermesAgentService._resolve_profile_name(staff_user)
     return res
+
+
+@dashboard_router.post("/config/hermes/mcp", auth=None)
+def hermes_mcp_jsonrpc_server(request: HttpRequest):
+    """
+    Native Streamable HTTP JSON-RPC 2.0 MCP Server exposing all Tati_AI & scoped Notion tools
+    to NousResearch Hermes Agent, Instinct / Open-Instinct, Claude Desktop, Cursor, or any MCP client.
+    Authenticated via Bearer HERMES_API_KEY + X-Hermes-Profile header.
+    """
+    import hmac
+    from shared.hermes_mcp_server import TatiMcpJsonRpcHandler
+    from shared.hermes_service import HermesAgentService
+    from shared.integrations_service import StaffIntegrationsService
+
+    expected_key = HermesAgentService._get_api_key()
+    if not expected_key:
+        raise HttpError(503, "HERMES_API_KEY is not configured on the server.")
+
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    provided_key = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    if not provided_key:
+        provided_key = (request.headers.get("X-Hermes-Key") or "").strip()
+    if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+        raise HttpError(401, "Invalid MCP Bearer API key.")
+
+    try:
+        rpc_body = json.loads((request.body or b"{}").decode("utf-8"))
+        if not isinstance(rpc_body, dict):
+            raise ValueError("JSON-RPC body must be an object.")
+    except Exception:
+        raise HttpError(400, "Invalid JSON-RPC payload.")
+
+    profile_req = str(
+        request.headers.get("X-Hermes-Profile")
+        or request.GET.get("profile")
+        or "programador"
+    ).strip().lower()
+
+    staff_user = None
+    candidates = list(User.objects.filter(role__in=["programador", "professor", "teacher", "admin"]))
+    for u in candidates:
+        try:
+            if HermesAgentService._resolve_profile_name(u) == profile_req:
+                staff_user = u
+                break
+        except Exception:
+            continue
+    if not staff_user:
+        if profile_req in ("tatiana", "professor", "teacher"):
+            staff_user = User.objects.filter(role__in=["professor", "teacher"]).first()
+        else:
+            staff_user = User.objects.filter(role__in=["programador", "admin"]).first() or User.objects.filter(is_superuser=True).first()
+    if not staff_user:
+        raise HttpError(404, f"No Tati_AI staff account found for profile '{profile_req}'.")
+
+    cfg = StaffIntegrationsService.get_public_config(staff_user)
+    notion_cfg = cfg.get("notion") or {}
+    notion_token = StaffIntegrationsService.get_decrypted_secret(staff_user, "notion_api_key")
+    live_items = []
+    tool_called = str(((rpc_body.get("params") or {}) if isinstance(rpc_body.get("params"), dict) else {}).get("name") or "").lower()
+    if notion_token and tool_called.startswith("notion_"):
+        try:
+            from shared.notion_client import NotionClient
+
+            all_items = NotionClient.list_all_accessible_items(
+                token=notion_token, max_items=200, cache_key_user=staff_user.username
+            )
+            sel_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            live_items = (
+                NotionClient.filter_items_by_selected_roots(all_items, sel_ids)
+                if sel_ids
+                else all_items
+            )
+        except Exception:
+            live_items = []
+
+    return TatiMcpJsonRpcHandler.handle_rpc(
+        user=staff_user,
+        rpc_body=rpc_body,
+        notion_token=notion_token,
+        notion_cfg=notion_cfg,
+        live_items=live_items,
+    )
+
+
+@dashboard_router.get("/config/hermes/mcp/info", auth=auth_required)
+def get_hermes_mcp_connection_info(request: HttpRequest):
+    """
+    Returns Tati_AI's MCP server endpoint, available tools list, and ready-to-paste JSON snippet
+    (including any custom MCP servers assigned to Instinct/Hermes) for connecting Instinct, Hermes, Claude, or Cursor.
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_mcp_server import TATI_MCP_TOOLS
+    from shared.hermes_service import HermesAgentService
+    from shared.integrations_service import StaffIntegrationsService
+
+    profile = HermesAgentService._resolve_profile_name(staff)
+    cfg = StaffIntegrationsService.get_public_config(staff)
+    h_cfg = cfg.get("hermes") or {}
+    api_url = (os.getenv("API_URL") or request.build_absolute_uri("/").rstrip("/")).rstrip("/")
+    mcp_url = f"{api_url}/dashboard/config/hermes/mcp"
+
+    mcp_servers_json: Dict[str, Any] = {
+        "tati-ai": {
+            "url": mcp_url,
+            "headers": {
+                "Authorization": "Bearer <YOUR_HERMES_API_KEY>",
+                "X-Hermes-Profile": profile,
+            },
+        }
+    }
+    for srv in (h_cfg.get("mcp_servers") or []):
+        if not isinstance(srv, dict) or not srv.get("enabled", True):
+            continue
+        if srv.get("transport") in ("http", "sse") and srv.get("url"):
+            entry: Dict[str, Any] = {"url": srv["url"]}
+            if srv.get("headers"):
+                entry["headers"] = srv["headers"]
+            mcp_servers_json[srv["name"]] = entry
+        elif srv.get("transport") == "stdio" and srv.get("command"):
+            entry = {"command": srv["command"], "args": srv.get("args") or []}
+            if srv.get("env"):
+                entry["env"] = srv["env"]
+            mcp_servers_json[srv["name"]] = entry
+
+    return {
+        "ok": True,
+        "profile": profile,
+        "mcp_url": mcp_url,
+        "tools_count": len(TATI_MCP_TOOLS),
+        "tool_names": [t["name"] for t in TATI_MCP_TOOLS],
+        "plugins_count": len([p for p in (h_cfg.get("plugins") or []) if p.get("enabled", True)]),
+        "skills_count": 5 + len([s for s in (h_cfg.get("custom_skills") or []) if s.get("enabled", True)]),
+        "client_config_example": {"mcpServers": mcp_servers_json},
+    }
+
+
+@dashboard_router.post("/config/hermes/instinct/test", auth=auth_required)
+def test_config_instinct_connection(request: HttpRequest, payload: Optional[HermesInstinctTestInput] = None):
+    """Tests live connectivity from Tati_AI / Hermes to the user's configured Instinct external agent."""
+    staff = require_staff_user(request)
+    from shared.hermes_extended_tools import HermesExtendedToolExecutor
+
+    return HermesExtendedToolExecutor.test_instinct_connection(
+        staff,
+        override_url=payload.api_url if payload else None,
+        override_key=payload.api_key if payload else None,
+        override_protocol=payload.protocol if payload else None,
+    )
 
 
 @dashboard_router.post("/config/hermes/chat", auth=auth_required)

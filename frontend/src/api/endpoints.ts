@@ -122,6 +122,8 @@ export const ENDPOINTS = {
   DASHBOARD_CONFIG_HERMES_SESSIONS: '/dashboard/config/hermes/sessions',
   DASHBOARD_CONFIG_HERMES_SESSION_DETAIL: (id: string) =>
     `/dashboard/config/hermes/sessions/${encodeURIComponent(id)}`,
+  DASHBOARD_CONFIG_HERMES_MCP_INFO: '/dashboard/config/hermes/mcp/info',
+  DASHBOARD_CONFIG_HERMES_INSTINCT_TEST: '/dashboard/config/hermes/instinct/test',
   DASHBOARD_CONFIG_PROMPTS: '/dashboard/config/prompts',
   DASHBOARD_CONFIG_PROMPT_UPDATE: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}`,
   DASHBOARD_CONFIG_PROMPT_RESET: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}/reset`,

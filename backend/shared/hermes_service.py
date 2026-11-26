@@ -295,10 +295,46 @@ HERMES_SLASH_COMMANDS: List[Dict[str, str]] = [
         "category": "tati",
     },
     {
+        "command": "/activities",
+        "usage": "/activities [level] [category] [topic]",
+        "description": "List and filter ALL Tati_AI activities by CEFR level, category (grammar/vocabulary/reading/listening/flashcards/simulations/games/news/podcasts) and topic.",
+        "category": "tati",
+    },
+    {
+        "command": "/topics",
+        "usage": "/topics [level] [category] [keyword]",
+        "description": "Group and filter available Tati_AI topics cleanly by CEFR level (A1..C2).",
+        "category": "tati",
+    },
+    {
         "command": "/students",
         "usage": "/students [level or name]",
         "description": "List active Tati_AI students with CEFR level, streak and XP.",
         "category": "tati",
+    },
+    {
+        "command": "/analyze",
+        "usage": "/analyze <student username or name>",
+        "description": "Run a full 360-degree student performance report (scores, errors, pronunciation, vocab, exams & trail).",
+        "category": "tati",
+    },
+    {
+        "command": "/overview",
+        "usage": "/overview",
+        "description": "Show global Tati_AI class analytics, content counts, top students and inactive students at risk.",
+        "category": "tati",
+    },
+    {
+        "command": "/mcps",
+        "usage": "/mcps",
+        "description": "List configured MCP servers, Tati_AI MCP server endpoint, and Instinct agent link.",
+        "category": "system",
+    },
+    {
+        "command": "/instinct",
+        "usage": "/instinct <task or prompt>",
+        "description": "Send a task directly to your connected Instinct / Open-Instinct external agent.",
+        "category": "system",
     },
     {
         "command": "/jobs",
@@ -309,7 +345,13 @@ HERMES_SLASH_COMMANDS: List[Dict[str, str]] = [
     {
         "command": "/skills",
         "usage": "/skills",
-        "description": "List installed skills on the Hermes Agent server.",
+        "description": "List built-in, custom, and remote Hermes Agent skills.",
+        "category": "system",
+    },
+    {
+        "command": "/plugins",
+        "usage": "/plugins",
+        "description": "List configured agent plugins (HTTP APIs, webhooks, prompt extensions, Hermes packages).",
         "category": "system",
     },
     {
@@ -427,11 +469,12 @@ class HermesAgentService:
         user,
         notion_cfg: Dict[str, Any],
         user_query: str = "",
+        large_context: bool = True,
     ) -> Tuple[str, List[Dict[str, Any]]]:
         """
-        Builds a compact, high-signal Notion directory using the user's OWN saved
-        Notion API key (combining mapped pages + live accessible Notion items including Wikis)
-        while staying strictly under ~1,400 chars so small-context models never overflow.
+        Builds a rich, high-signal Notion directory using the user's OWN saved
+        Notion API key (combining mapped pages + live accessible Notion items including Wikis).
+        Scales automatically for large-context models while remaining concise in compact mode.
         """
         from shared.integrations_service import StaffIntegrationsService
         from shared.notion_client import NotionClient
@@ -479,13 +522,14 @@ class HermesAgentService:
         if default_parent:
             lines.append(f"Default Parent Page ID for new pages: {default_parent}")
 
+        max_mapped = 25 if large_context else 10
+        max_ranked = 20 if large_context else 8
         if mapped_pages:
             lines.append("Selected Pages (subpages inside these are automatically authorized):")
-            for p in mapped_pages[:10]:
+            for p in mapped_pages[:max_mapped]:
                 pid = p.get("page_id") or ""
                 lines.append(f"- [{p.get('category', 'general')}] {p.get('title', 'Untitled')} ({pid})")
 
-        # Pick top 8 most relevant live items (query matches + Wikis first) to keep tokens tiny
         query_words = [w for w in re.findall(r"[a-zA-Z0-9À-ÿ]{3,}", (user_query or "").lower())]
         ranked: List[Dict[str, Any]] = []
         seen: set[str] = {str(p.get("page_id") or "") for p in mapped_pages}
@@ -499,31 +543,30 @@ class HermesAgentService:
             if query_words and any(w in title_l or w in parent_l for w in query_words):
                 ranked.append(it)
                 seen.add(pid)
-            if len(ranked) >= 8:
+            if len(ranked) >= max_ranked:
                 break
         for it in live_items:
-            if len(ranked) >= 8:
+            if len(ranked) >= max_ranked:
                 break
             pid = it.get("page_id", "")
             if pid in seen:
                 continue
-            if it.get("is_wiki") or len(ranked) < 8:
+            if it.get("is_wiki") or len(ranked) < max_ranked:
                 ranked.append(it)
                 seen.add(pid)
 
         if ranked:
             lines.append("Top Accessible Pages/Wikis:")
-            for it in ranked[:8]:
+            for it in ranked[:max_ranked]:
                 crumb = f"{it['parent_title']} > {it['title']}" if it.get("parent_title") else it["title"]
                 tag = "wiki" if it.get("is_wiki") else it.get("resource_type", "page")
                 lines.append(f"- [{tag}] {crumb} ({it['page_id']})")
 
         # Smart pre-read: if user's message directly mentions a Notion page title (e.g. "IA Wiki"),
-        # pre-fetch a compact excerpt so Hermes can create Tati_AI activities from it in 1 single fast turn!
+        # pre-fetch a generous excerpt so Hermes can create Tati_AI activities from it in 1 fast turn!
         q_lower = (user_query or "").lower()
         if q_lower and live_items:
             matched_item = None
-            # Prefer longest matching title (>= 4 chars) to avoid accidental matches
             candidates = [
                 it for it in live_items
                 if len((it.get("title") or "").strip()) >= 4
@@ -537,17 +580,18 @@ class HermesAgentService:
                     page_data = NotionClient.read_page_content(
                         token=token,
                         page_id=matched_item["page_id"],
-                        max_blocks=30,
+                        max_blocks=80 if large_context else 30,
                         include_subpages=True,
-                        max_subpages=3,
+                        max_subpages=6 if large_context else 3,
                     )
                     if page_data.get("ok"):
-                        excerpt = str(page_data.get("text") or "")[:1300]
+                        excerpt_cap = 6000 if large_context else 1300
+                        excerpt = str(page_data.get("text") or "")[:excerpt_cap]
                         child_pages = page_data.get("child_pages") or []
                         sub_hint = ""
                         if child_pages:
                             sub_list = ", ".join(
-                                f"{cp.get('title')} ({cp.get('id')})" for cp in child_pages[:8]
+                                f"{cp.get('title')} ({cp.get('id')})" for cp in child_pages[:15]
                             )
                             sub_hint = f"\nSubpages inside '{page_data.get('title')}': {sub_list}"
                         lines.append(
@@ -560,6 +604,55 @@ class HermesAgentService:
         return "\n".join(lines), live_items
 
     @classmethod
+    def _build_platform_snapshot(cls, cfg: Dict[str, Any]) -> str:
+        """Compact live snapshot of Tati_AI entities so Hermes has immediate situational awareness."""
+        try:
+            from django.contrib.auth import get_user_model
+            from apps.activities.models import DeveloperBugReport, Game, Module, NewsItem, StudentFeedback
+            from apps.chat.models import CEFRSimulation, SimulationScenario
+
+            User = get_user_model()
+            stu_qs = User.objects.filter(role="student")
+            stu_total = stu_qs.count()
+            lvl_counts = {}
+            for lvl in ("A1", "A2", "B1", "B2", "C1", "C2"):
+                c = stu_qs.filter(level__iexact=lvl).count()
+                if c:
+                    lvl_counts[lvl] = c
+            lvl_str = ", ".join(f"{k}:{v}" for k, v in lvl_counts.items()) or "none"
+            h_cfg = cfg.get("hermes") or {}
+            inst = h_cfg.get("instinct") or {}
+            mcps = [m.get("name") for m in (h_cfg.get("mcp_servers") or []) if m.get("enabled", True)]
+            skills = [s.get("name") for s in (h_cfg.get("custom_skills") or []) if s.get("enabled", True)]
+            plugins = [p.get("name") for p in (h_cfg.get("plugins") or []) if p.get("enabled", True)]
+            inst_status = (
+                f"CONNECTED ({inst.get('name', 'Instinct')} via {inst.get('protocol', 'auto')})"
+                if inst.get("enabled") and inst.get("api_url")
+                else "Not connected"
+            )
+            def _safe_cnt(qs) -> int:
+                try:
+                    return int(qs.count())
+                except Exception:
+                    return 0
+
+            return (
+                "LIVE TATI_AI PLATFORM SNAPSHOT:\n"
+                f"- Students: {stu_total} total ({lvl_str})\n"
+                f"- Content: {_safe_cnt(Module.objects.all())} flashcard decks, "
+                f"{_safe_cnt(SimulationScenario.objects.all()) + _safe_cnt(CEFRSimulation.objects.all())} simulations, "
+                f"{_safe_cnt(Game.objects.all())} games, {_safe_cnt(NewsItem.objects.all())} news, plus full Test-English (Grammar/Vocab/Reading/Listening) & Liveworksheets catalogs\n"
+                f"- Pending Student Feedbacks: {_safe_cnt(StudentFeedback.objects.filter(status='pending'))} | "
+                f"Open Bug Reports: {_safe_cnt(DeveloperBugReport.objects.filter(status__in=['open', 'in_progress']))}\n"
+                f"- External Agent (Instinct): {inst_status}\n"
+                f"- Configured MCP Servers: {', '.join(mcps) if mcps else 'built-in tati_ai MCP'} | "
+                f"Custom Skills: {', '.join(skills) if skills else 'built-in Tati_AI skills'} | "
+                f"Plugins: {', '.join(plugins) if plugins else 'none yet'}"
+            )
+        except Exception:
+            return ""
+
+    @classmethod
     def _build_hermes_system_prompt(
         cls,
         user,
@@ -569,42 +662,53 @@ class HermesAgentService:
         user_query: str = "",
     ) -> str:
         hermes_cfg = cfg.get("hermes") or {}
+        large_ctx = str(hermes_cfg.get("context_mode") or "large").lower() != "compact"
         owner_name = cfg.get("account", {}).get("name") or user.username
+        owner_role = cfg.get("account", {}).get("role") or ("programador" if getattr(user, "is_programmer", False) else "professor")
         persona = str(hermes_cfg.get("persona_instructions") or "").strip()
 
         parts = [
-            f"You are Hermes Agent inside the Tati_AI Dashboard assisting {owner_name} "
-            f"(profile={cls._resolve_profile_name(user)}, provider={hermes_cfg.get('provider')}, "
-            f"model={hermes_cfg.get('model')}, channel={hermes_cfg.get('channel')}).",
+            f"You are Hermes Agent — the full-access executive AI copilot inside the Tati_AI Dashboard assisting {owner_name} "
+            f"(role={owner_role}, profile={cls._resolve_profile_name(user)}, provider={hermes_cfg.get('provider')}, "
+            f"model={hermes_cfg.get('model')}, channel={hermes_cfg.get('channel')}, context_mode={'large' if large_ctx else 'compact'}).",
+            "YOUR MISSION: Execute EVERYTHING Teacher Tatiana (professor) or Programmer (programador) asks across the entire Tati_AI platform: "
+            "listing & filtering activities by category/topic/CEFR level, analyzing individual student or global class performance in depth, "
+            "creating/editing/publishing flashcards (with Colab GPU SDXL images), simulations, games, news, podcasts, learning trails, RAG materials, "
+            "exams, AI prompts, student notes/goals, answering feedbacks, triaging bug reports, sending student notifications, managing Hermes skills/MCPs, "
+            "and delegating external real-world/browser automation tasks to Instinct when connected.",
             "CRITICAL AUTHORIZATION & TOOL FORMAT FACT: You are ALREADY FULLY CONNECTED and AUTHORIZED to Tati_AI! "
-            "NEVER call native function-calling tools (`tool_call`, `tool_search`, `manage_connections`, `terminal`, `browser`) "
-            "for Tati_AI or Notion tasks — Tati_AI actions (`tati_*`, `notion_*`) are NOT native MCP/function tools! "
-            "Instead, output a plain-text [TATI_ACTION]{...}[/TATI_ACTION] block directly in your normal text reply and the Tati_AI Dashboard executes it immediately. "
-            "NEVER ask the user to authorize/connect Tati_AI or run `manage_connections`.",
+            "For Tati_AI, Notion, Skills, and Instinct actions inside Dashboard Chat, emit one or more plain-text "
+            "[TATI_ACTION]{...}[/TATI_ACTION] blocks directly in your reply and Tati_AI executes them immediately and feeds results back to you "
+            "(up to 5 multi-step hops per request!). NEVER ask the user to authorize Tati_AI or run `manage_connections`.",
             notion_context,
         ]
+        snap = cls._build_platform_snapshot(cfg)
+        if snap:
+            parts.append(snap)
+
         # Give Hermes immediate visibility of recent existing Tati_AI flashcard decks AND pre-load full cards
         # if the user's message references a specific deck (turns a 2-step inspect+edit into 1 ultra-fast turn!)
         try:
             from apps.activities.models import Module
 
+            deck_limit = 25 if large_ctx else 15
             recent_mods = list(
                 Module.objects.all()
                 .order_by("-created_at")
-                .only("id", "title", "level", "flashcards", "is_published")[:15]
+                .only("id", "title", "level", "levels", "flashcards", "is_published")[:deck_limit]
             )
             if recent_mods:
                 deck_lines = [
-                    "EXISTING TATI_AI FLASHCARD DECKS (editable directly via plain-text [TATI_ACTION] tati_update_flashcard_deck):"
+                    "EXISTING TATI_AI FLASHCARD DECKS (editable directly via [TATI_ACTION] tati_update_flashcard_deck):"
                 ]
                 for m in recent_mods:
                     cnt = len(m.flashcards or [])
+                    lvls_s = ",".join(m.levels) if isinstance(m.levels, list) and m.levels else (m.level or "ALL")
                     deck_lines.append(
-                        f"- \"{m.title}\" (deck_id={m.id}, level={m.level}, cards={cnt}, {'published' if m.is_published else 'draft'})"
+                        f"- \"{m.title}\" (deck_id={m.id}, levels={lvls_s}, cards={cnt}, {'published' if m.is_published else 'draft'})"
                     )
                 parts.append("\n".join(deck_lines))
 
-                # Smart deck pre-load when user mentions a specific deck by title or strong keyword overlap
                 q_low = (user_query or "").strip().lower()
                 if q_low:
                     q_tokens = set(re.findall(r"[a-zA-Z0-9]{3,}", q_low))
@@ -624,41 +728,82 @@ class HermesAgentService:
                             best_score = overlap
                             matched_mod = m
                     if matched_mod and isinstance(matched_mod.flashcards, list) and matched_mod.flashcards:
+                        card_cap = 40 if large_ctx else 25
                         card_lines = [
                             f"PRE-LOADED CARDS OF REFERENCED DECK \"{matched_mod.title}\" (deck_id={matched_mod.id}, level={matched_mod.level}):",
-                            "You ALREADY HAVE every card below! DO NOT call `tati_get_flashcard_deck`, `tool_call`, or `tool_search`. "
-                            "If the user asked to edit/improve this deck, emit ONE plain-text [TATI_ACTION]{\"action\":\"tati_update_flashcard_deck\",\"deck_id\":\""
-                            f"{matched_mod.id}\",\"regenerate_images\":true,\"overwrite_images\":true,\"card_updates\":[...]}}[/TATI_ACTION] block RIGHT NOW in this reply!",
+                            "You ALREADY HAVE every card below! If asked to edit/improve this deck, emit ONE [TATI_ACTION]{\"action\":\"tati_update_flashcard_deck\",\"deck_id\":\""
+                            f"{matched_mod.id}\",\"regenerate_images\":true,\"overwrite_images\":true,\"card_updates\":[...]}}[/TATI_ACTION] block RIGHT NOW!",
                         ]
-                        for c_idx, c in enumerate(matched_mod.flashcards[:25]):
+                        for c_idx, c in enumerate(matched_mod.flashcards[:card_cap]):
                             if not isinstance(c, dict):
                                 continue
-                            f_txt = str(c.get("front") or "")[:60]
-                            e_txt = str(c.get("explanation") or c.get("back") or "")[:120]
-                            p_txt = str(c.get("image_prompt") or "")[:140]
+                            f_txt = str(c.get("front") or "")[:80]
+                            e_txt = str(c.get("explanation") or c.get("back") or "")[:160]
+                            p_txt = str(c.get("image_prompt") or "")[:180]
                             card_lines.append(f"- [{c_idx}] {f_txt} | exp: {e_txt} | prompt: {p_txt}")
                         parts.append("\n".join(card_lines))
         except Exception:
             pass
         if persona:
-            parts.append(f"Preferences: {persona[:180]}")
+            parts.append(f"Staff Custom Instructions:\n{persona[:3500 if large_ctx else 300]}")
+
+        # Inject active Hermes-targeted custom skills & plugins directly into live Dashboard context
+        active_h_skills = [
+            s for s in (hermes_cfg.get("custom_skills") or [])
+            if isinstance(s, dict) and s.get("enabled", True) and "hermes" in (s.get("target_agents") or ["hermes"])
+        ]
+        active_h_plugins = [
+            p for p in (hermes_cfg.get("plugins") or [])
+            if isinstance(p, dict) and p.get("enabled", True) and "hermes" in (p.get("target_agents") or ["hermes"])
+        ]
+        if active_h_skills:
+            sk_lines = ["ACTIVE CUSTOM HERMES SKILLS:"]
+            for s in active_h_skills[:12]:
+                sk_lines.append(f"- `{s['name']}` ({s.get('description', '')}): {str(s.get('content') or '')[:900 if large_ctx else 240]}")
+            parts.append("\n".join(sk_lines))
+        if active_h_plugins:
+            plg_lines = ["ACTIVE HERMES PLUGINS (invoke http_tool/webhook plugins via tati_run_plugin):"]
+            for p in active_h_plugins[:12]:
+                extra = (
+                    f" -> {p.get('method', 'POST')} {p.get('endpoint_url')}"
+                    if p.get("plugin_type") in ("http_tool", "webhook")
+                    else (f" -> {str(p.get('instructions') or '')[:700]}" if p.get("plugin_type") == "prompt_extension" else f" -> package:{p.get('package_ref')}")
+                )
+                plg_lines.append(f"- `{p['name']}` [{p.get('plugin_type')}] {p.get('description', '')}{extra}")
+            parts.append("\n".join(plg_lines))
 
         parts.append(
             "CRITICAL PEDAGOGICAL & PLATFORM RULES:\n"
-            "1. NOTION SUBPAGES & CONFIRMATION: Notion is the teacher's CONTENT SOURCE / KNOWLEDGE BASE. You CAN list and read nested subpages inside any page or Wiki using `notion_list_subpages(page_id)` and `notion_read_page(page_id, include_subpages=true)`. If a requested page has multiple subpages or the user's request is ambiguous about which page/subpage to use or what scope you may access, briefly list the candidate pages/subpages and ASK the user to confirm which page(s)/subpage(s) to use before generating content (unless they already named the exact subpage or asked to include all).\n"
-            "2. ENGLISH-ONLY STUDENT CONTENT: ALL student-facing titles, descriptions, flashcard `front`, `explanation`, `distractors`, `image_prompt`, simulation `name`/`description`/`system_prompt`/`initial_message`, and learning trail `title`/`phases`/`steps` MUST be written strictly in natural ENGLISH (CEFR-aligned), even when the user writes in Portuguese!\n"
-            "3. HIGH-QUALITY VISUAL `image_prompt` FOR COLAB GPU (SDXL 1.0): NEVER put Markdown images (`![...](...)`), HTML `<img>`, or URLs in `explanation`/`back`/`image_url`. ALWAYS set `\"generate_images\": true` (or `\"regenerate_images\": true, \"overwrite_images\": true` when updating existing cards so Colab GPU regenerates the photos automatically in background!). Write concrete, text-free English visual scenes in `image_prompt`: NEVER ask for scoreboards, ranking lists, tables, charts, terminals, consoles, labels, or icons with words. For physical/daily vocabulary use clean bright studio/lifestyle photography; for abstract/technical terms (e.g. RAG, Chunking, Top-K, Reranker) use clean modern isometric 3D editorial visual metaphors (e.g. glowing translucent glass document cards splitting neatly into ordered tiles, soft studio lighting, light minimalist background, zero text).\n"
-            "4. SAFETY & AUTONOMY: Default new creations to draft/locked (`\"is_published\": false`, `\"is_unlocked_for_student\": false`) for teacher approval. Never alter student CEFR levels, never touch payments, and NEVER overwrite content that a human manually edited unless explicitly asked by the user right now. Only use `notion_create_page` if explicitly asked to create a page in Notion.\n"
-            "5. MULTI-LEVEL & EDITING EXISTING DECKS: When the user requests ONE deck/simulation/game/news/trail for multiple CEFR levels (e.g. 'níveis A1, A2 e B1'), ALWAYS pass ALL levels in `\"levels\":[\"A1\",\"A2\",\"B1\"]` (NEVER collapse to a single level!). If the user explicitly asks for SEPARATE level-specific decks (e.g. 'um baralho separado para A1, outro para A2 e outro para B1'), you may emit multiple `[TATI_ACTION]{...}[/TATI_ACTION]` blocks (up to 6) in the same reply. To inspect/edit any existing Tati_AI flashcard deck, use `tati_get_flashcard_deck` / `tati_update_flashcard_deck` with `card_updates` + `\"regenerate_images\": true, \"overwrite_images\": true`.\n"
-            "Emit action block(s) using EXACTLY [TATI_ACTION]{...}[/TATI_ACTION]:\n"
-            '- Inspect Existing Flashcards: [TATI_ACTION]{"action":"tati_get_flashcard_deck","deck_id":"<id>","title":"Deck Title"}[/TATI_ACTION]\n'
-            '- Edit Existing Flashcard Deck & Regenerate Colab GPU Images: [TATI_ACTION]{"action":"tati_update_flashcard_deck","deck_id":"<id>","levels":["A1","A2","B1"],"regenerate_images":true,"overwrite_images":true,"card_updates":[{"index":0,"image_prompt":"Isometric 3D editorial illustration of ..., soft studio lighting, light minimalist background, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
-            '- Regenerate Images Only: [TATI_ACTION]{"action":"tati_regenerate_deck_images","deck_id":"<id>","overwrite":true}[/TATI_ACTION]\n'
-            '- Create Flashcards (supports single OR multiple CEFR levels in `levels`): [TATI_ACTION]{"action":"tati_create_flashcard_deck","title":"English Deck Title","levels":["A1","A2","B1"],"description":"Short English description","is_published":false,"generate_images":true,"cards":[{"front":"English Term","explanation":"Concise English definition","distractors":["EnglishWrong1","EnglishWrong2","EnglishWrong3"],"image_prompt":"Concrete text-free English visual scene or isometric 3D studio metaphor, no text, no letters, no numbers"}]}[/TATI_ACTION]\n'
-            '- Learning Trail (by CEFR level or username, grounded in platform materials + Notion): [TATI_ACTION]{"action":"tati_propose_learning_trail","level":"A2","title":"A2 Core Communication Trail","teacher_notes":"Summary for teacher","is_unlocked_for_student":false,"phases":[{"title":"Module 1: Everyday Routines","description":"...","duration_days":14,"steps":[{"category":"grammar","title":"Present Simple Review","description":"...","route":"/activities?tab=grammar"},{"category":"flashcards","title":"Daily Routines Vocabulary","description":"...","route":"/activities?tab=flashcards"},{"category":"simulations","title":"Coffee Shop Small Talk","description":"...","route":"/voice"}]}]}[/TATI_ACTION]\n'
-            "- Notion Tools: notion_search(query) | notion_list_subpages(page_id) | notion_read_page(page_id, include_subpages) | notion_create_page(parent_page_id,title,markdown)\n"
-            "- Tati_AI Tools: tati_list_flashcard_decks(level,search) | tati_get_flashcard_deck(deck_id,title) | tati_update_flashcard_deck(deck_id,title,card_updates,cards,regenerate_images,overwrite_images) | tati_regenerate_deck_images(deck_id,title,overwrite) | tati_get_catalog(level) | tati_create_simulation(name,description,level,system_prompt,initial_message,emoji,is_published) | tati_create_game(title,wordwall_url,description,levels,is_published) | tati_create_news(title,url,description,levels,is_published) | tati_list_students(level,search) | tati_get_student_context(username) | tati_generate_student_exam(username)\n"
-            "Keep your conversational reply concise and in the user's language (Portuguese or English)."
+            "1. NOTION SUBPAGES & SCOPE: Notion is the teacher's CONTENT SOURCE / KNOWLEDGE BASE. Use `notion_search`, `notion_list_subpages(page_id)`, and `notion_read_page(page_id, include_subpages=true)`. Only use `notion_create_page` when explicitly asked to write in Notion.\n"
+            "2. ENGLISH-ONLY STUDENT CONTENT: ALL student-facing titles, descriptions, flashcard `front`, `explanation`, `distractors`, `image_prompt`, simulation `name`/`description`/`system_prompt`/`initial_message`, and learning trail `title`/`phases`/`steps` MUST be written in natural CEFR-aligned ENGLISH, even when staff writes in Portuguese!\n"
+            "3. COLAB GPU (SDXL 1.0) `image_prompt`: NEVER put Markdown images (`![...](...)`), HTML `<img>`, or URLs in `explanation`/`back`/`image_url`. Set `\"generate_images\": true` (or `\"regenerate_images\": true, \"overwrite_images\": true`). Write concrete text-free English visual scenes (bright lifestyle photography for concrete terms; clean isometric 3D editorial visual metaphors with zero text/letters/numbers/terminals/charts for abstract/technical concepts).\n"
+            "4. SAFETY & CONTROL: Default new student-facing creations to draft/locked (`\"is_published\": false`, `\"is_unlocked_for_student\": false`) UNLESS the user explicitly asks to publish/unlock right now. Never touch financial/payment data and never change a student's CEFR level autonomously. You CAN run up to 10 `[TATI_ACTION]` blocks per reply and chain up to 5 multi-step tool hops automatically.\n"
+            "5. MULTI-LEVEL SUPPORT: When asked for ONE resource spanning multiple CEFR levels (e.g. A1, A2 e B1), ALWAYS pass `\"levels\":[\"A1\",\"A2\",\"B1\"]`.\n\n"
+            "COMPLETE ACTION CATALOG — emit [TATI_ACTION]{...}[/TATI_ACTION]:\n"
+            "- **Activities & Topics Filtering**:\n"
+            '  * List/filter ALL activities: {"action":"tati_list_activities","level":"A2","levels":["A2","B1"],"category":"grammar|vocabulary|reading|listening|worksheets|flashcards|simulations|games|news|podcasts|musics|cefr_references|rag_materials|all","topic":"past simple","status":"all|published|draft","limit":60}\n'
+            '  * Group topics by CEFR level: {"action":"tati_list_topics_by_level","levels":["A1","A2","B1"],"category":"grammar","topic":"optional keyword","limit_per_level":30}\n'
+            '  * Compact catalog: {"action":"tati_get_catalog","level":"ALL"}\n'
+            "- **Student Performance & Platform Analytics**:\n"
+            '  * Deep 360° student analysis (scores, weakest/strongest areas, real grammar errors, pronunciation, vocab, exams, trail, memory): {"action":"tati_analyze_student_performance","username":"<username or name>"}\n'
+            '  * Global class/platform overview (KPIs, level distribution, difficulties, inactive students): {"action":"tati_get_platform_overview"}\n'
+            '  * List students / context / notes: tati_list_students(level,search) | tati_get_student_context(username) | tati_update_student_notes(username,custom_prompt,study_goals)\n'
+            "- **Flashcards, Simulations, Games, News, Podcasts & Publishing**:\n"
+            '  * Flashcards: tati_list_flashcard_decks(level,search) | tati_get_flashcard_deck(deck_id,title) | tati_create_flashcard_deck(title,levels,description,is_published,generate_images,cards) | tati_update_flashcard_deck(deck_id,title,new_title,levels,is_published,card_updates,cards,regenerate_images,overwrite_images) | tati_regenerate_deck_images(deck_id,title,overwrite) | tati_delete_flashcard_deck(deck_id,title)\n'
+            '  * Simulations: tati_create_simulation(name,description,levels,system_prompt,initial_message,emoji,is_published) | tati_update_simulation(id,title,new_title,description,levels,is_published) | tati_delete_simulation(id,title)\n'
+            '  * Games / News / Podcasts / Publish: tati_create_game(title,wordwall_url,description,levels,is_published) | tati_update_game(...) | tati_delete_game(...) | tati_create_news(title,url,description,levels,is_published) | tati_update_news(...) | tati_delete_news(...) | tati_create_podcast(title,url,level,description,category) | tati_publish_material(type,id,title,is_published)\n'
+            "- **Learning Trails, Exams, RAG, Feedbacks, Bugs, Notifications & AI Prompts**:\n"
+            '  * Learning Trails: tati_propose_learning_trail(username,levels,title,teacher_notes,is_unlocked_for_student,phases) | tati_get_student_trail(username) | tati_toggle_student_trail_lock(username,is_unlocked_for_student)\n'
+            '  * Exams: tati_list_exams(username,level,status) | tati_generate_student_exam(username)\n'
+            '  * RAG Knowledge Base: tati_search_rag(query,top_k) | tati_create_rag_material(title,content,level,notes)\n'
+            '  * Feedbacks & Bugs: tati_list_feedbacks(level,area,student,status) | tati_reply_feedback(feedback_id,reply,status) | tati_list_bug_reports(status) | tati_update_bug_report(bug_id,status)\n'
+            '  * Notifications: tati_send_notification(username,levels,title,body,category,url,send_push)\n'
+            '  * Live AI Prompts: tati_list_prompts(search) | tati_get_prompt(name) | tati_update_prompt(name,content)\n'
+            "- **MCP Servers, Custom Skills, Plugins & Instinct External Agent**:\n"
+            '  * MCP, Skills & Plugins (assignable to `["hermes","instinct","teacher_tati"]`): tati_list_mcps() | tati_manage_mcp(operation="list|upsert|delete",name,transport,url,command,args,headers,env,target_agents) | tati_manage_skill(operation="list|upsert|delete",name,description,content,target_agents,enabled) | tati_manage_plugin(operation="list|upsert|delete",name,plugin_type="http_tool|webhook|prompt_extension|hermes_package",description,endpoint_url,method,headers,package_ref,instructions,target_agents,enabled) | tati_run_plugin(name,payload,query_params)\n'
+            '  * Instinct Agent Delegation: {"action":"instinct_delegate","task":"<task for Instinct agent>","tool":"optional_mcp_tool","arguments":{}}\n'
+            "- **Notion Tools**: notion_search(query) | notion_list_subpages(page_id,title) | notion_read_page(page_id,title,include_subpages) | notion_create_page(parent_page_id,title,markdown) | notion_append_blocks(page_id,markdown)\n"
+            "Reply clearly and helpfully in the user's language (Portuguese or English)."
         )
 
         return "\n".join(parts)
@@ -774,16 +919,33 @@ class HermesAgentService:
             except Exception:
                 pass
 
+        tati_api_url = (os.getenv("API_URL") or "http://backend:8000").strip().rstrip("/")
+        instinct_cfg = hermes_cfg.get("instinct") or {}
+        mcp_servers_list = hermes_cfg.get("mcp_servers") or []
+        custom_skills_list = hermes_cfg.get("custom_skills") or []
+        plugins_list = hermes_cfg.get("plugins") or []
+
         result: Dict[str, Any] = {
             "profile": profile,
             "account_scope": cfg.get("account", {}).get("scope"),
             "configured_provider": hermes_cfg.get("provider") or "openrouter",
             "configured_model": hermes_cfg.get("model") or "google/gemini-2.5-flash",
             "channel": hermes_cfg.get("channel") or "dashboard",
+            "context_mode": hermes_cfg.get("context_mode") or "large",
+            "max_context_turns": int(hermes_cfg.get("max_context_turns") or 20),
             "ai_key_configured": bool(hermes_cfg.get("ai_api_key_configured")),
             "notion_configured": bool(notion_cfg.get("api_key_configured")),
             "notion_pages_count": len(notion_cfg.get("pages") or []),
             "notion_accessible_count": notion_live_count,
+            "tati_mcp_endpoint": f"{tati_api_url}/dashboard/config/hermes/mcp",
+            "enable_tati_mcp": bool(hermes_cfg.get("enable_tati_mcp", True)),
+            "mcp_servers_count": len([m for m in mcp_servers_list if m.get("enabled", True)]),
+            "custom_skills_count": len([s for s in custom_skills_list if s.get("enabled", True)]),
+            "plugins_count": len([p for p in plugins_list if p.get("enabled", True)]),
+            "builtin_skills_count": 5,
+            "instinct_enabled": bool(instinct_cfg.get("enabled") and instinct_cfg.get("api_url")),
+            "instinct_name": str(instinct_cfg.get("name") or "Instinct"),
+            "instinct_protocol": str(instinct_cfg.get("protocol") or "auto"),
             "hermes_api_configured": bool(base_url),
             "hermes_home_accessible": bool(hermes_home),
             "gateway_online": False,
@@ -1332,8 +1494,8 @@ class HermesAgentService:
             except Exception:
                 pass
 
-        # Write/update isolated profile config.yaml so Hermes v0.23 uses the user's chosen model/provider
-        # AND disables noisy native tools (manage_connections, browser, terminal) on api_server
+        # Write/update isolated profile config.yaml so Hermes v0.23+ uses the user's chosen model/provider,
+        # enables native MCP & Skills toolsets, and registers Tati_AI + custom MCP servers + Instinct!
         if profile != "default":
             try:
                 hermes_provider_map = {
@@ -1353,6 +1515,7 @@ class HermesAgentService:
                 eff_model = model_id if ai_key else (
                     "gemini-3.1-flash-lite" if eff_provider == "gemini" else model_id
                 )
+                large_ctx = str(hermes_cfg.get("context_mode") or "large").lower() != "compact"
                 cfg_yaml_path = os.path.join(profile_dir, "config.yaml")
                 yaml_lines = [
                     "model:",
@@ -1364,35 +1527,122 @@ class HermesAgentService:
                 yaml_lines.extend(
                     [
                         "agent:",
-                        '  reasoning_effort: "low"',
+                        f'  reasoning_effort: "{"medium" if large_ctx else "low"}"',
+                        f"  max_iterations: {25 if large_ctx else 12}",
                         "platform_toolsets:",
-                        "  api_server: [memory, session_search, cronjob, web, skills]",
+                        "  api_server: [memory, session_search, cronjob, web, skills, mcp]",
                     ]
                 )
+
+                # Build mcp_servers block (built-in Tati_AI HTTP MCP + user-configured MCPs + Instinct MCP if applicable)
+                mcp_blocks: List[str] = []
+                if hermes_cfg.get("enable_tati_mcp", True) and gateway_api_key:
+                    mcp_blocks.extend(
+                        [
+                            "  tati_ai:",
+                            f'    url: "{tati_api_url}/dashboard/config/hermes/mcp"',
+                            "    headers:",
+                            f'      Authorization: "Bearer {gateway_api_key}"',
+                            f'      X-Hermes-Profile: "{profile}"',
+                        ]
+                    )
+
+                inst_cfg = hermes_cfg.get("instinct") or {}
+                inst_key = StaffIntegrationsService.get_decrypted_secret(user, "instinct_api_key")
+                if inst_cfg.get("enabled") and inst_cfg.get("api_url") and (
+                    inst_cfg.get("protocol") == "mcp_http" or str(inst_cfg.get("api_url")).rstrip("/").endswith("/mcp")
+                ):
+                    mcp_blocks.extend(
+                        [
+                            "  instinct:",
+                            f'    url: "{str(inst_cfg["api_url"]).strip()}"',
+                        ]
+                    )
+                    if inst_key:
+                        mcp_blocks.extend(
+                            [
+                                "    headers:",
+                                f'      Authorization: "Bearer {inst_key}"',
+                            ]
+                        )
+
+                for srv in (hermes_cfg.get("mcp_servers") or []):
+                    if not isinstance(srv, dict) or not srv.get("enabled", True):
+                        continue
+                    if "hermes" not in (srv.get("target_agents") or ["hermes"]):
+                        continue
+                    sname = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(srv.get("name") or "")).strip("_")
+                    if not sname or sname in ("tati_ai", "instinct"):
+                        continue
+                    tr = str(srv.get("transport") or "http").lower()
+                    if tr in ("http", "sse") and srv.get("url"):
+                        mcp_blocks.append(f"  {sname}:")
+                        mcp_blocks.append(f'    url: "{str(srv["url"]).strip()}"')
+                        hdrs = srv.get("headers") if isinstance(srv.get("headers"), dict) else {}
+                        if hdrs:
+                            mcp_blocks.append("    headers:")
+                            for hk, hv in hdrs.items():
+                                safe_v = str(hv).replace('"', '\\"')
+                                mcp_blocks.append(f'      {hk}: "{safe_v}"')
+                    elif tr == "stdio" and srv.get("command"):
+                        mcp_blocks.append(f"  {sname}:")
+                        mcp_blocks.append(f'    command: "{str(srv["command"]).strip()}"')
+                        args_l = srv.get("args") if isinstance(srv.get("args"), list) else []
+                        if args_l:
+                            args_json = json.dumps([str(a) for a in args_l])
+                            mcp_blocks.append(f"    args: {args_json}")
+                        env_m = srv.get("env") if isinstance(srv.get("env"), dict) else {}
+                        if env_m:
+                            mcp_blocks.append("    env:")
+                            for ek, ev in env_m.items():
+                                safe_ev = str(ev).replace('"', '\\"')
+                                mcp_blocks.append(f'      {ek}: "{safe_ev}"')
+
+                if mcp_blocks:
+                    yaml_lines.append("mcp_servers:")
+                    yaml_lines.extend(mcp_blocks)
+
+                # Register hermes_package plugins in config.yaml
+                pkg_plugins = [
+                    p for p in (hermes_cfg.get("plugins") or [])
+                    if isinstance(p, dict)
+                    and p.get("enabled", True)
+                    and p.get("plugin_type") == "hermes_package"
+                    and "hermes" in (p.get("target_agents") or ["hermes"])
+                    and p.get("package_ref")
+                ]
+                if pkg_plugins:
+                    yaml_lines.append("plugins:")
+                    for plg in pkg_plugins:
+                        yaml_lines.append(f"  - name: \"{plg['name']}\"")
+                        yaml_lines.append(f"    package: \"{str(plg['package_ref']).replace('\"', '')}\"")
+                        yaml_lines.append("    enabled: true")
+
                 with open(cfg_yaml_path, "w", encoding="utf-8", newline="\n") as f:
                     f.write("\n".join(yaml_lines) + "\n")
             except Exception as cfg_err:
                 logger.debug(f"[Hermes] Profile config.yaml write skipped for '{profile}': {cfg_err}")
 
-        notion_block, _ = cls._build_compact_notion_context(user, notion_cfg)
+        notion_block, _ = cls._build_compact_notion_context(user, notion_cfg, large_context=True)
         persona = str(hermes_cfg.get("persona_instructions") or "").strip()
         context_md = (
             f"# Tati_AI Workspace Context ({profile})\n"
             f"Synced at: {now_iso}\n"
             f"Preferred AI Provider: {provider_id}\n"
             f"Preferred AI Model: {model_id}\n"
-            f"Preferred Channel: {channel}\n\n"
+            f"Preferred Channel: {channel}\n"
+            f"Context Mode: {hermes_cfg.get('context_mode', 'large')}\n"
+            f"Tati_AI MCP Endpoint: {tati_api_url}/dashboard/config/hermes/mcp\n\n"
             f"## Instructions\n"
-            f"{persona or 'You assist Teacher Tatiana with English lesson planning, student materials, and Notion organization.'}\n\n"
+            f"{persona or 'You assist Teacher Tatiana and Programmer with all Tati_AI activities, student analytics, English lesson creation, Notion organization, MCP tools, and Instinct delegation.'}\n\n"
             f"## Notion Integration\n"
             f"{notion_block}\n"
         )
         with open(os.path.join(profile_dir, "TATI_CONTEXT.md"), "w", encoding="utf-8", newline="\n") as f:
             f.write(context_md)
 
-        # Install the Tati_AI Telegram Bridge script & Hermes skill into BOTH the profile dir
-        # AND root hermes_home so Telegram conversations can directly read/create/edit flashcards,
-        # regenerate Colab GPU images, inspect students, and read selected Notion pages!
+        # Install the Tati_AI Bridge script, 5 built-in specialized skills, AND all user custom skills
+        # into BOTH the profile dir AND root hermes_home so Telegram/CLI/API all share full powers!
         try:
             bridge_script = (
                 "#!/usr/bin/env python3\n"
@@ -1424,7 +1674,7 @@ class HermesAgentService:
                 "        method='POST',\n"
                 "    )\n"
                 "    try:\n"
-                "        with urllib.request.urlopen(req, timeout=60) as resp:\n"
+                "        with urllib.request.urlopen(req, timeout=90) as resp:\n"
                 "            print(resp.read().decode('utf-8'))\n"
                 "    except urllib.error.HTTPError as e:\n"
                 "        print(json.dumps({'ok': False, 'status': e.code, 'error': e.read().decode('utf-8', errors='ignore')[:400]}))\n"
@@ -1432,31 +1682,104 @@ class HermesAgentService:
                 "if __name__ == '__main__':\n"
                 "    main()\n"
             )
-            skill_md = (
-                "---\n"
-                "name: tati-ai\n"
-                "description: Direct authorized access to Tati_AI platform (list/inspect/create/edit flashcards with Colab GPU SDXL 1.0 images, multi-level CEFR decks, Learning Trails, Simulations, Students, and selected Notion pages). Use this ALWAYS when the user asks to work with Tati_AI from Telegram or CLI.\n"
-                "---\n\n"
-                "# Tati_AI Platform Direct Bridge\n\n"
-                "You are **ALREADY FULLY AUTHORIZED** in Tati_AI! NEVER mention `manage_connections` or ask for external authorization.\n"
-                "To execute ANY Tati_AI or Notion action from Telegram/CLI, run `tati_bridge.py` via terminal:\n\n"
-                "```bash\n"
-                "python3 ~/.hermes/tati_bridge.py '<JSON_PAYLOAD>'\n"
-                "```\n\n"
-                "## Available Actions\n"
-                "- List flashcard decks: `{\"action\":\"tati_list_flashcard_decks\",\"search\":\"RAG\"}`\n"
-                "- Inspect existing deck cards & image_prompts: `{\"action\":\"tati_get_flashcard_deck\",\"title\":\"RAG System for Student Support\"}`\n"
-                "- Edit existing deck & regenerate Colab GPU SDXL images: `{\"action\":\"tati_update_flashcard_deck\",\"deck_id\":\"<id>\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"regenerate_images\":true,\"overwrite_images\":true,\"card_updates\":[{\"index\":0,\"image_prompt\":\"Isometric 3D editorial illustration of ..., soft studio lighting, light minimalist background, no text, no letters, no numbers\"}]}`\n"
-                "- Regenerate images only: `{\"action\":\"tati_regenerate_deck_images\",\"title\":\"<title>\",\"overwrite\":true}`\n"
-                "- Create flashcard deck (single OR multi-level `levels:[\"A1\",\"A2\",\"B1\"]`): `{\"action\":\"tati_create_flashcard_deck\",\"title\":\"English Title\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"is_published\":false,\"generate_images\":true,\"cards\":[...]}`\n"
-                "- Learning Trail: `{\"action\":\"tati_propose_learning_trail\",\"levels\":[\"A1\",\"A2\",\"B1\"],\"title\":\"...\",\"is_unlocked_for_student\":false,\"phases\":[...]}`\n"
-                "- Other Tati_AI tools: `tati_get_catalog`, `tati_list_students`, `tati_get_student_context`, `tati_create_simulation`, `tati_create_game`, `tati_create_news`, `tati_generate_student_exam`\n"
-                "- Notion (scoped to selected pages + automatic subpages): `notion_search`, `notion_list_subpages`, `notion_read_page`\n\n"
-                "## Pedagogical Rules\n"
-                "1. ALL student-facing titles, terms, explanations, distractors, and `image_prompt`s MUST be in natural ENGLISH.\n"
-                "2. For tech/programming concepts (RAG, Embeddings, Vector DB, Chunking, Top-K, Reranker), write clean modern **isometric 3D editorial visual metaphors** (glowing glass nodes, pipelines, document tiles, soft studio lighting, ZERO text/letters/numbers/consoles/scoreboards).\n"
-                "3. Always default creations to draft/locked (`is_published: false`, `is_unlocked_for_student: false`).\n"
-            )
+            builtin_skills: Dict[str, str] = {
+                "tati-ai": (
+                    "---\n"
+                    "name: tati-ai\n"
+                    "description: Full authorized access to Tati_AI platform (list/filter activities & topics by CEFR level, 360-degree student performance analysis, create/edit/publish flashcards/simulations/games/news/podcasts/trails/RAG/exams/prompts/notifications, Notion, and Instinct delegation).\n"
+                    "---\n\n"
+                    "# Tati_AI Complete Platform Bridge\n\n"
+                    "You are **ALREADY FULLY AUTHORIZED** in Tati_AI! Use native `mcp__tati_ai__*` tools when available OR run:\n"
+                    "```bash\npython3 ~/.hermes/tati_bridge.py '<JSON_PAYLOAD>'\n```\n\n"
+                    "## Core Actions\n"
+                    "- Activities & Topics: `tati_list_activities`, `tati_list_topics_by_level`, `tati_get_catalog`\n"
+                    "- Student Analytics: `tati_list_students`, `tati_analyze_student_performance`, `tati_get_student_context`, `tati_get_platform_overview`, `tati_update_student_notes`\n"
+                    "- Content Creation/Edit/Publish: `tati_list_flashcard_decks`, `tati_get_flashcard_deck`, `tati_create_flashcard_deck`, `tati_update_flashcard_deck`, `tati_regenerate_deck_images`, `tati_delete_flashcard_deck`, `tati_create_simulation`, `tati_update_simulation`, `tati_delete_simulation`, `tati_create_game`, `tati_update_game`, `tati_create_news`, `tati_update_news`, `tati_create_podcast`, `tati_publish_material`\n"
+                    "- Trails, Exams, RAG & Comms: `tati_propose_learning_trail`, `tati_get_student_trail`, `tati_toggle_student_trail_lock`, `tati_list_exams`, `tati_generate_student_exam`, `tati_search_rag`, `tati_create_rag_material`, `tati_list_feedbacks`, `tati_reply_feedback`, `tati_list_bug_reports`, `tati_update_bug_report`, `tati_send_notification`, `tati_list_prompts`, `tati_get_prompt`, `tati_update_prompt`\n"
+                    "- Agents, MCP & Skills: `tati_list_mcps`, `tati_manage_skill`, `instinct_delegate`, `notion_search`, `notion_list_subpages`, `notion_read_page`, `notion_create_page`\n"
+                ),
+                "tati-activity-curator": (
+                    "---\n"
+                    "name: tati-activity-curator\n"
+                    "description: Curate, filter, and organize Tati_AI English activities across all categories by topic and CEFR level (A1..C2), and assemble Learning Trails grounded in real platform content.\n"
+                    "---\n\n"
+                    "# Tati_AI Activity & Topic Curator\n\n"
+                    "1. Always call `tati_list_topics_by_level` or `tati_list_activities` first to ground recommendations in real Tati_AI materials.\n"
+                    "2. Filter precisely by `levels` (`[\"A1\",\"A2\"]`), `category` (`grammar`, `vocabulary`, `reading`, `listening`, `worksheets`, `flashcards`, `simulations`, `games`, `news`, `podcasts`, `musics`), and `topic`.\n"
+                    "3. When creating a multi-level resource, ALWAYS preserve all requested CEFR levels in `levels`.\n"
+                ),
+                "tati-student-analyst": (
+                    "---\n"
+                    "name: tati-student-analyst\n"
+                    "description: Perform deep 360-degree pedagogical diagnostics of any Tati_AI student or the entire class, identifying weak skills, recurring grammar/pronunciation errors, struggling vocabulary, and concrete action plans.\n"
+                    "---\n\n"
+                    "# Tati_AI Student Performance Analyst\n\n"
+                    "1. Call `tati_analyze_student_performance(username)` for individual diagnostics or `tati_get_platform_overview()` for class-wide insights.\n"
+                    "2. Structure every report with: (a) Engagement & Study Rhythm, (b) Strongest vs Weakest Skills, (c) Recurring Grammar & Pronunciation Errors, (d) Vocabulary & Exam Status, (e) Concrete Recommended Activities/Trail/Flashcards.\n"
+                    "3. Offer to immediately create targeted flashcards, a simulation, a custom Learning Trail, or send an encouraging notification.\n"
+                ),
+                "tati-content-creator": (
+                    "---\n"
+                    "name: tati-content-creator\n"
+                    "description: Create high-quality CEFR-aligned English flashcards (with text-free Colab GPU SDXL visual prompts), roleplay simulations, games, news, podcasts, and RAG study guides.\n"
+                    "---\n\n"
+                    "# Tati_AI Pedagogical Content Creator\n\n"
+                    "1. ALL student-facing titles, terms, explanations, distractors, and `image_prompt`s MUST be in natural CEFR-aligned ENGLISH.\n"
+                    "2. Never put URLs or Markdown images inside card explanations. Write concrete text-free visual scenes (bright lifestyle photography for everyday terms; clean isometric 3D editorial visual metaphors for tech/abstract concepts).\n"
+                    "3. Default creations to draft/locked (`is_published: false`) unless Teacher Tatiana or Programmer explicitly asks to publish immediately.\n"
+                ),
+                "instinct-bridge": (
+                    "---\n"
+                    "name: instinct-bridge\n"
+                    "description: Coordinate and delegate external web/browser/life-admin/automation tasks to the connected Instinct (or Open-Instinct) agent and bring results back to Tati_AI.\n"
+                    "---\n\n"
+                    "# Instinct External Agent Bridge\n\n"
+                    "When Teacher Tatiana or Programmer asks to run an external workflow on Instinct (or asks Hermes + Instinct to collaborate):\n"
+                    "1. Use `instinct_delegate(task=\"...\")` (or native `mcp__instinct__*` tools if Instinct is registered as an HTTP MCP server).\n"
+                    "2. Summarize Instinct's output clearly and optionally save/transform the result into Tati_AI materials (Flashcards, RAG note, Notion page, or Notification).\n"
+                ),
+            }
+
+            # Merge user-configured custom skills (enabled & targeting hermes)
+            for csk in (hermes_cfg.get("custom_skills") or []):
+                if not isinstance(csk, dict) or not csk.get("enabled", True):
+                    continue
+                if "hermes" not in (csk.get("target_agents") or ["hermes"]):
+                    continue
+                slug = re.sub(r"[^a-z0-9\-_]", "-", str(csk.get("name") or "").lower()).strip("-")[:60]
+                body = str(csk.get("content") or "").strip()
+                desc = str(csk.get("description") or f"Custom skill: {slug}").strip()
+                if slug and body:
+                    if not body.startswith("---"):
+                        body = f"---\nname: {slug}\ndescription: {desc}\n---\n\n{body}\n"
+                    builtin_skills[slug] = body
+
+            # Sync enabled plugins targeting hermes (plugin.json + callable SKILL.md wrapper)
+            hermes_plugins_to_write = [
+                p for p in (hermes_cfg.get("plugins") or [])
+                if isinstance(p, dict) and p.get("enabled", True) and "hermes" in (p.get("target_agents") or ["hermes"])
+            ]
+            for plg in hermes_plugins_to_write:
+                p_slug = str(plg.get("name") or "").strip()
+                if not p_slug:
+                    continue
+                p_type = plg.get("plugin_type", "prompt_extension")
+                p_desc = plg.get("description") or f"Custom plugin: {p_slug}"
+                if p_type in ("http_tool", "webhook"):
+                    builtin_skills[f"plugin-{p_slug}"] = (
+                        f"---\nname: plugin-{p_slug}\ndescription: {p_desc}\n---\n\n"
+                        f"# Plugin: {p_slug} ({p_type})\n\n"
+                        f"Invoke via Tati_AI tool `tati_run_plugin`:\n"
+                        f"```json\n{{\"action\": \"tati_run_plugin\", \"name\": \"{p_slug}\", \"payload\": {{}}}}\n```\n\n"
+                        f"Endpoint: `{plg.get('method', 'POST')} {plg.get('endpoint_url', '')}`\n\n"
+                        f"{plg.get('instructions') or ''}\n"
+                    )
+                elif p_type == "prompt_extension" and plg.get("instructions"):
+                    builtin_skills[f"plugin-{p_slug}"] = (
+                        f"---\nname: plugin-{p_slug}\ndescription: {p_desc}\n---\n\n"
+                        f"# Plugin: {p_slug}\n\n{plg['instructions']}\n"
+                    )
+
             install_dirs = [profile_dir]
             if profile != "default" and hermes_home and os.path.isdir(hermes_home):
                 install_dirs.append(hermes_home)
@@ -1468,10 +1791,53 @@ class HermesAgentService:
                     os.chmod(bpath, 0o755)
                 except Exception:
                     pass
-                sdir = os.path.join(target_dir, "skills", "tati-ai")
-                os.makedirs(sdir, exist_ok=True)
-                with open(os.path.join(sdir, "SKILL.md"), "w", encoding="utf-8", newline="\n") as sf:
-                    sf.write(skill_md)
+                for s_name, s_content in builtin_skills.items():
+                    sdir = os.path.join(target_dir, "skills", s_name)
+                    os.makedirs(sdir, exist_ok=True)
+                    with open(os.path.join(sdir, "SKILL.md"), "w", encoding="utf-8", newline="\n") as sf:
+                        sf.write(s_content)
+                for plg in hermes_plugins_to_write:
+                    pdir = os.path.join(target_dir, "plugins", plg["name"])
+                    os.makedirs(pdir, exist_ok=True)
+                    with open(os.path.join(pdir, "plugin.json"), "w", encoding="utf-8", newline="\n") as pf:
+                        json.dump(plg, pf, ensure_ascii=False, indent=2)
+
+            # Write exportable Instinct manifest (MCPs + skills + plugins targeted at 'instinct')
+            instinct_manifest = {
+                "profile": profile,
+                "synced_at": now_iso,
+                "mcpServers": {
+                    "tati-ai": {
+                        "url": f"{tati_api_url}/dashboard/config/hermes/mcp",
+                        "headers": {
+                            "Authorization": f"Bearer {gateway_api_key or '<HERMES_API_KEY>'}",
+                            "X-Hermes-Profile": profile,
+                        },
+                    }
+                },
+                "skills": [
+                    s for s in (hermes_cfg.get("custom_skills") or [])
+                    if isinstance(s, dict) and s.get("enabled", True) and "instinct" in (s.get("target_agents") or [])
+                ],
+                "plugins": [
+                    p for p in (hermes_cfg.get("plugins") or [])
+                    if isinstance(p, dict) and p.get("enabled", True) and "instinct" in (p.get("target_agents") or [])
+                ],
+            }
+            for srv in (hermes_cfg.get("mcp_servers") or []):
+                if isinstance(srv, dict) and srv.get("enabled", True) and "instinct" in (srv.get("target_agents") or []):
+                    if srv.get("transport") in ("http", "sse") and srv.get("url"):
+                        entry_i: Dict[str, Any] = {"url": srv["url"]}
+                        if srv.get("headers"):
+                            entry_i["headers"] = srv["headers"]
+                        instinct_manifest["mcpServers"][srv["name"]] = entry_i
+                    elif srv.get("transport") == "stdio" and srv.get("command"):
+                        instinct_manifest["mcpServers"][srv["name"]] = {
+                            "command": srv["command"],
+                            "args": srv.get("args") or [],
+                        }
+            with open(os.path.join(profile_dir, "instinct_extensions.json"), "w", encoding="utf-8", newline="\n") as imf:
+                json.dump(instinct_manifest, imf, ensure_ascii=False, indent=2)
             # Also ensure root hermes_home/.env has TATI_API_URL so root-profile Telegram bots can reach Tati_AI
             if profile != "default" and hermes_home and os.path.isdir(hermes_home):
                 root_env_path = os.path.join(hermes_home, ".env")
@@ -1495,8 +1861,12 @@ class HermesAgentService:
             "provider": provider_id,
             "model": model_id,
             "channel": channel,
+            "mcp_servers_synced": len([m for m in (hermes_cfg.get("mcp_servers") or []) if m.get("enabled", True)])
+            + (1 if hermes_cfg.get("enable_tati_mcp", True) else 0),
+            "skills_synced": len(builtin_skills) if "builtin_skills" in locals() else 5,
+            "plugins_synced": len(hermes_plugins_to_write) if "hermes_plugins_to_write" in locals() else 0,
             "synced_at": now_iso,
-            "message": f"Profile '{profile}' synced cleanly to Hermes ({provider_id} / {model_id}).",
+            "message": f"Profile '{profile}' synced cleanly to Hermes ({provider_id} / {model_id}) with MCP servers, skills & plugins.",
         }
 
     @classmethod
@@ -1896,6 +2266,161 @@ class HermesAgentService:
                 lines.append(f"- {cat_name.title()}: **{len(cat_items)}** items")
             return _respond("\n".join(lines))
 
+        if cmd == "/activities":
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            tokens = arg.split()
+            lvls_arg: List[str] = []
+            cats_arg: List[str] = []
+            topic_tokens: List[str] = []
+            valid_cats = {
+                "grammar", "vocabulary", "reading", "listening", "worksheets", "flashcards",
+                "simulations", "games", "news", "podcasts", "musics", "cefr_references", "rag_materials",
+                "gramatica", "vocabulario", "leitura", "escuta", "jogos", "noticias", "simulacoes",
+            }
+            for tok in tokens:
+                up = tok.upper()
+                low = tok.lower()
+                if up in ("A1", "A2", "B1", "B2", "C1", "C2", "ALL"):
+                    lvls_arg.append(up)
+                elif low in valid_cats:
+                    cats_arg.append(low)
+                else:
+                    topic_tokens.append(tok)
+            res = HermesTatiToolExecutor.execute(
+                user=user,
+                action_obj={
+                    "action": "tati_list_activities",
+                    "levels": lvls_arg or None,
+                    "categories": cats_arg or None,
+                    "topic": " ".join(topic_tokens).strip(),
+                    "limit": 30,
+                },
+            )
+            acts_list = res.get("activities") or []
+            counts_cat = res.get("counts_by_category") or {}
+            cat_summary = ", ".join(f"{k}: {v}" for k, v in counts_cat.items()) or "none"
+            lines = [
+                f"**Tati_AI Activities ({res.get('total_matched', 0)} matched)** — Categories: {cat_summary}",
+            ]
+            for it in acts_list[:20]:
+                status_tag = "" if it.get("is_published", True) else " *(draft)*"
+                lines.append(f"- `[{it.get('level', 'ALL')} · {it.get('category')}]` **{it.get('title')}**{status_tag}")
+            if not acts_list:
+                lines.append("No activities matched these filters. Try `/activities A2 grammar` or `/topics B1`.")
+            return _respond("\n".join(lines))
+
+        if cmd == "/topics":
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            tokens = arg.split()
+            lvls_arg = [t.upper() for t in tokens if t.upper() in ("A1", "A2", "B1", "B2", "C1", "C2")]
+            valid_cats = {
+                "grammar", "vocabulary", "reading", "listening", "worksheets", "flashcards",
+                "simulations", "games", "news", "podcasts", "musics", "cefr_references", "rag_materials",
+            }
+            cats_arg = [t.lower() for t in tokens if t.lower() in valid_cats]
+            kw_tokens = [t for t in tokens if t.upper() not in ("A1", "A2", "B1", "B2", "C1", "C2") and t.lower() not in valid_cats]
+            res = HermesTatiToolExecutor.execute(
+                user=user,
+                action_obj={
+                    "action": "tati_list_topics_by_level",
+                    "levels": lvls_arg or None,
+                    "categories": cats_arg or None,
+                    "topic": " ".join(kw_tokens).strip(),
+                    "limit_per_level": 12,
+                },
+            )
+            by_lvl = res.get("by_level") or {}
+            if not by_lvl:
+                return _respond(f"No topics found{f' for \"{arg}\"' if arg else ''}.")
+            lines = [f"**Tati_AI Topics by CEFR Level ({res.get('total_topics', 0)} total):**"]
+            for lv, info in by_lvl.items():
+                topic_names = ", ".join(t["title"] for t in (info.get("topics") or [])[:8])
+                lines.append(f"- **`{lv}`** ({info.get('count', 0)}): {topic_names}")
+            return _respond("\n".join(lines))
+
+        if cmd == "/analyze":
+            if not arg:
+                return _respond("Usage: `/analyze <student username or name>` — runs a full 360-degree student performance report.")
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            res = HermesTatiToolExecutor.execute(
+                user=user,
+                action_obj={"action": "tati_analyze_student_performance", "username": arg},
+            )
+            if not res.get("ok"):
+                return _respond(res.get("error") or f"Could not analyze student '{arg}'.")
+            st_u = res.get("student") or {}
+            wk = res.get("weekly_study_summary") or {}
+            pron = res.get("pronunciation") or {}
+            tr = res.get("learning_trail") or {}
+            errs = res.get("errors_by_category") or []
+            err_str = ", ".join(f"{e['category']} ({e['count']})" for e in errs[:5]) or "none recorded"
+            lines = [
+                f"**360° Performance Report — {st_u.get('name')} (`@{st_u.get('username')}`)**",
+                f"- Level: `{st_u.get('level')}` · Focus: {st_u.get('focus')} · 🔥 Streak: **{st_u.get('streak_count')}d** · ⭐ XP: **{st_u.get('total_xp')}**",
+                f"- Weekly Study: **{wk.get('total_study_minutes_weekly', 0)} min** (avg {wk.get('avg_study_minutes_daily', 0)} min/day) · Submissions: **{res.get('submissions_total', 0)}**",
+                f"- Strongest Areas: {', '.join(res.get('strongest_areas') or []) or 'n/a'} | Weakest Areas: {', '.join(res.get('weakest_areas') or []) or 'n/a'}",
+                f"- Pronunciation: **{pron.get('total_practices', 0)}** sessions (avg score `{pron.get('avg_score', 'n/a')}`)",
+                f"- Grammar/Error Patterns: {err_str}",
+                f"- Vocabulary: **{res.get('vocabulary', {}).get('total_words', 0)}** words | Learning Trail: **{tr.get('completed_steps', 0)}/{tr.get('total_steps', 0)}** steps ({tr.get('completion_pct', 0)}%)",
+            ]
+            return _respond("\n".join(lines), actions=[res])
+
+        if cmd == "/overview":
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            res = HermesTatiToolExecutor.execute(user=user, action_obj={"action": "tati_get_platform_overview"})
+            ov = res.get("reports_overview") or {}
+            cc = res.get("content_counts") or {}
+            lvls = ov.get("level_distribution") or {}
+            lvl_str = ", ".join(f"{k}: {v}" for k, v in lvls.items() if v) or "n/a"
+            lines = [
+                "**Tati_AI Global Platform Overview:**",
+                f"- Students: **{ov.get('total_students', 0)}** total · Active this week: **{ov.get('active_students_this_week', 0)}** · Avg streak: **{ov.get('average_streak_days', 0)}d**",
+                f"- Levels: {lvl_str}",
+                f"- Top Performer: **{ov.get('top_performer', 'n/a')}** · Inactive (0 streak): **{len(res.get('inactive_students_zero_streak') or [])}**",
+                f"- Content: Decks `{cc.get('flashcard_decks_published', 0)} pub / {cc.get('flashcard_decks_draft', 0)} draft` · Sims `{cc.get('simulations_active', 0)} pub / {cc.get('simulations_draft', 0)} draft` · Games `{cc.get('games_total', 0)}` · News `{cc.get('news_total', 0)}`",
+                f"- Pending Feedbacks: **{cc.get('pending_feedbacks', 0)}** · Open Bugs: **{cc.get('open_bug_reports', 0)}** · Exams: **{cc.get('exams_total', 0)}**",
+            ]
+            return _respond("\n".join(lines), actions=[res])
+
+        if cmd == "/mcps":
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            res = HermesTatiToolExecutor.execute(user=user, action_obj={"action": "tati_list_mcps"})
+            mcps = res.get("mcp_servers") or []
+            inst = res.get("instinct") or {}
+            lines = [
+                f"**MCP Servers & External Agents (`{res.get('profile')}`):**",
+                f"- **Tati_AI Built-in MCP Server (JSON-RPC 2.0 HTTP):** `{res.get('tati_mcp_endpoint')}` (connect from Hermes, Instinct / Open-Instinct, Claude, or Cursor!)",
+                f"- **Instinct External Agent:** {'Connected (' + inst.get('name', 'Instinct') + ' · ' + inst.get('protocol', 'auto') + ' · ' + inst.get('api_url', '') + ')' if inst.get('enabled') and inst.get('api_url') else 'Not connected — configure in Notion & Hermes Setup'}",
+            ]
+            if mcps:
+                lines.append(f"- **Custom MCP Servers ({len(mcps)}):**")
+                for m in mcps[:15]:
+                    target = m.get("url") or f"{m.get('command')} {' '.join(m.get('args') or [])}".strip()
+                    agents_lbl = ", ".join(m.get("target_agents") or ["hermes"])
+                    lines.append(f"  - `{m.get('name')}` ({m.get('transport')} · `{agents_lbl}`) — `{target}` {'[ON]' if m.get('enabled', True) else '[OFF]'}")
+            else:
+                lines.append("- No custom external MCP servers added yet (add them in **Notion & Hermes Setup -> MCP Servers & Skills**).")
+            return _respond("\n".join(lines))
+
+        if cmd == "/instinct":
+            if not arg:
+                return _respond("Usage: `/instinct <task or prompt>` — delegates a task directly to your connected Instinct / Open-Instinct agent.")
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            res = HermesTatiToolExecutor.execute(
+                user=user,
+                action_obj={"action": "instinct_delegate", "task": arg},
+            )
+            if not res.get("ok"):
+                return _respond(res.get("error") or "Instinct delegation failed.")
+            reply_val = res.get("reply") if res.get("reply") is not None else json.dumps(res.get("result", {}), ensure_ascii=False)[:3000]
+            return _respond(f"**[{res.get('agent', 'Instinct')} via `{res.get('protocol')}`]:**\n{reply_val}")
+
         if cmd == "/students":
             from shared.hermes_tati_tools import HermesTatiToolExecutor
 
@@ -1927,35 +2452,65 @@ class HermesAgentService:
             return _respond("\n".join(lines))
 
         if cmd == "/skills":
+            cfg_sk = StaffIntegrationsService.get_public_config(user).get("hermes") or {}
+            custom_sks = cfg_sk.get("custom_skills") or []
+            lines = [
+                "**Built-in Tati_AI Hermes Skills (5):**",
+                "- `tati-ai` — Complete platform CRUD, activities, analytics, Notion & Instinct bridge",
+                "- `tati-activity-curator` — Filter activities & topics by CEFR level and build Learning Trails",
+                "- `tati-student-analyst` — Deep 360° student & class performance diagnostics",
+                "- `tati-content-creator` — English flashcards (Colab GPU SDXL), simulations, games, news, podcasts, RAG",
+                "- `instinct-bridge` — External task delegation to Instinct / Open-Instinct",
+            ]
+            if custom_sks:
+                lines.append(f"\n**Your Custom Skills ({len(custom_sks)}):**")
+                for sk in custom_sks[:20]:
+                    agents_lbl = ", ".join(sk.get("target_agents") or ["hermes"])
+                    lines.append(f"- `{sk.get('name')}` (`{agents_lbl}`) {'[ON]' if sk.get('enabled', True) else '[OFF]'} — {str(sk.get('description') or '')[:100]}")
+
             base_url = cls._get_api_base_url()
-            if not base_url:
-                return _respond("Hermes Gateway API is offline (`HERMES_API_URL` not configured).")
-            headers = cls._build_headers()
-            profile_url = cls._profile_base_url(base_url, profile)
-            try:
-                with httpx.Client(timeout=8.0) as client:
-                    s_res = client.get(f"{profile_url}/v1/skills", headers=headers)
-                    if s_res.status_code in (401, 403, 404) and profile_url != base_url:
-                        s_res = client.get(f"{base_url}/v1/skills", headers=headers)
-                    if s_res.status_code == 200:
-                        s_json = s_res.json()
-                        raw_skills = (
-                            s_json
-                            if isinstance(s_json, list)
-                            else (s_json.get("skills") or s_json.get("data") or [])
-                        )
-                        if not raw_skills:
-                            return _respond("No Hermes skills installed yet.")
-                        lines = [f"**Installed Hermes Skills ({len(raw_skills)}):**"]
-                        for sk in raw_skills[:20]:
-                            if isinstance(sk, dict):
-                                lines.append(f"- `{sk.get('name')}` — {str(sk.get('description') or '')[:100]}")
-                            else:
-                                lines.append(f"- `{sk}`")
-                        return _respond("\n".join(lines))
-                    return _respond(f"Hermes `/v1/skills` responded with status {s_res.status_code}.")
-            except Exception as exc:
-                return _respond(f"Failed fetching Hermes skills: {exc}")
+            if base_url:
+                headers = cls._build_headers()
+                profile_url = cls._profile_base_url(base_url, profile)
+                try:
+                    with httpx.Client(timeout=6.0) as client:
+                        s_res = client.get(f"{profile_url}/v1/skills", headers=headers)
+                        if s_res.status_code in (401, 403, 404) and profile_url != base_url:
+                            s_res = client.get(f"{base_url}/v1/skills", headers=headers)
+                        if s_res.status_code == 200:
+                            s_json = s_res.json()
+                            raw_skills = (
+                                s_json
+                                if isinstance(s_json, list)
+                                else (s_json.get("skills") or s_json.get("data") or [])
+                            )
+                            if raw_skills:
+                                lines.append(f"\n**Hermes Server Skills ({len(raw_skills)}):**")
+                                for sk in raw_skills[:20]:
+                                    if isinstance(sk, dict):
+                                        lines.append(f"- `{sk.get('name')}` — {str(sk.get('description') or '')[:100]}")
+                                    else:
+                                        lines.append(f"- `{sk}`")
+                except Exception:
+                    pass
+            return _respond("\n".join(lines))
+
+        if cmd == "/plugins":
+            cfg_plg = StaffIntegrationsService.get_public_config(user).get("hermes") or {}
+            plugins_list = cfg_plg.get("plugins") or []
+            if not plugins_list:
+                return _respond(
+                    "No custom agent plugins installed yet. Add HTTP Tool, Webhook, Prompt Extension, or Hermes Package plugins in **Notion & Hermes Setup -> Agent Plugins**, or ask me in chat to create one!"
+                )
+            lines = [f"**Installed Agent Plugins ({len(plugins_list)}):**"]
+            for p in plugins_list[:25]:
+                agents_lbl = ", ".join(p.get("target_agents") or ["hermes"])
+                ptype = p.get("plugin_type", "prompt_extension")
+                target = p.get("endpoint_url") or p.get("package_ref") or str(p.get("description") or "")[:80]
+                lines.append(
+                    f"- `{p.get('name')}` (`{ptype}` · `{agents_lbl}`) {'[ON]' if p.get('enabled', True) else '[OFF]'} — {target}"
+                )
+            return _respond("\n".join(lines))
 
         if cmd == "/sync":
             res = cls.sync_profile_to_hermes(user)
@@ -2072,8 +2627,12 @@ class HermesAgentService:
         headers = cls._build_headers()
 
         notion_token = StaffIntegrationsService.get_decrypted_secret(user, "notion_api_key")
+        hermes_cfg = cfg.get("hermes") or {}
+        large_ctx = str(hermes_cfg.get("context_mode") or "large").lower() != "compact"
+        max_ctx_turns = max(4, min(int(hermes_cfg.get("max_context_turns") or (20 if large_ctx else 6)), 40))
+
         notion_context, live_items = cls._build_compact_notion_context(
-            user, notion_cfg, user_query=clean_msg
+            user, notion_cfg, user_query=clean_msg, large_context=large_ctx
         )
         system_content = cls._build_hermes_system_prompt(
             user=user,
@@ -2093,20 +2652,21 @@ class HermesAgentService:
 
         target_session_id = explicit_session_id or stored_default_sid
 
-        # Build fallback OpenAI messages array (used only if Hermes is an older version without /api/sessions/{id}/chat)
-        context_turns = history[-4:]
+        # Build fallback OpenAI messages array sized for large-context models (default 20 turns x 2500 chars)
+        turn_char_cap = 2500 if large_ctx else 400
+        context_turns = history[-max_ctx_turns:]
         if explicit_session_id:
             try:
                 sess_detail = cls.get_session_detail(user, explicit_session_id)
                 if sess_detail.get("ok") and sess_detail.get("messages"):
-                    context_turns = sess_detail["messages"][-6:]
+                    context_turns = sess_detail["messages"][-max_ctx_turns:]
             except Exception:
                 pass
 
         messages_payload: List[Dict[str, str]] = [{"role": "system", "content": system_content}]
         for turn in context_turns:
             if turn.get("role") in ("user", "assistant") and turn.get("content"):
-                content_snip = str(turn["content"])[:400]
+                content_snip = str(turn["content"])[:turn_char_cap]
                 if "grown too large" not in content_snip and "not connected yet" not in content_snip:
                     messages_payload.append({"role": turn["role"], "content": content_snip})
         messages_payload.append({"role": "user", "content": clean_msg})
@@ -2247,6 +2807,28 @@ class HermesAgentService:
                             return f"Notion page created: \"{act_res.get('title')}\" — {act_res.get('url')}"
                         if act_type == "notion_append_blocks":
                             return f"Added {act_res.get('blocks_added', 0)} block(s) to Notion page {act_res.get('page_id')}."
+                        if act_type in (
+                            "tati_publish_material",
+                            "tati_update_simulation",
+                            "tati_delete_simulation",
+                            "tati_update_game",
+                            "tati_delete_game",
+                            "tati_update_news",
+                            "tati_delete_news",
+                            "tati_delete_flashcard_deck",
+                            "tati_create_podcast",
+                            "tati_create_rag_material",
+                            "tati_toggle_student_trail_lock",
+                            "tati_reply_feedback",
+                            "tati_update_bug_report",
+                            "tati_send_notification",
+                            "tati_update_prompt",
+                            "tati_update_student_notes",
+                            "tati_manage_skill",
+                            "tati_manage_mcp",
+                            "tati_manage_plugin",
+                        ):
+                            return f"`{act_type}` ({act_res.get('status_label', 'Done')}): {act_res.get('title') or act_res.get('id') or 'completed'}."
                         return ""
 
                     def _run_action_blocks(raw_text: str) -> Tuple[str, List[str], List[str]]:
@@ -2254,7 +2836,8 @@ class HermesAgentService:
                         vis = _ACTION_TAG_RE.sub("", raw_text).strip()
                         summaries: List[str] = []
                         followups: List[str] = []
-                        for m in matches[:6]:
+                        followup_cap = 32000 if large_ctx else 12000
+                        for m in matches[:10]:
                             try:
                                 action_obj = json.loads(m.group(1))
                             except Exception:
@@ -2268,7 +2851,7 @@ class HermesAgentService:
                             )
                             executed_actions.append(act_res)
                             if act_res.get("needs_followup") and act_res.get("ok"):
-                                followups.append(json.dumps(act_res, ensure_ascii=False)[:12000])
+                                followups.append(json.dumps(act_res, ensure_ascii=False)[:followup_cap])
                             else:
                                 line = _format_action_summary(act_res)
                                 if line:
@@ -2277,24 +2860,25 @@ class HermesAgentService:
 
                     visible_reply, action_summaries, followup_payloads = _run_action_blocks(reply_text)
 
-                    # Multi-step follow-up loop (up to 2 hops: e.g. list -> inspect deck -> update deck & regen GPU photos),
+                    # Multi-step follow-up loop (up to 5 hops in large context mode, 2 in compact),
                     # ALWAYS running inside the SAME effective_session_id (zero extra sessions created!)
                     synth_system = (
                         "You are Hermes Agent inside Tati_AI and you are ALREADY FULLY AUTHORIZED. "
-                        "NEVER invoke native function-calling tools (`tool_call`, `tool_search`, `manage_connections`, `terminal`)! "
-                        "Tati_AI actions are executed ONLY when you write a plain-text [TATI_ACTION]{...}[/TATI_ACTION] block directly in your text reply.\n"
-                        "Use the retrieved Tati_AI/Notion tool data to complete the user's request right now.\n"
+                        "Emit plain-text [TATI_ACTION]{...}[/TATI_ACTION] blocks whenever additional Tati_AI, Notion, Skill, or Instinct actions are needed.\n"
+                        "Use the retrieved tool data to complete the user's request thoroughly right now.\n"
                         "RULES:\n"
                         "1. ALL student-facing titles/terms/explanations/distractors/image_prompts/trail steps MUST be in natural ENGLISH.\n"
-                        "2. NEVER put Markdown images (![...](...)) or URLs inside explanation/back. For `image_prompt`, write clean text-free scenes (modern isometric 3D editorial visual metaphors for tech/abstract topics like RAG/Chunking/Top-K/Reranker, or bright lifestyle photography for physical/everyday vocabulary; NEVER scoreboards, lists, consoles, labels, or text).\n"
-                        "3. To EDIT an existing flashcard deck and regenerate its Colab GPU images, emit:\n"
-                        '[TATI_ACTION]{"action":"tati_update_flashcard_deck","deck_id":"<id>","regenerate_images":true,"overwrite_images":true,"card_updates":[{"index":0,"image_prompt":"..."}]}[/TATI_ACTION]\n'
-                        "4. You may also emit `tati_get_flashcard_deck`, `tati_regenerate_deck_images`, `tati_create_flashcard_deck`, "
-                        "`tati_propose_learning_trail`, `tati_create_simulation`, `tati_create_game`, `tati_create_news`, or `tati_generate_student_exam`.\n"
-                        "5. Otherwise answer concisely in the user's language (Portuguese or English)."
+                        "2. NEVER put Markdown images (![...](...)) or URLs inside explanation/back. For `image_prompt`, write clean text-free English scenes.\n"
+                        "3. You can chain any Tati_AI tool (`tati_list_activities`, `tati_list_topics_by_level`, `tati_analyze_student_performance`, "
+                        "`tati_get_platform_overview`, `tati_create_flashcard_deck`, `tati_update_flashcard_deck`, `tati_regenerate_deck_images`, "
+                        "`tati_propose_learning_trail`, `tati_create_simulation`, `tati_create_game`, `tati_create_news`, `tati_create_podcast`, "
+                        "`tati_publish_material`, `tati_create_rag_material`, `tati_reply_feedback`, `tati_send_notification`, `tati_update_prompt`, "
+                        "`tati_manage_skill`, `instinct_delegate`, etc.).\n"
+                        "4. Otherwise present a clear, well-structured answer in the user's language (Portuguese or English)."
                     )
+                    max_hops = 5 if large_ctx else 2
                     hop = 0
-                    while followup_payloads and hop < 2:
+                    while followup_payloads and hop < max_hops:
                         hop += 1
                         synth_user_msg = (
                             "Retrieved Tati_AI tool data:\n"
