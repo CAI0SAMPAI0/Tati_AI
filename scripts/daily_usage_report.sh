@@ -18,13 +18,13 @@ echo "" >> "$REPORT_FILE"
 
 docker exec "$DB_CID" psql -U tati_user -d tati_ai -c "
 SELECT 
-    username AS \"Aluno\",
-    SUM(duration_minutes) AS \"Total Minutos\",
-    COUNT(*) AS \"Sessões\"
-FROM study_sessions 
-WHERE created_at >= CURRENT_DATE 
-GROUP BY username 
-ORDER BY \"Total Minutos\" DESC;
+    username AS \"Usuário\",
+    name AS \"Nome\",
+    role AS \"Papel\",
+    updated_at AS \"Última Atividade\"
+FROM users 
+WHERE updated_at >= NOW() - INTERVAL '24 hours' 
+ORDER BY updated_at DESC;
 " >> "$REPORT_FILE" 2>&1
 
 echo "" >> "$REPORT_FILE"
