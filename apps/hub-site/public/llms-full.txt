@@ -40,4 +40,6 @@ Você pode fazer gratuitamente o Teste de Nivelamento CEFR (A1 a B2) sem cadastr
 - **Autora / Metodologia**: Teacher Tatiana Duarte
 - **Catálogo**: `https://tati-hub.vercel.app/materiais`
 - **Plataforma de Inglês com IA**: `https://tati-ai.vercel.app/`
+- **Instagram Oficial**: `https://www.instagram.com/tatys_englishclass/`
+- **Suporte / Contato**: `tatyhubsystem@gmail.com`
 - **Política de Privacidade**: `https://tati-ai.vercel.app/privacy`

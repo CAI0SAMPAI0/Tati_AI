@@ -376,4 +376,24 @@ class MercadoPagoService:
                         f"[MercadoPago] Material {target_id} liberado para: {username}"
                     )
 
+                    # Invalida cache do catálogo e notifica o cliente em tempo real via WebSocket
+                    try:
+                        from shared.cache import bump_cache_version
+                        from apps.notifications.websocket import notify_user
+
+                        bump_cache_version("public_hub_materials_ver")
+                        notify_user(
+                            user.id,
+                            "payment_status",
+                            {
+                                "type": "payment_status",
+                                "status": "confirmed",
+                                "payment_id": str(payment_id),
+                                "content_id": str(target_id),
+                                "title": item.title if item else "",
+                            },
+                        )
+                    except Exception as ws_err:
+                        logger.warning(f"[MercadoPago] Erro ao notificar WS/cache para {username}: {ws_err}")
+
         return {"ok": True, "processed": True, "status": "approved"}

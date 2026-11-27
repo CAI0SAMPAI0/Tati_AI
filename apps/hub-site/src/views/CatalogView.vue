@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useQuery } from '@tanstack/vue-query';
-import { Search, RefreshCw, WifiOff, PackageOpen, AlertCircle } from 'lucide-vue-next';
+import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { Search, RefreshCw, WifiOff, PackageOpen, AlertCircle, Instagram, Mail } from 'lucide-vue-next';
 import { apiGet, HUB_ENDPOINTS, type PremiumCatalogItem } from '@tati/hub-core';
 import { useAuthStore } from '@/stores/auth';
 import HeroBanner from '@/components/catalog/HeroBanner.vue';
@@ -15,15 +15,24 @@ import {
   filterMaterials,
   searchMaterials,
 } from '@/lib/catalog';
+import { clearCachedEntry, getCachedEntry, setCachedEntry } from '@/lib/cache';
 import { syncCatalogStructuredData } from '@/utils/seo';
+
+const INSTAGRAM_URL = 'https://www.instagram.com/tatys_englishclass/';
+const SUPPORT_EMAIL = 'tatyhubsystem@gmail.com';
+const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const queryClient = useQueryClient();
 const filter = ref<FilterId>('all');
 const searchQuery = ref('');
 const accessOverrides = ref<Record<string, boolean>>({});
 const purchaseError = ref(route.query.error === 'need_purchase');
+const teacherPhotoError = ref(false);
+
+const cachedPublicCatalog = getCachedEntry<CatalogMaterial[]>('catalog_public');
 
 watch(
   () => route.query.error,
@@ -44,15 +53,35 @@ const {
   refetch: refetchCatalog,
 } = useQuery({
   queryKey: ['hub-catalog'],
-  queryFn: () => apiGet<CatalogMaterial[]>('/catalog'),
-  staleTime: 5 * 60 * 1000,
+  queryFn: async () => {
+    const data = await apiGet<CatalogMaterial[]>('/catalog');
+    if (Array.isArray(data) && data.length > 0) {
+      setCachedEntry('catalog_public', data, CATALOG_CACHE_TTL_MS);
+    }
+    return data;
+  },
+  initialData: cachedPublicCatalog?.data,
+  initialDataUpdatedAt: cachedPublicCatalog?.updatedAt,
+  staleTime: 10 * 60 * 1000,
+  gcTime: CATALOG_CACHE_TTL_MS,
 });
+
+const authCacheKey = computed(() => `catalog_auth_${authStore.user?.id || authStore.user?.username || 'anon'}`);
 
 const { data: authenticatedCatalog } = useQuery({
   queryKey: computed(() => ['hub-public-catalog', authStore.user?.id || authStore.user?.username]),
-  queryFn: () => apiGet<PremiumCatalogItem[]>(HUB_ENDPOINTS.HUB_PUBLIC),
+  queryFn: async () => {
+    const data = await apiGet<PremiumCatalogItem[]>(HUB_ENDPOINTS.HUB_PUBLIC);
+    if (Array.isArray(data)) {
+      setCachedEntry(authCacheKey.value, data, CATALOG_CACHE_TTL_MS);
+    }
+    return data;
+  },
+  initialData: () => getCachedEntry<PremiumCatalogItem[]>(authCacheKey.value)?.data,
+  initialDataUpdatedAt: () => getCachedEntry<PremiumCatalogItem[]>(authCacheKey.value)?.updatedAt,
   enabled: computed(() => Boolean(authStore.token) && Boolean(authStore.user)),
   staleTime: 5 * 60 * 1000,
+  gcTime: CATALOG_CACHE_TTL_MS,
 });
 
 function mergeAccess(
@@ -77,6 +106,11 @@ const items = computed(() => {
 
 function handleAccessGranted(id: string) {
   accessOverrides.value = { ...accessOverrides.value, [id]: true };
+  clearCachedEntry('catalog_public');
+  clearCachedEntry(authCacheKey.value);
+  queryClient.invalidateQueries({ queryKey: ['hub-public-catalog'] });
+  queryClient.invalidateQueries({ queryKey: ['hub-my-materials'] });
+  queryClient.invalidateQueries({ queryKey: ['hub-orders'] });
 }
 
 const categoryFiltered = computed(() => filterMaterials(items.value, filter.value));
@@ -243,21 +277,43 @@ watch(
       aria-labelledby="about-materials-heading"
       class="card-surface mt-10 space-y-6 p-6 md:p-8"
     >
-      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div class="max-w-2xl space-y-2">
-          <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-primary">
-            Ecossistema TATY'S ENGLISH CLASS
-          </p>
-          <h2 id="about-materials-heading" class="font-display text-xl font-bold text-ink md:text-2xl">
-            Materiais de inglês por nível CEFR integrados à Teacher Tati AI
-          </h2>
-          <p class="text-sm leading-relaxed text-muted">
-            Os e-books, apostilas e planners do <strong>Taty's Materials</strong> são produzidos pela
-            <strong>Teacher Tatiana Duarte</strong> para estudantes brasileiros que buscam inglês prático em
-            Grammar, Speaking, Travel, Business, Vocabulary e Writing (níveis A1 a B2).
-          </p>
+      <div class="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+        <div class="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <figure class="h-24 w-24 flex-shrink-0 overflow-hidden rounded-2xl border-2 border-primary/25 bg-primarySoft shadow-sm">
+            <picture v-if="!teacherPhotoError">
+              <source srcset="/images/teacher-tatiana.webp" type="image/webp" />
+              <img
+                src="/images/teacher-tatiana.jpg"
+                alt="Teacher Tatiana Duarte — Fundadora da TATY'S ENGLISH CLASS"
+                loading="lazy"
+                decoding="async"
+                class="h-full w-full object-cover object-top"
+                @error="teacherPhotoError = true"
+              />
+            </picture>
+            <img
+              v-else
+              src="/images/tati_logo.jpg"
+              alt="TATY'S ENGLISH CLASS"
+              loading="lazy"
+              decoding="async"
+              class="h-full w-full object-cover"
+            />
+          </figure>
+          <div class="max-w-xl space-y-2">
+            <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-primary">
+              Ecossistema TATY'S ENGLISH CLASS · CNPJ 28.748.940/0001-82
+            </p>
+            <h2 id="about-materials-heading" class="font-display text-xl font-bold text-ink md:text-2xl">
+              Materiais autorais da Teacher Tatiana Duarte integrados à Teacher Tati AI
+            </h2>
+            <p class="text-sm leading-relaxed text-muted">
+              E-books, apostilas e planners do <strong>Taty's Materials</strong> pensados para estudantes
+              brasileiros em Grammar, Speaking, Travel, Business, Vocabulary e Writing (níveis CEFR A1 a B2).
+            </p>
+          </div>
         </div>
-        <div class="flex flex-wrap gap-2.5">
+        <div class="flex flex-wrap gap-2.5 md:flex-col md:items-stretch lg:flex-row">
           <a
             href="https://tati-ai.vercel.app/cefr-test"
             target="_blank"
@@ -273,6 +329,15 @@ watch(
             class="inline-flex items-center justify-center rounded-hub border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition hover:border-primary/40 hover:text-primary"
           >
             Conhecer Teacher Tati AI
+          </a>
+          <a
+            :href="INSTAGRAM_URL"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center justify-center gap-1.5 rounded-hub border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition hover:border-primary/40 hover:text-primary"
+          >
+            <Instagram :size="14" />
+            <span>@tatys_englishclass</span>
           </a>
         </div>
       </div>
@@ -291,9 +356,25 @@ watch(
           </p>
         </article>
         <article class="space-y-1">
-          <h3 class="text-sm font-bold text-ink">Aberto ao público e alunos</h3>
+          <h3 class="text-sm font-bold text-ink">Precisa de ajuda ou suporte?</h3>
           <p class="text-xs leading-relaxed text-muted">
-            Qualquer estudante pode adquirir os materiais. Alunos ativos da plataforma Teacher Tati AI contam com condições especiais.
+            Fale com nossa equipe pelo e-mail
+            <a
+              :href="`mailto:${SUPPORT_EMAIL}`"
+              class="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+            >
+              <Mail :size="12" />
+              {{ SUPPORT_EMAIL }}
+            </a>
+            ou acompanhe novidades no
+            <a
+              :href="INSTAGRAM_URL"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-semibold text-primary hover:underline"
+            >
+              Instagram @tatys_englishclass
+            </a>.
           </p>
         </article>
       </div>

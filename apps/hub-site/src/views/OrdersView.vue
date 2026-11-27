@@ -4,8 +4,10 @@ import { useQuery } from '@tanstack/vue-query';
 import { History } from 'lucide-vue-next';
 import { fetchMyOrders, type HubOrder } from '@tati/hub-core';
 import { useAuthStore } from '@/stores/auth';
+import { getCachedEntry, setCachedEntry } from '@/lib/cache';
 
 const authStore = useAuthStore();
+const ordersCacheKey = computed(() => `orders_${authStore.user?.id || authStore.user?.username || 'anon'}`);
 
 const statusLabels: Record<string, string> = {
   pending: 'Pendente',
@@ -26,8 +28,17 @@ function formatDate(value?: string | null) {
 
 const query = useQuery<HubOrder[]>({
   queryKey: computed(() => ['hub-orders', authStore.user?.id || authStore.user?.username]),
-  queryFn: () => fetchMyOrders(),
+  queryFn: async () => {
+    const res = await fetchMyOrders();
+    if (Array.isArray(res)) {
+      setCachedEntry(ordersCacheKey.value, res, 15 * 60 * 1000);
+    }
+    return res;
+  },
+  initialData: () => getCachedEntry<HubOrder[]>(ordersCacheKey.value)?.data,
+  initialDataUpdatedAt: () => getCachedEntry<HubOrder[]>(ordersCacheKey.value)?.updatedAt,
   enabled: computed(() => authStore.isLoaded && Boolean(authStore.token) && Boolean(authStore.user)),
+  staleTime: 3 * 60 * 1000,
 });
 
 const orders = computed<HubOrder[]>(() => query.data.value ?? []);

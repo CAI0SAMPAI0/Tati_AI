@@ -10,4 +10,8 @@ websocket_urlpatterns = [
         r"^ws/notifications/?$",
         NotificationConsumer.as_asgi(),
     ),
+    re_path(
+        r"^payments/ws/?$",
+        NotificationConsumer.as_asgi(),
+    ),
 ]

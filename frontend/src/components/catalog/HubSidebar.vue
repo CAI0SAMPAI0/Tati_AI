@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   BookOpen,
   HelpCircle,
+  Instagram,
   X,
   ArrowLeft,
 } from 'lucide-vue-next';
@@ -24,7 +25,8 @@ const menuItems = [
   { name: 'My Materials', icon: BookOpen, href: '/activities/hub/meus-materiais' },
 ];
 
-const SUPPORT_EMAIL = 'cmsampaio135@gmail.com';
+const SUPPORT_EMAIL = 'tatyhubsystem@gmail.com';
+const INSTAGRAM_URL = 'https://www.instagram.com/tatys_englishclass/';
 </script>
 
 <template>
@@ -98,6 +100,16 @@ const SUPPORT_EMAIL = 'cmsampaio135@gmail.com';
         >
           <HelpCircle :size="16" />
           <span>Email Support</span>
+        </a>
+
+        <a
+          :href="INSTAGRAM_URL"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-bold text-text-muted hover:bg-bgSecondary hover:text-text transition-colors"
+        >
+          <Instagram :size="16" />
+          <span>@tatys_englishclass</span>
         </a>
       </nav>
 

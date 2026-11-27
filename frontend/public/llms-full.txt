@@ -86,5 +86,6 @@ Sim. A TATY'S ENGLISH CLASS segue a Lei Geral de Proteção de Dados (Lei nº 13
 - **Site Principal**: `https://tati-ai.vercel.app/`
 - **Teste CEFR Gratuito**: `https://tati-ai.vercel.app/cefr-test`
 - **Hub de Materiais**: `https://tati-hub.vercel.app/materiais`
+- **Instagram Oficial**: `https://www.instagram.com/tatys_englishclass/`
 - **Política de Privacidade**: `https://tati-ai.vercel.app/privacy`
-- **Contato / DPO**: `cmsampaio135@gmail.com`
+- **Suporte / Contato / DPO**: `tatyhubsystem@gmail.com`

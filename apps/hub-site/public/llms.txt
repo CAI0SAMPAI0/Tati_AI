@@ -25,6 +25,8 @@
 ## Dados Institucionais
 - **Instituição**: TATY'S ENGLISH CLASS
 - **CNPJ**: 28.748.940/0001-82
+- **Instagram Oficial**: `https://www.instagram.com/tatys_englishclass/`
+- **Suporte / Contato**: `tatyhubsystem@gmail.com`
 - **País**: Brasil
 - **Idioma**: Português (Brasil) e Inglês
 - **Hub Oficial**: `https://tati-hub.vercel.app/materiais`

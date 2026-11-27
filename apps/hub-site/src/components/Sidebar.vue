@@ -5,6 +5,7 @@ import {
   Book,
   History,
   HelpCircle,
+  Instagram,
   LogOut,
   Menu,
 } from 'lucide-vue-next';
@@ -29,13 +30,18 @@ const menuItems = [
   { name: 'Pedidos', icon: History, href: '/pedidos' },
 ];
 
-const supportEmail =
+const DEFAULT_SUPPORT_EMAIL = 'tatyhubsystem@gmail.com';
+const envSupportEmail = (
   (import.meta as any).env?.VITE_SUPPORT_EMAIL ||
   (import.meta as any).env?.NEXT_PUBLIC_SUPPORT_EMAIL ||
-  '';
-const supportHref = supportEmail
-  ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(supportEmail)}`
-  : '#';
+  ''
+).trim();
+const supportEmail =
+  envSupportEmail && envSupportEmail.toLowerCase() !== 'cmsampaio135@gmail.com'
+    ? envSupportEmail
+    : DEFAULT_SUPPORT_EMAIL;
+const supportHref = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(supportEmail)}`;
+const instagramUrl = 'https://www.instagram.com/tatys_englishclass/';
 
 function isItemActive(href: string) {
   return route.path === href || route.path.startsWith(`${href}/`);
@@ -113,6 +119,16 @@ function handleLogout() {
         >
           <HelpCircle :size="18" />
           Suporte
+        </a>
+        <a
+          :href="instagramUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center gap-3 rounded-hub px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-bgSecondary hover:text-ink"
+          @click="emit('close')"
+        >
+          <Instagram :size="18" />
+          @tatys_englishclass
         </a>
       </nav>
 

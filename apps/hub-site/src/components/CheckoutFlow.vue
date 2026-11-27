@@ -20,15 +20,17 @@ const props = defineProps<{
     title: string;
     price: number;
   };
+  autoOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'accessGranted'): void;
+  (e: 'closed'): void;
 }>();
 
 const authStore = useAuthStore();
 
-const isOpen = ref(false);
+const isOpen = ref(Boolean(props.autoOpen));
 const step = ref<'form' | 'payment' | 'confirmed' | 'cancelled'>('form');
 const processing = ref(false);
 const cancelling = ref(false);
@@ -101,7 +103,8 @@ function handleClose() {
     step.value = 'form';
     checkoutResult.value = null;
     pollingStatus.value = 'idle';
-  }, 300);
+    emit('closed');
+  }, 200);
 }
 
 const qrCodeSrc = computed(() => {

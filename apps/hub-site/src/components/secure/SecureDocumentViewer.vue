@@ -217,13 +217,13 @@ onUnmounted(() => {
         :key="`${url}-${index}`"
         :data-page-idx="index"
         :class="[
-          'relative overflow-hidden rounded-hub border border-line bg-white shadow-sm mx-auto transition-all duration-200',
+          'secure-page-card relative overflow-hidden rounded-hub border border-line bg-white shadow-sm mx-auto',
           activeFullscreen ? 'max-w-5xl my-4 shadow-xl' : 'w-full max-w-4xl',
         ]"
       >
         <!-- Container com Proporção Precisa (A4 padrão: 0.7071) -->
         <div
-          class="relative w-full mx-auto transition-all duration-300 bg-white"
+          class="relative w-full mx-auto bg-white"
           :style="{
             aspectRatio: aspectRatios[index] ? `${aspectRatios[index]}` : '0.7071',
             maxWidth: activeFullscreen ? '1080px' : '880px',
