@@ -75,9 +75,9 @@ docker exec "$FIRST_APP" python manage.py migrate --noinput || echo "Aviso: Erro
 
 # 7. Rolling update zero-downtime (order: start-first) no Swarm usando a nova imagem local.
 #    --no-resolve-image evita consulta ao GHCR e usa a imagem local recém-criada no nó Swarm.
-#    Garante também que o serviço tati_ai_app esteja rodando em Uvicorn nativo (2 workers x 2 réplicas, DB_CONN_MAX_AGE=60).
+#    Garante também que o serviço tati_ai_app esteja rodando em Uvicorn nativo (1 worker x 2 réplicas, DB_CONN_MAX_AGE=60).
 echo "Executando rolling update zero-downtime em tati_ai_app com imagem $NEW_IMG (Uvicorn nativo)..."
-UVICORN_CMD="uvicorn app.asgi:application --host 0.0.0.0 --port 8000 --workers 2 --loop auto --http auto --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips *"
+UVICORN_CMD="uvicorn app.asgi:application --host 0.0.0.0 --port 8000 --workers 1 --loop auto --http auto --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips *"
 docker service update \
     --no-resolve-image \
     --force \
