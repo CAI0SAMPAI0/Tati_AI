@@ -1,0 +1,24 @@
+{
+  "id": "/materiais",
+  "name": "Taty's Materials — Materiais Didáticos de Inglês | Taty's English Class",
+  "short_name": "Taty's Materials",
+  "description": "Catálogo oficial de e-books, apostilas, planners e exercícios de inglês por nível CEFR criados pela Teacher Tatiana Duarte.",
+  "start_url": "/materiais",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#faf7fc",
+  "theme_color": "#80567a",
+  "lang": "pt-BR",
+  "categories": [
+    "education",
+    "books",
+    "language-learning"
+  ],
+  "icons": [
+    {
+      "src": "/images/tati_logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

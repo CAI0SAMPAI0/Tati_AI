@@ -1,0 +1,61 @@
+# Robots.txt — Taty's Materials Hub (TATY'S ENGLISH CLASS)
+# Permite indexação por buscadores tradicionais e motores de resposta por IA (GEO)
+
+User-agent: *
+Allow: /
+Allow: /materiais
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /meus-materiais
+Disallow: /pedidos
+Disallow: /login
+Disallow: /materiais/*/ler
+
+# Crawlers de Busca e Assistentes de IA (GEO)
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: Meta-ExternalAgent
+Allow: /
+
+Sitemap: https://tati-hub.vercel.app/sitemap.xml
+# Documentação estruturada para LLMs / IAs: https://tati-hub.vercel.app/llms.txt

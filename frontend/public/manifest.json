@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Taty's Hub - AI English Learning",
-  "short_name": "Taty's Hub",
-  "description": "Pratique inglês com uma professora de IA 24/7.",
+  "name": "Teacher Tati AI — Plataforma de Inglês com IA | Taty's English Class",
+  "short_name": "Teacher Tati AI",
+  "description": "Pratique inglês 24/7 com Inteligência Artificial humanizada, teste de nivelamento CEFR gratuito (A1–B2) em PDF, pronúncia US/UK e flashcards SRS.",
   "start_url": "/chat",
   "scope": "/",
   "display": "standalone",
@@ -10,10 +10,10 @@
     "standalone",
     "minimal-ui"
   ],
-  "background_color": "#0e0c1a",
-  "theme_color": "#6C63FF",
+  "background_color": "#0f0d17",
+  "theme_color": "#80567a",
   "orientation": "portrait-primary",
-  "lang": "en-US",
+  "lang": "pt-BR",
   "categories": [
     "education",
     "language-learning"

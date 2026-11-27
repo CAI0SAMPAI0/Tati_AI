@@ -4,6 +4,7 @@ import ReadMaterialView from '@/views/ReadMaterialView.vue';
 import MyMaterialsView from '@/views/MyMaterialsView.vue';
 import OrdersView from '@/views/OrdersView.vue';
 import LoginView from '@/views/LoginView.vue';
+import { applyHubRouteSeo } from '@/utils/seo';
 
 const routes = [
   {
@@ -47,4 +48,8 @@ export const router = createRouter({
   scrollBehavior() {
     return { top: 0 };
   },
+});
+
+router.afterEach((to) => {
+  applyHubRouteSeo(to.name);
 });

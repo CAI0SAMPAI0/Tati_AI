@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
 import { canAccessDashboard } from '../utils';
+import { applyRouteSeo } from '../utils/seo';
 import { API_BASE } from '../api/client';
 
 const routes: RouteRecordRaw[] = [
@@ -401,6 +402,11 @@ router.beforeEach((to, from, next) => {
 
 
   next();
+});
+
+router.afterEach((to) => {
+  const isPublic = to.matched.some((record) => record.meta.public);
+  applyRouteSeo(to.name, to.path, isPublic);
 });
 
 

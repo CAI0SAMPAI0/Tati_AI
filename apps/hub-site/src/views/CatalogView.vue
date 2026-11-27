@@ -15,6 +15,7 @@ import {
   filterMaterials,
   searchMaterials,
 } from '@/lib/catalog';
+import { syncCatalogStructuredData } from '@/utils/seo';
 
 const route = useRoute();
 const router = useRouter();
@@ -98,6 +99,14 @@ const remaining = computed(() => {
   }
   return searchFiltered.value;
 });
+
+watch(
+  items,
+  (list) => {
+    syncCatalogStructuredData(list);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -228,5 +237,66 @@ const remaining = computed(() => {
       <p class="text-base font-semibold text-ink">Nenhum material encontrado com esses filtros.</p>
       <p class="mt-1 text-sm text-muted">Tente buscar por outro termo ou categoria.</p>
     </div>
+
+    <!-- Seção Institucional + GEO/FAQ (ecossistema Taty's English Class) -->
+    <section
+      aria-labelledby="about-materials-heading"
+      class="card-surface mt-10 space-y-6 p-6 md:p-8"
+    >
+      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div class="max-w-2xl space-y-2">
+          <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-primary">
+            Ecossistema TATY'S ENGLISH CLASS
+          </p>
+          <h2 id="about-materials-heading" class="font-display text-xl font-bold text-ink md:text-2xl">
+            Materiais de inglês por nível CEFR integrados à Teacher Tati AI
+          </h2>
+          <p class="text-sm leading-relaxed text-muted">
+            Os e-books, apostilas e planners do <strong>Taty's Materials</strong> são produzidos pela
+            <strong>Teacher Tatiana Duarte</strong> para estudantes brasileiros que buscam inglês prático em
+            Grammar, Speaking, Travel, Business, Vocabulary e Writing (níveis A1 a B2).
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2.5">
+          <a
+            href="https://tati-ai.vercel.app/cefr-test"
+            target="_blank"
+            rel="noopener"
+            class="btn-primary inline-flex items-center justify-center px-4 py-2.5 text-xs font-semibold"
+          >
+            Fazer Teste CEFR Grátis
+          </a>
+          <a
+            href="https://tati-ai.vercel.app/"
+            target="_blank"
+            rel="noopener"
+            class="inline-flex items-center justify-center rounded-hub border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition hover:border-primary/40 hover:text-primary"
+          >
+            Conhecer Teacher Tati AI
+          </a>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 border-t border-line pt-5 md:grid-cols-3">
+        <article class="space-y-1">
+          <h3 class="text-sm font-bold text-ink">Como escolher o nível ideal?</h3>
+          <p class="text-xs leading-relaxed text-muted">
+            Faça gratuitamente o teste de nivelamento CEFR (A1, A2, B1 e B2) sem login prévio na Teacher Tati AI e receba seu relatório em PDF.
+          </p>
+        </article>
+        <article class="space-y-1">
+          <h3 class="text-sm font-bold text-ink">Acesso imediato e seguro</h3>
+          <p class="text-xs leading-relaxed text-muted">
+            Após a confirmação do pagamento, seus materiais são liberados automaticamente em Meus Materiais com leitor digital protegido.
+          </p>
+        </article>
+        <article class="space-y-1">
+          <h3 class="text-sm font-bold text-ink">Aberto ao público e alunos</h3>
+          <p class="text-xs leading-relaxed text-muted">
+            Qualquer estudante pode adquirir os materiais. Alunos ativos da plataforma Teacher Tati AI contam com condições especiais.
+          </p>
+        </article>
+      </div>
+    </section>
   </div>
 </template>

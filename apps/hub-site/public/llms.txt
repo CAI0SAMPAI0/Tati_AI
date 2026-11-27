@@ -1,0 +1,31 @@
+# Taty's Materials — Hub de Materiais Didáticos de Inglês (TATY'S ENGLISH CLASS)
+
+> Catálogo oficial de e-books, apostilas, planners e exercícios de inglês criados pela Teacher Tatiana Duarte (TATY'S ENGLISH CLASS), organizados por habilidade (Grammar, Speaking, Travel, Business, Vocabulary, Writing) e nível CEFR (A1 a B2), integrado à plataforma de inglês com IA Teacher Tati AI.
+
+## Páginas Principais
+- [Catálogo de Materiais de Inglês](https://tati-hub.vercel.app/materiais): Vitrine completa de e-books, guias práticos, planners e apostilas de inglês com filtros por tema e busca instantânea.
+- [Plataforma Teacher Tati AI](https://tati-ai.vercel.app/): Pratique inglês 24/7 com inteligência artificial, áudio/pronúncia US e UK, flashcards SRS e correção gramatical gentil.
+- [Teste de Nivelamento CEFR Gratuito](https://tati-ai.vercel.app/cefr-test): Descubra seu nível de inglês (A1 a B2) grátis e sem login prévio para escolher os materiais certos para o seu momento.
+- [Documentação Completa para IAs](https://tati-hub.vercel.app/llms-full.txt): Guia detalhado de categorias, público-alvo, leitura protegida e perguntas frequentes.
+
+## Categorias de Materiais Disponíveis
+- **Grammar (Gramática)**: Guias objetivos de estruturas gramaticais com exemplos reais e exercícios comentados.
+- **Speaking (Conversação)**: Roteiros de diálogo, expressões naturais e técnicas de fluência para destravar a fala.
+- **Travel (Viagens)**: Vocabulário essencial e situações práticas de aeroporto, hotel, restaurantes e imigração.
+- **Business (Negócios)**: Inglês profissional para entrevistas, reuniões, apresentações e comunicação corporativa.
+- **Vocabulary (Vocabulário)**: Listas temáticas, collocations e phrasal verbs aplicados ao dia a dia.
+- **Writing (Escrita)**: Estruturas para redações, e-mails claros e comunicação escrita segura.
+
+## Por que escolher Taty's Materials
+- Conteúdo autoral criado pela **Teacher Tatiana Duarte** especialmente pensado para as dúvidas reais de estudantes brasileiros de inglês;
+- Organização clara por tema e níveis **CEFR (A1, A2, B1 e B2)**;
+- Leitor online protegido com acesso imediato após a compra (Pix ou cartão);
+- Condições exclusivas para alunos da plataforma **Teacher Tati AI** (`https://tati-ai.vercel.app`).
+
+## Dados Institucionais
+- **Instituição**: TATY'S ENGLISH CLASS
+- **CNPJ**: 28.748.940/0001-82
+- **País**: Brasil
+- **Idioma**: Português (Brasil) e Inglês
+- **Hub Oficial**: `https://tati-hub.vercel.app/materiais`
+- **Plataforma IA**: `https://tati-ai.vercel.app/`

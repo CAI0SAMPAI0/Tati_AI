@@ -3,14 +3,224 @@
 
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teacher Tati AI — Plataforma de Inglês com IA 24/7 e Teste CEFR Grátis | Taty's English Class</title>
+  <meta name="description" content="Pratique inglês 24/7 com a Teacher Tati AI: conversação por voz e texto, avaliação de pronúncia (US e UK), correção gramatical gentil, flashcards SRS, teste de nivelamento CEFR gratuito (A1 a B2) com relatório em PDF e materiais didáticos." />
+  <meta name="keywords" content="plataforma de inglês com IA, aprender inglês com inteligência artificial, teste de nível de inglês CEFR grátis, praticar conversação em inglês online, Teacher Tati AI, Taty's English Class, Taty's Materials, avaliação de pronúncia inglês, flashcards inglês SRS, curso de inglês online Brasil" />
+  <meta name="author" content="Teacher Tatiana Duarte — TATY'S ENGLISH CLASS" />
+  <meta name="application-name" content="Teacher Tati AI" />
+  <meta name="theme-color" content="#80567a" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+
+  <link rel="canonical" href="https://tati-ai.vercel.app/" />
+  <link rel="alternate" hreflang="pt-BR" href="https://tati-ai.vercel.app/" />
+  <link rel="alternate" hreflang="x-default" href="https://tati-ai.vercel.app/" />
+  <link rel="alternate" type="text/plain" title="Documentação estruturada para IAs (LLMs.txt)" href="https://tati-ai.vercel.app/llms.txt" />
+  <link rel="manifest" href="/manifest.json" />
+
+  <!-- Icons -->
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192x192.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="/images/tati_logo.png" />
   <link rel="icon" type="image/jpeg" href="/images/tati_logo.jpg" />
   <link rel="apple-touch-icon" href="/images/tati_logo.jpg" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Teacher Tati AI - Plataforma de Aprendizado de Inglês</title>
-  <meta name="description" content="Pratique inglês com a Teacher Tati 24/7 com IA generativa e exames trimestrais." />
+
+  <!-- Open Graph / Social & AI Previews -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Teacher Tati AI — Taty's English Class" />
+  <meta property="og:locale" content="pt_BR" />
+  <meta property="og:url" content="https://tati-ai.vercel.app/" />
+  <meta property="og:title" content="Teacher Tati AI — Pratique Inglês 24/7 com IA e Teste CEFR Grátis" />
+  <meta property="og:description" content="Descubra seu nível de inglês (A1 a B2) gratuitamente sem login com relatório em PDF, pratique fala com pronúncia US/UK e acelere sua fluência com a metodologia da Teacher Tatiana Duarte." />
+  <meta property="og:image" content="https://tati-ai.vercel.app/images/og-tati-ai.png" />
+  <meta property="og:image:secure_url" content="https://tati-ai.vercel.app/images/og-tati-ai.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Teacher Tati AI — Plataforma de Inglês com Inteligência Artificial 24/7 e Teste CEFR Gratuito" />
+
+  <!-- Twitter / X Cards -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Teacher Tati AI — Plataforma de Inglês com IA e Teste CEFR Grátis" />
+  <meta name="twitter:description" content="Conversação 24/7 em inglês por voz e texto, correção gramatical gentil, flashcards SRS e teste CEFR A1–B2 gratuito com PDF." />
+  <meta name="twitter:image" content="https://tati-ai.vercel.app/images/og-tati-ai.png" />
+  <meta name="twitter:image:alt" content="Teacher Tati AI — Plataforma de Inglês com Inteligência Artificial" />
+
+  <!-- Structured Data (JSON-LD @graph para SEO, Google AI Overviews e GEO) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "EducationalOrganization",
+        "@id": "https://tati-ai.vercel.app/#organization",
+        "name": "TATY'S ENGLISH CLASS",
+        "alternateName": ["Teacher Tati AI", "Taty's Hub", "Taty's Materials"],
+        "url": "https://tati-ai.vercel.app/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://tati-ai.vercel.app/images/tati_logo.png"
+        },
+        "image": "https://tati-ai.vercel.app/images/og-tati-ai.png",
+        "description": "Escola e plataforma brasileira de ensino de inglês com Inteligência Artificial humanizada (Teacher Tati AI) e acervo de materiais didáticos autorais (Taty's Materials), criada pela Teacher Tatiana Duarte.",
+        "taxID": "28.748.940/0001-82",
+        "founder": {
+          "@type": "Person",
+          "name": "Tatiana Duarte",
+          "jobTitle": "Professora de Inglês e Fundadora"
+        },
+        "areaServed": {
+          "@type": "Country",
+          "name": "Brazil"
+        },
+        "knowsLanguage": ["pt-BR", "en-US", "en-GB"],
+        "sameAs": [
+          "https://tati-hub.vercel.app/materiais"
+        ]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://tati-ai.vercel.app/#website",
+        "url": "https://tati-ai.vercel.app/",
+        "name": "Teacher Tati AI",
+        "alternateName": "Taty's English Class",
+        "inLanguage": "pt-BR",
+        "publisher": {
+          "@id": "https://tati-ai.vercel.app/#organization"
+        },
+        "description": "Plataforma brasileira de aprendizado de inglês com Inteligência Artificial 24/7, teste de nivelamento CEFR gratuito (A1 a B2) com relatório em PDF, avaliação de pronúncia US/UK e flashcards SRS."
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://tati-ai.vercel.app/#app",
+        "name": "Teacher Tati AI",
+        "url": "https://tati-ai.vercel.app/",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Web, Android, iOS",
+        "inLanguage": ["pt-BR", "en"],
+        "publisher": {
+          "@id": "https://tati-ai.vercel.app/#organization"
+        },
+        "description": "Tutora de inglês com inteligência artificial 24/7 para praticar conversação por voz e texto, melhorar pronúncia americana e britânica, revisar vocabulário com repetição espaçada (SRS) e mapear o nível CEFR (A1 a B2).",
+        "featureList": [
+          "Teste de Nivelamento CEFR gratuito (A1 a B2) sem login prévio com relatório diagnóstico em PDF",
+          "Conversação em inglês 24/7 por texto e microfone com IA humanizada",
+          "Pronúncia natural com sotaque americano (en-US) e britânico (en-GB)",
+          "Correção gramatical gentil com explicação didática",
+          "Flashcards e revisão de vocabulário com Repetição Espaçada (SRS)",
+          "Práticas de Listening, Exames Trimestrais e Trilhas Personalizadas",
+          "Integração com o catálogo de e-books e apostilas Taty's Materials"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "name": "Teste de Nivelamento CEFR Gratuito com Relatório PDF",
+          "price": "0",
+          "priceCurrency": "BRL",
+          "availability": "https://schema.org/InStock",
+          "url": "https://tati-ai.vercel.app/cefr-test"
+        }
+      },
+      {
+        "@type": "Course",
+        "@id": "https://tati-ai.vercel.app/#course",
+        "name": "Prática de Inglês CEFR (A1 a B2) com Inteligência Artificial",
+        "description": "Programa contínuo de prática de inglês com IA cobrindo conversação, pronúncia US/UK, gramática aplicada, listening, vocabulário SRS e materiais didáticos estruturados por nível CEFR.",
+        "provider": {
+          "@id": "https://tati-ai.vercel.app/#organization"
+        },
+        "educationalLevel": ["CEFR A1", "CEFR A2", "CEFR B1", "CEFR B2"],
+        "inLanguage": ["pt-BR", "en"],
+        "teaches": [
+          "Conversação em inglês",
+          "Pronúncia americana e britânica",
+          "Gramática aplicada",
+          "Vocabulário com Repetição Espaçada (SRS)",
+          "Compreensão auditiva (Listening)"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://tati-ai.vercel.app/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "O Teste de Nivelamento CEFR é realmente gratuito e sem login?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. Você inicia a avaliação imediatamente com a Teacher Tati AI em tati-ai.vercel.app/cefr-test sem precisar criar conta antes. Ao finalizar, basta informar seu nome e e-mail para receber o relatório diagnóstico completo em PDF."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Posso praticar inglês usando o microfone no computador ou celular?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. Tanto no Teste CEFR gratuito quanto dentro da plataforma Teacher Tati AI você pode responder digitando ou gravando sua voz em inglês pelo microfone, além de alternar entre pronúncia americana (US) e britânica (UK)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Quais níveis do padrão CEFR são avaliados e ensinados?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "O mapeamento cobre os quatro níveis fundamentais do Quadro Comum Europeu de Referência: A1 (Iniciante), A2 (Básico), B1 (Intermediário) e B2 (Independente)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "O que encontro no Taty's Materials?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No Taty's Materials (tati-hub.vercel.app/materiais) você encontra e-books didáticos, planners, apostilas e exercícios de Grammar, Speaking, Travel, Business, Vocabulary e Writing criados pela Teacher Tatiana Duarte e organizados por nível CEFR."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Qual o diferencial da Teacher Tati AI em relação a outros aplicativos de inglês?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "A Teacher Tati AI une a metodologia pedagógica brasileira da Teacher Tatiana Duarte com conversação livre 24/7 por voz e texto, correção gramatical explicada sem julgamentos, repetição espaçada (SRS), exames trimestrais e biblioteca oficial de materiais autorais."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Meus dados estão protegidos conforme a LGPD?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. A TATY'S ENGLISH CLASS segue rigorosamente a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), com política transparente disponível em tati-ai.vercel.app/privacy."
+            }
+          }
+        ]
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://tati-ai.vercel.app/#breadcrumb",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Teacher Tati AI",
+            "item": "https://tati-ai.vercel.app/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Teste de Nivelamento CEFR Gratuito",
+            "item": "https://tati-ai.vercel.app/cefr-test"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Taty's Materials — Hub de Materiais",
+            "item": "https://tati-hub.vercel.app/materiais"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&family=Lora:ital,wght@0,400..700;1,400..700&display=swap"
@@ -19,6 +229,36 @@
 
 <body class="bg-bg text-text antialiased min-h-screen">
   <div id="app"></div>
+
+  <!-- Conteúdo semântico estático para buscadores e crawlers de IA sem JavaScript -->
+  <noscript>
+    <main style="max-width: 860px; margin: 0 auto; padding: 32px 20px; font-family: Arial, sans-serif; color: #f8f6fc; background: #0f0d17; line-height: 1.6;">
+      <header>
+        <p><strong>TATY'S ENGLISH CLASS</strong> · CNPJ 28.748.940/0001-82 · Brasil</p>
+        <h1>Teacher Tati AI — Plataforma de Aprendizado de Inglês com Inteligência Artificial 24/7</h1>
+        <p>Pratique conversação em inglês sem medo de errar com a metodologia pedagógica da Teacher Tatiana Duarte. Faça o Teste de Nivelamento CEFR gratuito (A1 a B2) sem login prévio e receba seu relatório diagnóstico completo em PDF.</p>
+        <nav aria-label="Links principais">
+          <ul>
+            <li><a href="https://tati-ai.vercel.app/cefr-test" style="color: #e08db8;">Iniciar Teste de Nivelamento CEFR Gratuito (A1 a B2)</a></li>
+            <li><a href="https://tati-hub.vercel.app/materiais" style="color: #7ea6b8;">Catálogo Taty's Materials — E-books, Planners e Apostilas de Inglês</a></li>
+            <li><a href="https://tati-ai.vercel.app/privacy" style="color: #c39acc;">Política de Privacidade e LGPD</a></li>
+            <li><a href="https://tati-ai.vercel.app/llms.txt" style="color: #c39acc;">Documentação estruturada para IAs (llms.txt)</a></li>
+          </ul>
+        </nav>
+      </header>
+      <section>
+        <h2>Principais Recursos da Plataforma</h2>
+        <ul>
+          <li><strong>Áudio &amp; Pronúncia Natural (US e UK):</strong> Ouça pronúncia americana e britânica e grave sua voz pelo microfone no computador ou celular com avaliação imediata.</li>
+          <li><strong>Correção Gramatical Gentil 24/7:</strong> Explicações claras do porquê de cada ajuste em um ambiente acolhedor e livre de julgamentos.</li>
+          <li><strong>Teste de Nivelamento CEFR Gratuito:</strong> Avaliação adaptativa dos níveis A1 (Iniciante), A2 (Básico), B1 (Intermediário) e B2 (Independente) com relatório em PDF.</li>
+          <li><strong>Flashcards com Repetição Espaçada (SRS):</strong> Revisão inteligente de vocabulário, práticas de listening, exames trimestrais e trilhas personalizadas.</li>
+          <li><strong>Taty's Materials:</strong> Acervo de e-books e exercícios de Grammar, Speaking, Travel, Business, Vocabulary e Writing em <a href="https://tati-hub.vercel.app/materiais" style="color: #7ea6b8;">tati-hub.vercel.app/materiais</a>.</li>
+        </ul>
+      </section>
+    </main>
+  </noscript>
+
   <script type="module" src="/src/main.ts"></script>
 </body>
 

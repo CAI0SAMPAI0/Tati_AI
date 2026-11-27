@@ -4,6 +4,35 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "installCommand": "npm install --prefix=..",
+  "headers": [
+    {
+      "source": "/(llms\\.txt|llms-full\\.txt|robots\\.txt)",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600, s-maxage=86400" }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600, s-maxage=86400" }
+      ]
+    },
+    {
+      "source": "/(|cefr-test|privacy|activities/hub)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" },
+        { "key": "Link", "value": "<https://tati-ai.vercel.app/llms.txt>; rel=\"alternate\"; type=\"text/plain\"" }
+      ]
+    },
+    {
+      "source": "/(chat|dashboard|profile|settings|history|progress|goals|vocab|exams|listenings|flashcards|competitions|achievements|pronunciation|voice|voice-only|payment|receipt|shop|login|register|reset-password)(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",

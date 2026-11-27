@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tati-ai-v2.4.5';
+const CACHE_NAME = 'tati-ai-v2.4.6';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192x192.png', '/icons/icon-512x512.png', '/icons/badge-96x96.png'];
 
 self.addEventListener('install', (event) => {
@@ -71,6 +71,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/cefr') ||
     url.pathname.startsWith('/catalog') ||
     url.pathname.startsWith('/grammar') ||
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/sitemap.xml' ||
+    url.pathname === '/llms.txt' ||
+    url.pathname === '/llms-full.txt' ||
     url.pathname.startsWith('/_next/webpack-hmr') ||
     url.pathname.includes('.hot-update.') ||
     (isLocalDev && url.pathname.startsWith('/_next/')) ||

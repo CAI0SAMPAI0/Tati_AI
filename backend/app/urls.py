@@ -16,8 +16,11 @@ def favicon_view(request):
 
 
 def robots_txt_view(request):
-    """Retorna robots.txt padrão bloqueando indexação do admin e evitando 404 de crawlers."""
-    return HttpResponse("User-agent: *\nDisallow: /django-admin/\n", content_type="text/plain; charset=utf-8")
+    """Bloqueia indexação do subdomínio da API para concentrar autoridade SEO nos frontends oficiais."""
+    return HttpResponse(
+        "User-agent: *\nDisallow: /\n# Frontends oficiais: https://tati-ai.vercel.app/ e https://tati-hub.vercel.app/materiais\n",
+        content_type="text/plain; charset=utf-8",
+    )
 
 
 def protected_media_serve(request, path, document_root=None, show_indexes=False):
