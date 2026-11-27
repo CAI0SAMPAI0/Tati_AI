@@ -146,7 +146,7 @@ services:
       retries: 3
       start_period: 120s
     deploy:
-      replicas: 3
+      replicas: 2
       update_config:
         parallelism: 1
         delay: 15s
@@ -252,7 +252,7 @@ services:
   celery_worker:
     image: ghcr.io/cai0sampai0/tati_ai:${APP_IMAGE_TAG:-latest}
     entrypoint: ["/app/worker-entrypoint.sh"]
-    command: celery -A app worker -l info --concurrency=2 --max-tasks-per-child=20 --max-memory-per-child=250000
+    command: celery -A app worker -l info --concurrency=1 --without-gossip --without-mingle --max-tasks-per-child=20 --max-memory-per-child=220000
     env_file: .env
     environment:
       ENVIRONMENT: "production"
