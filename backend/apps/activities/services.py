@@ -1174,30 +1174,29 @@ class MonthlyCompetitionService:
         frontend_url = os.getenv("FRONTEND_URL", "https://tati-ai.vercel.app")
 
         highlight_content = f"""
-        <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px; text-align: center;">
-            <div style="font-size: 12px; font-weight: 800; color: #6366f1; text-transform: uppercase; letter-spacing: 1px;">Monthly Competition</div>
-            <div style="font-size: 22px; font-weight: 800; color: #1e293b; margin: 4px 0;">Final Results • {month_label}</div>
-        </div>
-        <div style="margin: 20px 0;">
+        <div style="margin: 0 0 14px 0;">
             {format_podium_card(top1, "1st", "1st Place — Champion", "#eab308", "#fefce8")}
-            {format_podium_card(top2, "2nd", "2nd Place — Runner-Up", "#94a3b8", "#f8fafc")}
+            {format_podium_card(top2, "2nd", "2nd Place — Runner-Up", "#94a3b8", "#f3f4f6")}
             {format_podium_card(top3_item, "3rd", "3rd Place — 3rd Position", "#f97316", "#fff7ed")}
         </div>
-        <div style="background-color: #f8fafc; border-radius: 12px; padding: 16px; margin: 20px 0; border: 1px solid #e2e8f0;">
-            <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; margin-bottom: 8px;">Cycle Statistics</div>
-            <p style="margin: 4px 0; font-size: 14px; color: #334155;"><strong>Total active participants:</strong> {total_participants} students</p>
-            <p style="margin: 4px 0; font-size: 14px; color: #334155;"><strong>New Cycle:</strong> Leaderboard has been reset for the current month.</p>
+        <div style="background-color: #f3f4f6; border-radius: 14px; padding: 16px; margin-top: 14px;">
+            <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: #6b7280; letter-spacing: 0.06em; margin-bottom: 8px;">Cycle Statistics</div>
+            <p style="margin: 4px 0; font-size: 14px; color: #374151;"><strong>Total active participants:</strong> {total_participants} students</p>
+            <p style="margin: 4px 0; font-size: 14px; color: #374151;"><strong>New Cycle:</strong> Leaderboard has been reset for the current month.</p>
         </div>
         """
 
         html_content = BrevoEmailService.build_standard_email_html(
             recipient_name="Teacher Tatiana & Team",
+            title_header=f"Monthly Competition — {month_label}",
+            subtitle_header="Monthly Competition • Final Results",
             body_paragraphs=[
                 f"The monthly English learning competition for <strong>{month_label}</strong> has officially concluded. Here are the 3 highest scoring students for the cycle:"
             ],
             action_url=f"{frontend_url}/competitions?cycle=previous",
             action_label="View Full Leaderboard in App",
             highlight_card_html=highlight_content,
+            max_width=560,
         )
 
         results = {}
@@ -3761,15 +3760,16 @@ class StudentFeedbackService:
                         try:
                             from apps.notifications.services import BrevoEmailService
                             highlight_html = f"""
-                            <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
-                                <div style="font-size: 11px; font-weight: 800; color: #6366f1; text-transform: uppercase; letter-spacing: 1px;">Sua Mensagem</div>
-                                <div style="font-size: 14px; color: #475569; margin: 4px 0 12px 0; font-style: italic;">&ldquo;{fb.comment}&rdquo;</div>
-                                <div style="font-size: 11px; font-weight: 800; color: #16a34a; text-transform: uppercase; letter-spacing: 1px;">Resposta da Teacher Tatiana</div>
-                                <div style="font-size: 15px; color: #1e293b; margin-top: 4px; font-weight: 600;">{fb.teacher_reply}</div>
+                            <div style="background: #f3f4f6; border-radius: 12px; padding: 16px; color: #111827;">
+                                <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Sua Mensagem</div>
+                                <div style="font-size: 14px; color: #4b5563; margin: 4px 0 14px 0; font-style: italic;">&ldquo;{fb.comment}&rdquo;</div>
+                                <div style="font-size: 11px; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.06em;">Resposta da Teacher Tatiana</div>
+                                <div style="font-size: 15px; color: #111827; margin-top: 4px; font-weight: 600;">{fb.teacher_reply}</div>
                             </div>
                             """
                             email_html = BrevoEmailService.build_standard_email_html(
                                 recipient_name=student_first_name,
+                                greeting=f"Olá, <strong>{student_first_name}</strong>!",
                                 body_paragraphs=[
                                     f"A Teacher Tatiana acabou de responder à mensagem que você enviou sobre <strong>{activity_name}</strong>.",
                                     "Confira abaixo o resumo e acesse seu perfil no aplicativo para ver o histórico de feedbacks."
@@ -3777,6 +3777,8 @@ class StudentFeedbackService:
                                 action_url="https://tati-ai.vercel.app/profile?tab=feedbacks",
                                 action_label="Ver no App",
                                 highlight_card_html=highlight_html,
+                                title_header="Resposta da Teacher Tatiana",
+                                subtitle_header="Taty's English Class • Feedback",
                             )
                             BrevoEmailService.send_email_detailed(
                                 to_email=student.email,
@@ -3847,33 +3849,47 @@ class DeveloperBugService:
 
         images_html = ""
         if image_urls:
-            images_html = "<h3>Screenshots / Anexos:</h3><div style='display:flex;flex-wrap:wrap;gap:10px;'>"
+            images_html = (
+                '<div style="margin-top: 16px;">'
+                '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; margin-bottom: 8px;">Screenshots / Anexos</div>'
+            )
             for img in image_urls:
-                images_html += f"<div style='margin-bottom:12px;'><a href='{img}' target='_blank'><img src='{img}' style='max-width:400px;border-radius:8px;border:1px solid #ddd;' alt='Bug Screenshot'/></a></div>"
+                images_html += (
+                    f'<div style="margin-bottom: 10px;">'
+                    f'<a href="{img}" target="_blank"><img src="{img}" style="max-width: 100%; border-radius: 10px; border: 1px solid #e5e7eb;" alt="Bug Screenshot" /></a>'
+                    f'</div>'
+                )
             images_html += "</div>"
 
-        html_body = f"""
-        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px;">
-            <div style="background-color: #ef4444; color: white; padding: 12px 20px; border-radius: 8px; margin-bottom: 20px;">
-                <h2 style="margin: 0; font-size: 20px;">🐛 Novo Bug Report - Tati AI</h2>
-            </div>
-            
-            <p><strong>Título:</strong> {title}</p>
-            <p><strong>Aluno:</strong> {name} (@{username})</p>
-            <p><strong>Email do Aluno:</strong> {email or 'Não informado'}</p>
-            <p><strong>Página / URL:</strong> <a href="{page_url}">{page_url}</a></p>
-            
-            <div style="background: #f8fafc; border-left: 4px solid #ef4444; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
-                <h4 style="margin-top: 0; color: #1e293b;">Descrição do Problema:</h4>
-                <p style="white-space: pre-wrap; margin-bottom: 0;">{description}</p>
-            </div>
+        bug_card_html = (
+            f'<div style="background: #f3f4f6; border-radius: 12px; padding: 16px; color: #111827;">'
+            f'<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; margin-bottom: 6px;">Descrição do Problema</div>'
+            f'<p style="white-space: pre-wrap; margin: 0; font-size: 14px; line-height: 1.6; color: #111827;">{description}</p>'
+            f'</div>'
+            f'{images_html}'
+        )
 
-            {images_html}
-
-            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
-            <p style="font-size: 11px; color: #94a3b8;">User Agent: {user_agent}<br/>ID do Registro: {report.id}</p>
-        </div>
-        """
+        html_body = BrevoEmailService.build_standard_email_html(
+            recipient_name="Desenvolvedor",
+            greeting="Olá, <strong>Desenvolvedor</strong>!",
+            body_paragraphs=[
+                f"Um novo reporte de problema foi enviado por <strong>{name}</strong> (<code>@{username}</code>).",
+                f"<strong>Título:</strong> {title}",
+            ],
+            highlight_card_html=bug_card_html,
+            title_header="Novo Bug Report",
+            subtitle_header="Taty's English Class • Suporte Técnico",
+            metadata_lines=[
+                f"<strong>Aluno:</strong> {name} (@{username})",
+                f"<strong>Email:</strong> {email or 'Não informado'}",
+                f"<strong>Página / URL:</strong> <a href=\"{page_url}\" style=\"color: #6366f1;\">{page_url or 'Não informada'}</a>",
+                f"<strong>User Agent:</strong> {user_agent or 'Não informado'}",
+                f"<strong>ID do Registro:</strong> {report.id}",
+            ],
+            footer_note="Reporte enviado automaticamente pelo formulário de suporte da plataforma.",
+            max_width=560,
+            accent_color="#dc2626",
+        )
 
         try:
             BrevoEmailService.send_email_detailed(

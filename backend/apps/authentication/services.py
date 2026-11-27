@@ -195,29 +195,51 @@ class AuthService:
             update_fields.extend(["reset_token", "reset_token_expires"])
         user.save(update_fields=update_fields)
 
+        from zoneinfo import ZoneInfo
         from apps.notifications.services import BrevoEmailService
 
         site_url = (
             os.getenv("FRONTEND_URL")
             or os.getenv("NEXT_PUBLIC_APP_URL")
-            or "http://localhost:3000"
+            or "https://tati-ai.vercel.app"
         )
         reset_link = f"{site_url.rstrip('/')}/reset-password?token={reset_token}"
+        requested_at = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M:%S GMT-03:00")
 
-        html_content = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; color: #333; padding: 20px;">
-            <h2 style="color: #6366f1;">Redefinição de Senha — Teacher Tati</h2>
-            <p>Olá, <strong>{user.name or user.username}</strong>!</p>
-            <p>Você solicitou a redefinição de senha para sua conta na Teacher Tati.</p>
-            <p style="margin: 24px 0;">
-                <a href="{reset_link}" style="background-color: #6366f1; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
-                    Redefinir Minha Senha
-                </a>
-            </p>
-            <p style="font-size: 13px; color: #666;">Ou copie o link: <a href="{reset_link}" style="color: #6366f1;">{reset_link}</a></p>
-            <p style="font-size: 12px; color: #999;">Este link expira em 30 minutos. Se você não solicitou, pode ignorar esta mensagem.</p>
-        </div>
-        """
+        link_box = (
+            f'<div style="background: #f3f4f6; border-radius: 12px; padding: 14px 16px; '
+            f'font-size: 12.5px; color: #4b5563; word-break: break-all;">'
+            f'<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; '
+            f'letter-spacing: 0.05em; color: #6b7280; margin-bottom: 6px;">Link direto</div>'
+            f'<a href="{reset_link}" style="color: #6366f1; text-decoration: none;">{reset_link}</a>'
+            f'</div>'
+            f'<p style="font-size: 13px; color: #6b7280; margin: 12px 0 0 0;">'
+            f'Este link expira em <strong>30 minutos</strong>.</p>'
+        )
+
+        html_content = BrevoEmailService.build_standard_email_html(
+            recipient_name=user.name or user.username,
+            greeting=f"Olá, <strong>{user.name or user.username}</strong>!",
+            body_paragraphs=[
+                "Recebemos uma solicitação para redefinir a senha da sua conta na Teacher Tati.",
+                "Clique no botão abaixo para criar uma nova senha com segurança:",
+            ],
+            action_url=reset_link,
+            action_label="Redefinir Minha Senha",
+            highlight_card_html=link_box,
+            title_header="Redefinição de Senha",
+            subtitle_header="Taty's English Class • Segurança",
+            alert_html=(
+                "<strong>Não foi você?</strong> Se você não solicitou a troca de senha, "
+                "ignore este e-mail. Sua senha atual continuará protegida e inalterada."
+            ),
+            metadata_lines=[
+                f"<strong>Conta:</strong> {user.username}",
+                f"<strong>Data/hora:</strong> {requested_at}",
+            ],
+            footer_note="Por segurança, nunca compartilhe este link com terceiros.",
+            max_width=480,
+        )
         BrevoEmailService.send_email(
             to_email=user.email or identifier,
             subject="Teacher Tati — Redefinição de Senha",

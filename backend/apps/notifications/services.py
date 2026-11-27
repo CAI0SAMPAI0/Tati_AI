@@ -90,54 +90,163 @@ def get_verified_sender_email() -> str:
     return fallback_email
 
 
+def _normalize_smtp_host(raw: str) -> str:
+    host = (raw or "").strip().strip('"').strip("'")
+    if not host:
+        return ""
+    if host.startswith("://"):
+        host = host[3:]
+    for prefix in ("smtp://", "smtps://", "http://", "https://"):
+        if host.lower().startswith(prefix):
+            host = host[len(prefix):]
+    host = host.strip().strip("/")
+    if host.lower() == "gmail.com":
+        return "smtp.gmail.com"
+    return host
+
+
+def _resolve_smtp_from_header(default_from: str, smtp_user: str, fallback_name: str = "Taty Hub") -> str:
+    raw = (default_from or "").strip().strip('"').strip("'")
+    user_clean = (smtp_user or "").strip().strip('"').strip("'")
+    if raw and "<" in raw and "@" in raw and ">" in raw:
+        return raw
+    if raw and "@" in raw:
+        return f"{fallback_name} <{raw}>"
+    display_name = raw or fallback_name
+    if user_clean and "@" in user_clean:
+        return f"{display_name} <{user_clean}>"
+    return display_name
+
+
+def _html_to_plain_text(html: str) -> str:
+    import re
+    from html import unescape
+
+    if not html:
+        return ""
+    text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", html)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</(p|div|h[1-6]|li|tr|hr)>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = unescape(text)
+    lines = [ln.strip() for ln in text.splitlines()]
+    return "\n".join(ln for ln in lines if ln).strip()
+
+
 class BrevoEmailService:
     @classmethod
     def build_standard_email_html(
             cls,
             recipient_name: str,
             body_paragraphs: list[str],
-            action_url: str,
-            action_label: str,
+            action_url: str = "",
+            action_label: str = "",
             highlight_card_html: str = "",
             title_header: str = "Teacher Tatiana Duarte",
-            subtitle_header: str = "Your personal AI English tutor",
+            subtitle_header: str = "Taty's English Class",
+            *,
+            greeting: Optional[str] = None,
+            alert_html: str = "",
+            metadata_lines: Optional[list[str]] = None,
+            footer_note: str = "",
+            max_width: int = 520,
+            accent_color: str = "#6366f1",
     ) -> str:
+        """
+        Gera HTML de e-mail unificado seguindo o padrão visual limpo do 2FA:
+        card branco arredondado (#ffffff, border #e5e7eb, radius 16px), título em destaque,
+        blocos suaves em #f3f4f6, caixa de alerta opcional, metadados e rodapé discreto.
+        """
+        greeting_html = ""
+        if greeting is not None:
+            if greeting.strip():
+                greeting_html = f'<p style="margin: 0 0 12px 0; font-size: 15px; color: #111827;">{greeting}</p>'
+        elif recipient_name:
+            greeting_html = (
+                f'<p style="margin: 0 0 12px 0; font-size: 15px; color: #111827;">'
+                f'Hello, <strong>{recipient_name}</strong>!</p>'
+            )
+
         body_paragraphs_html = "".join(
-            f'<p style="font-size: 15px; color: #334155; margin: 12px 0; line-height: 1.6;">{p}</p>'
-            for p in body_paragraphs
+            f'<p style="margin: 0 0 12px 0; font-size: 14.5px; color: #374151; line-height: 1.6;">{p}</p>'
+            for p in (body_paragraphs or [])
+            if p and str(p).strip()
         )
+
         highlight_section = (
-            f'<div style="margin-bottom: 24px;">{highlight_card_html}</div>'
-            if highlight_card_html.strip()
+            f'<div style="margin: 20px 0;">{highlight_card_html}</div>'
+            if (highlight_card_html or "").strip()
             else ""
         )
+
+        action_section = ""
+        if (action_url or "").strip() and (action_label or "").strip():
+            action_section = (
+                f'<div style="margin: 22px 0 6px 0; text-align: center;">'
+                f'<a href="{action_url}" style="background-color: {accent_color}; color: #ffffff; '
+                f'padding: 13px 24px; text-decoration: none; border-radius: 12px; font-weight: 700; '
+                f'font-size: 14.5px; display: inline-block;">{action_label}</a>'
+                f'</div>'
+            )
+
+        alert_section = ""
+        if (alert_html or "").strip():
+            alert_section = (
+                f'<div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 14px; '
+                f'padding: 16px; margin-top: 22px;">'
+                f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #991b1b;">{alert_html}</p>'
+                f'</div>'
+            )
+
+        metadata_section = ""
+        if metadata_lines:
+            meta_items = "".join(
+                f'<p style="margin: 0;">{line}</p>'
+                for line in metadata_lines
+                if line and str(line).strip()
+            )
+            if meta_items:
+                metadata_section = (
+                    f'<div style="border-top: 1px solid #e5e7eb; margin-top: 22px; padding-top: 16px; '
+                    f'font-size: 13px; line-height: 1.6; color: #4b5563;">{meta_items}</div>'
+                )
+
+        eyebrow_html = (
+            f'<p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; '
+            f'text-transform: uppercase; color: #6b7280;">{subtitle_header}</p>'
+            if (subtitle_header or "").strip()
+            else ""
+        )
+
+        footer_parts = []
+        if (footer_note or "").strip():
+            footer_parts.append(f'<p style="margin: 0 0 6px 0;">{footer_note}</p>')
+        footer_parts.append(
+            '<p style="margin: 0;">Taty\'s English Class — Teacher Tati AI. Todos os direitos reservados.</p>'
+        )
+        footer_html = "".join(footer_parts)
+
         return f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
-<body style="font-family: Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #333333; line-height: 1.6;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; padding: 32px 24px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);">
-        <div style="text-align: center; margin-bottom: 24px;">
-            <h2 style="color: #6366f1; margin: 0 0 4px 0; font-size: 22px; font-weight: 700;">{title_header}</h2>
-            <p style="color: #64748b; font-size: 14px; margin: 0;">{subtitle_header}</p>
-        </div>
+<body style="font-family: Arial, Helvetica, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px 12px; color: #111827; line-height: 1.55;">
+    <div style="font-family: Arial, Helvetica, sans-serif; max-width: {max_width}px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 16px; background-color: #ffffff; color: #111827;">
+        {eyebrow_html}
+        <h2 style="color: {accent_color}; margin: 0 0 16px 0; font-size: 21px; font-weight: 700; line-height: 1.25;">{title_header}</h2>
 
-        {highlight_section}
-
-        <p style="font-size: 16px; color: #1e293b; margin: 16px 0 12px 0;">Hello, <strong>{recipient_name}</strong>!</p>
+        {greeting_html}
         {body_paragraphs_html}
+        {highlight_section}
+        {action_section}
+        {alert_section}
+        {metadata_section}
 
-        <div style="text-align: center; margin: 32px 0;">
-            <a href="{action_url}" style="background-color: #6366f1; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; display: inline-block; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);">
-                {action_label}
-            </a>
+        <div style="border-top: 1px solid #e5e7eb; margin-top: 16px; padding-top: 16px; font-size: 12px; color: #6b7280;">
+            {footer_html}
         </div>
-
-        <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 32px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-            Tati AI — English Learning Experience. All rights reserved.
-        </p>
     </div>
 </body>
 </html>"""
@@ -163,25 +272,156 @@ class BrevoEmailService:
             recipient_name: str = None,
             attachments: Optional[List[dict]] = None,
     ) -> dict:
+        from django.conf import settings
         from apps.chat.audio_service import strip_emojis
 
         clean_subject = strip_emojis(subject) if subject else ""
         clean_html = strip_emojis(html_content) if html_content else ""
+        plain_text = _html_to_plain_text(clean_html) or clean_subject
+
+        raw_backend = getattr(settings, "EMAIL_BACKEND", None)
+        email_backend = (
+            raw_backend
+            if raw_backend is not None
+            else os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+        ).strip().strip('"').strip("'")
+
+        raw_host = getattr(settings, "EMAIL_HOST", None)
+        smtp_host = _normalize_smtp_host(
+            raw_host
+            if raw_host is not None
+            else (os.getenv("EMAIL_HOST") or os.getenv("SMTP_HOST", ""))
+        )
+
+        raw_user = getattr(settings, "EMAIL_HOST_USER", None)
+        smtp_user = (
+            raw_user
+            if raw_user is not None
+            else (os.getenv("EMAIL_HOST_USER") or os.getenv("SMTP_USER", ""))
+        ).strip().strip('"').strip("'")
+
+        raw_pass = getattr(settings, "EMAIL_HOST_PASSWORD", None)
+        smtp_pass = (
+            raw_pass
+            if raw_pass is not None
+            else (os.getenv("EMAIL_HOST_PASSWORD") or os.getenv("SMTP_PASSWORD", ""))
+        ).strip().strip('"').strip("'")
+
+        smtp_port = int(
+            getattr(settings, "EMAIL_PORT", None)
+            or os.getenv("EMAIL_PORT")
+            or os.getenv("SMTP_PORT")
+            or 587
+        )
+        use_ssl = bool(getattr(settings, "EMAIL_USE_SSL", smtp_port == 465))
+        use_tls = bool(getattr(settings, "EMAIL_USE_TLS", smtp_port == 587 and not use_ssl))
+        if use_ssl and use_tls:
+            use_tls = False
+        smtp_timeout = int(getattr(settings, "EMAIL_TIMEOUT", 12))
+
+        raw_default_from = getattr(settings, "DEFAULT_FROM_EMAIL", None)
+        default_from = (
+            raw_default_from
+            if raw_default_from is not None
+            else os.getenv("DEFAULT_FROM_EMAIL", "")
+        )
+        sender_name = os.getenv("SMTP_FROM_NAME", "Taty Hub")
+        smtp_from_header = _resolve_smtp_from_header(default_from, smtp_user, fallback_name=sender_name)
 
         brevo_key = get_brevo_api_key()
-        sender_email = get_verified_sender_email()
-        sender_name = os.getenv("SMTP_FROM_NAME", "Teacher Tati")
 
         diagnostics = {
             "to_email": to_email,
             "subject": clean_subject,
-            "sender_email": sender_email,
+            "sender_email": smtp_from_header if smtp_user else "",
+            "smtp_configured": bool(smtp_host and smtp_user and smtp_pass),
             "brevo_key_configured": bool(brevo_key),
             "attempts": [],
         }
 
-        #    1. BREVO HTTP API (Porta 443)                                   
+        #    1. GMAIL / DJANGO SMTP PRIMÁRIO                                  
+        is_non_smtp_backend = any(
+            token in email_backend.lower()
+            for token in ("locmem", "console", "dummy", "filebased")
+        )
+        if (smtp_host and smtp_user and smtp_pass) or (is_non_smtp_backend and smtp_host):
+            try:
+                import base64
+                import mimetypes
+                from django.core.mail import EmailMultiAlternatives, get_connection
+
+                connection = get_connection(
+                    backend=email_backend,
+                    host=smtp_host,
+                    port=smtp_port,
+                    username=smtp_user,
+                    password=smtp_pass,
+                    use_tls=use_tls,
+                    use_ssl=use_ssl,
+                    timeout=smtp_timeout,
+                    fail_silently=False,
+                )
+                msg = EmailMultiAlternatives(
+                    subject=clean_subject,
+                    body=plain_text,
+                    from_email=smtp_from_header,
+                    to=[to_email],
+                    connection=connection,
+                )
+                msg.attach_alternative(clean_html, "text/html")
+
+                if attachments:
+                    for att in attachments:
+                        content_b64 = att.get("content", "")
+                        att_name = att.get("name", "attachment.pdf")
+                        try:
+                            raw_bytes = base64.b64decode(content_b64)
+                            mime_type, _ = mimetypes.guess_type(att_name)
+                            msg.attach(att_name, raw_bytes, mime_type or "application/octet-stream")
+                        except Exception as att_err:
+                            logger.warning(f"[SMTP] Error attaching file {att_name}: {att_err}")
+
+                sent_count = msg.send(fail_silently=False)
+                if sent_count and sent_count > 0:
+                    provider_label = "Gmail SMTP" if "gmail" in smtp_host.lower() else f"SMTP ({smtp_host})"
+                    logger.info(
+                        f"[{provider_label}] E-mail enviado com sucesso para {to_email} (from={smtp_from_header})"
+                    )
+                    diagnostics["success"] = True
+                    diagnostics["provider"] = provider_label
+                    diagnostics["sender_email"] = smtp_from_header
+                    diagnostics["attempts"].append(
+                        {
+                            "provider": provider_label,
+                            "host": smtp_host,
+                            "port": smtp_port,
+                            "status": "sent",
+                        }
+                    )
+                    return diagnostics
+                raise RuntimeError("Django mail backend returned 0 sent messages.")
+            except Exception as e:
+                logger.error(f"[SMTP] Falha no envio primário SMTP ({smtp_host}): {e}. Acionando fallback Brevo...")
+                diagnostics["attempts"].append(
+                    {
+                        "provider": "Gmail SMTP" if "gmail" in smtp_host.lower() else "SMTP",
+                        "host": smtp_host,
+                        "error": str(e),
+                    }
+                )
+        else:
+            diagnostics["attempts"].append(
+                {
+                    "provider": "Gmail SMTP",
+                    "skipped": "Variáveis SMTP (EMAIL_HOST/EMAIL_HOST_USER/EMAIL_HOST_PASSWORD) não configuradas.",
+                }
+            )
+
+        #    2. BREVO HTTP API FALLBACK (Porta 443)                           
         if brevo_key:
+            brevo_sender_email = get_verified_sender_email()
+            if not diagnostics.get("sender_email"):
+                diagnostics["sender_email"] = brevo_sender_email
             url = "https://api.brevo.com/v3/smtp/email"
             headers = {
                 "api-key": brevo_key,
@@ -189,7 +429,7 @@ class BrevoEmailService:
                 "Accept": "application/json",
             }
             payload = {
-                "sender": {"name": sender_name, "email": sender_email},
+                "sender": {"name": sender_name, "email": brevo_sender_email},
                 "to": [{"email": to_email, "name": recipient_name or to_email}],
                 "subject": clean_subject,
                 "htmlContent": clean_html,
@@ -205,7 +445,7 @@ class BrevoEmailService:
                     res = client.post(url, headers=headers, json=payload)
                     diagnostics["attempts"].append(
                         {
-                            "provider": "Brevo HTTP API",
+                            "provider": "Brevo HTTP API (Fallback)",
                             "status_code": res.status_code,
                             "response": res.text,
                         }
@@ -213,32 +453,33 @@ class BrevoEmailService:
 
                     if res.status_code in (200, 201, 202):
                         logger.info(
-                            f"[Brevo] E-mail enviado com sucesso para {to_email}"
+                            f"[Brevo Fallback] E-mail enviado com sucesso para {to_email}"
                         )
                         diagnostics["success"] = True
                         diagnostics["provider"] = "Brevo"
+                        diagnostics["sender_email"] = brevo_sender_email
                         return diagnostics
                     else:
                         logger.error(
-                            f"[Brevo] Erro status {res.status_code}: {res.text}. Tentando provedores alternativos..."
+                            f"[Brevo Fallback] Erro status {res.status_code}: {res.text}. Tentando provedor secundário..."
                         )
             except Exception as e:
-                logger.error(f"[Brevo] Falha de conexão: {e}")
+                logger.error(f"[Brevo Fallback] Falha de conexão: {e}")
                 diagnostics["attempts"].append(
                     {
-                        "provider": "Brevo HTTP API",
+                        "provider": "Brevo HTTP API (Fallback)",
                         "error": str(e),
                     }
                 )
         else:
             diagnostics["attempts"].append(
                 {
-                    "provider": "Brevo HTTP API",
+                    "provider": "Brevo HTTP API (Fallback)",
                     "skipped": "Chave do Brevo não encontrada nas variáveis de ambiente.",
                 }
             )
 
-        #    2. RESEND HTTP API FALLBACK (Porta 443)                         
+        #    3. RESEND HTTP API FALLBACK SECUNDÁRIO (Porta 443)               
         resend_key = os.getenv("RESEND_API_KEY")
         if resend_key and not resend_key.startswith("xkeysib-"):
             try:
@@ -289,66 +530,15 @@ class BrevoEmailService:
                     }
                 )
 
-        #    3. SMTP FALLBACK (Gmail / Custom SMTP)                          
-        smtp_host = os.getenv("SMTP_HOST")
-        smtp_user = os.getenv("SMTP_USER")
-        smtp_pass = os.getenv("SMTP_PASSWORD")
-        if smtp_host and smtp_user and smtp_pass:
-            try:
-                import smtplib
-                import base64
-                from email.mime.text import MIMEText
-                from email.mime.multipart import MIMEMultipart
-                from email.mime.application import MIMEApplication
-
-                smtp_port = int(os.getenv("SMTP_PORT", "587"))
-                msg = MIMEMultipart("mixed")
-                msg["Subject"] = clean_subject
-                msg["From"] = f"{sender_name} <{smtp_user}>"
-                msg["To"] = to_email
-
-                html_part = MIMEText(clean_html, "html")
-                msg.attach(html_part)
-
-                if attachments:
-                    for att in attachments:
-                        content_b64 = att.get("content", "")
-                        att_name = att.get("name", "attachment.pdf")
-                        try:
-                            raw_bytes = base64.b64decode(content_b64)
-                            part = MIMEApplication(raw_bytes, Name=att_name)
-                            part["Content-Disposition"] = f'attachment; filename="{att_name}"'
-                            msg.attach(part)
-                        except Exception as att_err:
-                            logger.warning(f"[SMTP] Error attaching file {att_name}: {att_err}")
-
-                if smtp_port == 465:
-                    with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10) as server:
-                        server.login(smtp_user, smtp_pass)
-                        server.send_message(msg)
-                else:
-                    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                        server.starttls()
-                        server.login(smtp_user, smtp_pass)
-                        server.send_message(msg)
-
-                logger.info(
-                    f"[SMTP] E-mail enviado com sucesso via SMTP ({smtp_host}) para {to_email}"
-                )
-                diagnostics["success"] = True
-                diagnostics["provider"] = "SMTP"
-                diagnostics["attempts"].append({"provider": "SMTP", "status": "sent"})
-                return diagnostics
-            except Exception as e:
-                logger.error(f"[SMTP] Falha no envio SMTP: {e}")
-                diagnostics["attempts"].append({"provider": "SMTP", "error": str(e)})
-
         # Se nenhum provedor conseguiu enviar
         diagnostics["success"] = False
         logger.warning(
             f"[EmailService] Nenhum provedor de e-mail conseguiu entregar a mensagem para {to_email}."
         )
         return diagnostics
+
+
+EmailService = BrevoEmailService
 
 
 class WahaWhatsAppService:
@@ -1309,10 +1499,10 @@ class NotificationSchedulerService:
         body = f"Hello {first_name}! You are on a {streak_val}-day streak. Practice 5 minutes today with Teacher Tati to keep your progress on track."
 
         highlight_html = f"""
-        <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px; text-align: center;">
-            <div style="font-size: 12px; font-weight: 800; color: #6366f1; text-transform: uppercase; letter-spacing: 1px;">Current Streak</div>
-            <div style="font-size: 32px; font-weight: 900; color: #1e293b; margin: 4px 0;">{streak_val} Days</div>
-            <div style="font-size: 13px; color: #64748b;">Practice 5 minutes today to keep your streak alive</div>
+        <div style="background: #f3f4f6; border-radius: 12px; padding: 18px; text-align: center;">
+            <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.08em;">Current Streak</div>
+            <div style="font-size: 32px; font-weight: 800; color: #111827; margin: 6px 0;">{streak_val} Days</div>
+            <div style="font-size: 13px; color: #6b7280;">Practice 5 minutes today to keep your streak alive</div>
         </div>
         """
         html = BrevoEmailService.build_standard_email_html(
@@ -1324,6 +1514,8 @@ class NotificationSchedulerService:
             action_url="https://tati-ai.vercel.app/activities",
             action_label="Practice with Tati Now",
             highlight_card_html=highlight_html,
+            title_header="Keep Your Study Streak Alive",
+            subtitle_header="Taty's English Class • Daily Streak",
         )
 
         email_diag = (
@@ -1450,16 +1642,16 @@ class NotificationSchedulerService:
         body = f"Hello {first_name}! Your weekly report is ready: {mins_studied} min practiced and {acts_done} activities completed."
 
         stats_card_html = f"""
-        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+        <div style="background: #f3f4f6; border-radius: 12px; padding: 16px;">
             <table style="width: 100%; border-collapse: collapse; text-align: center;">
                 <tr>
-                    <td style="padding: 10px; width: 50%;">
-                        <div style="font-size: 24px; font-weight: 800; color: #6366f1;">{mins_studied} min</div>
-                        <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Study Time</div>
+                    <td style="padding: 8px; width: 50%;">
+                        <div style="font-size: 26px; font-weight: 800; color: #6366f1;">{mins_studied} min</div>
+                        <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Study Time</div>
                     </td>
-                    <td style="padding: 10px; width: 50%; border-left: 1px solid #e2e8f0;">
-                        <div style="font-size: 24px; font-weight: 800; color: #16a34a;">{acts_done}</div>
-                        <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Activities Completed</div>
+                    <td style="padding: 8px; width: 50%; border-left: 1px solid #e5e7eb;">
+                        <div style="font-size: 26px; font-weight: 800; color: #16a34a;">{acts_done}</div>
+                        <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Activities Completed</div>
                     </td>
                 </tr>
             </table>
@@ -1590,8 +1782,8 @@ class NotificationSchedulerService:
         body = f"Hello {first_name}, it has been a few days since your last practice. A quick 3-minute conversation keeps your English skills sharp."
 
         highlight_html = f"""
-        <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
-            <p style="margin: 0; font-size: 15px; font-style: italic; color: #1e293b;">"A quick 3-minute conversation today will keep your English fluent and natural."</p>
+        <div style="background: #f3f4f6; border-radius: 12px; padding: 16px;">
+            <p style="margin: 0; font-size: 14.5px; font-style: italic; color: #111827;">&ldquo;A quick 3-minute conversation today will keep your English fluent and natural.&rdquo;</p>
         </div>
         """
         html = BrevoEmailService.build_standard_email_html(
@@ -1603,6 +1795,8 @@ class NotificationSchedulerService:
             action_url="https://tati-ai.vercel.app/chat",
             action_label="Start Quick Practice",
             highlight_card_html=highlight_html,
+            title_header="Let's Practice English Today",
+            subtitle_header="Taty's English Class • Study Reminder",
         )
 
         email_diag = (
@@ -1710,9 +1904,9 @@ class NotificationSchedulerService:
         body = f"Hello {first_name}, your streak ended, but consistency is about bouncing right back. Today is Day 1 of your next streak!"
 
         highlight_html = f"""
-        <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px; text-align: center;">
-            <div style="font-size: 12px; font-weight: 800; color: #6366f1; text-transform: uppercase; letter-spacing: 1px;">Time for a Comeback</div>
-            <div style="font-size: 20px; font-weight: 800; color: #1e293b; margin: 4px 0;">Today is Day 1 of Your Next Streak</div>
+        <div style="background: #f3f4f6; border-radius: 12px; padding: 18px; text-align: center;">
+            <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.08em;">Time for a Comeback</div>
+            <div style="font-size: 20px; font-weight: 800; color: #111827; margin: 6px 0 0 0;">Today is Day 1 of Your Next Streak</div>
         </div>
         """
         html = BrevoEmailService.build_standard_email_html(
@@ -1724,6 +1918,8 @@ class NotificationSchedulerService:
             action_url="https://tati-ai.vercel.app/chat",
             action_label="Start Day 1 Now",
             highlight_card_html=highlight_html,
+            title_header="A Fresh Start Awaits You",
+            subtitle_header="Taty's English Class • Comeback",
         )
 
         email_diag = (
@@ -1776,10 +1972,10 @@ class NotificationSchedulerService:
         body = f"Congratulations {first_name}! You have reached a {milestone}-day study streak. You are building a powerful English habit."
 
         highlight_html = f"""
-        <div style="background-color: #f8fafc; border-left: 4px solid #16a34a; padding: 16px; border-radius: 8px; margin-bottom: 24px; text-align: center;">
-            <div style="font-size: 12px; font-weight: 800; color: #16a34a; text-transform: uppercase; letter-spacing: 1px;">Milestone Achieved</div>
-            <div style="font-size: 32px; font-weight: 900; color: #1e293b; margin: 4px 0;">{milestone} Days in a Row</div>
-            <div style="font-size: 13px; color: #64748b;">Outstanding dedication to your English learning</div>
+        <div style="background: #f3f4f6; border-radius: 12px; padding: 18px; text-align: center;">
+            <div style="font-size: 11px; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.08em;">Milestone Achieved</div>
+            <div style="font-size: 32px; font-weight: 800; color: #111827; margin: 6px 0;">{milestone} Days in a Row</div>
+            <div style="font-size: 13px; color: #6b7280;">Outstanding dedication to your English learning</div>
         </div>
         """
         html = BrevoEmailService.build_standard_email_html(
@@ -1791,6 +1987,8 @@ class NotificationSchedulerService:
             action_url="https://tati-ai.vercel.app/achievements",
             action_label="View Achievements",
             highlight_card_html=highlight_html,
+            title_header=f"Milestone: {milestone} Days in a Row",
+            subtitle_header="Taty's English Class • Achievements",
         )
 
         email_diag = (
@@ -1853,10 +2051,10 @@ class NotificationSchedulerService:
             title = "New Activity Available: Everyday English Practice"
             body = f"Hello {first_name}! Teacher Tatiana just published a new activity designed for your level. Check it out!"
             highlight_html = f"""
-            <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
-                <div style="font-size: 12px; font-weight: 800; color: #6366f1; text-transform: uppercase; letter-spacing: 1px;">New Activity</div>
-                <div style="font-size: 18px; font-weight: 800; color: #1e293b; margin: 4px 0;">Mastering Everyday English</div>
-                <div style="font-size: 13px; color: #64748b;">Interactive exercise designed for your current level</div>
+            <div style="background: #f3f4f6; border-radius: 12px; padding: 16px;">
+                <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.08em;">New Activity</div>
+                <div style="font-size: 18px; font-weight: 800; color: #111827; margin: 4px 0;">Mastering Everyday English</div>
+                <div style="font-size: 13px; color: #6b7280;">Interactive exercise designed for your current level</div>
             </div>
             """
             html = BrevoEmailService.build_standard_email_html(
@@ -1868,6 +2066,8 @@ class NotificationSchedulerService:
                 action_url="https://tati-ai.vercel.app/activities",
                 action_label="Start Activity Now",
                 highlight_card_html=highlight_html,
+                title_header="New Activity Available",
+                subtitle_header="Taty's English Class • Activities",
             )
             email = user.email
             email_diag = (

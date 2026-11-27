@@ -2485,8 +2485,8 @@ class DashboardService:
             clean_msg = message.strip()
 
             highlight = f"""
-            <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
-                <p style="margin: 0; font-size: 15px; font-style: italic; color: #1e293b;">"{clean_msg}"</p>
+            <div style="background: #f3f4f6; border-radius: 12px; padding: 16px; color: #111827;">
+                <p style="margin: 0; font-size: 15px; font-style: italic; color: #111827;">&ldquo;{clean_msg}&rdquo;</p>
             </div>
             """
             html_content = BrevoEmailService.build_standard_email_html(
@@ -2497,6 +2497,8 @@ class DashboardService:
                 action_url=chat_link,
                 action_label="Reply to Teacher Tati Now",
                 highlight_card_html=highlight,
+                title_header="Message from Teacher Tatiana",
+                subtitle_header="Taty's English Class • Direct Message",
             )
             diag = BrevoEmailService.send_email_detailed(
                 to_email=u.email,

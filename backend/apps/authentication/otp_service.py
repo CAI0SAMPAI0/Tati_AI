@@ -107,39 +107,33 @@ def _send_otp_via_channel(
     if channel == "email":
         target_email = (EMAIL_FEEDBACK or destination) if getattr(settings, "DEBUG", False) else destination
         subject = "Seu código de verificação - Teacher Tati"
-        html = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 16px; background-color: #ffffff; color: #111827;">
-          <h2 style="color: #6366f1; margin-top: 0;">Código de Verificação (2FA)</h2>
-          <p style="margin: 0 0 12px 0;">Olá, <strong>{user.name or user.username}</strong>!</p>
-          <p style="margin: 0 0 16px 0;">Use o código de 6 dígitos abaixo para confirmar seu acesso:</p>
-
-          <div style="font-size: 32px; font-weight: 800; letter-spacing: 8px; padding-left: 24px; text-align: center; padding-top: 16px; padding-bottom: 16px; padding-right: 16px; background: #f3f4f6; border-radius: 12px; color: #111827; margin: 20px 0;">
-            {code}
-          </div>
-
-          <p style="font-size: 13px; color: #6b7280; margin: 0;">
-            Este código expira em <strong>5 minutos</strong>.
-          </p>
-
-          <!-- Caixa de alerta vermelha -->
-          <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 14px; padding: 16px; margin-top: 22px;">
-            <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #991b1b;">
-              <strong>Não foi você?</strong> Alguém sabe a sua senha. Não informe o código, troque a senha imediatamente e avise o nosso suporte.
-            </p>
-          </div>
-
-          <!-- Bloco de IP e Data/Hora -->
-          <div style="border-top: 1px solid #e5e7eb; margin-top: 22px; padding-top: 16px; font-size: 13px; line-height: 1.6; color: #4b5563;">
-            <p style="margin: 0;"><strong>IP do acesso:</strong> {ip_address}</p>
-            <p style="margin: 0;"><strong>Data/hora:</strong> {accessed_at}</p>
-          </div>
-
-          <!-- Rodapé -->
-          <div style="border-top: 1px solid #e5e7eb; margin-top: 16px; padding-top: 16px; font-size: 12px; color: #6b7280;">
-            <p style="margin: 0;">Se você não solicitou este código, ignore este e-mail ou entre em contato com o suporte.</p>
-          </div>
-        </div>
-        """
+        code_box = (
+            f'<div style="font-size: 32px; font-weight: 800; letter-spacing: 8px; '
+            f'padding: 16px 16px 16px 24px; text-align: center; background: #f3f4f6; '
+            f'border-radius: 12px; color: #111827;">{code}</div>'
+            f'<p style="font-size: 13px; color: #6b7280; margin: 12px 0 0 0;">'
+            f'Este código expira em <strong>5 minutos</strong>.</p>'
+        )
+        html = BrevoEmailService.build_standard_email_html(
+            recipient_name=user.name or user.username,
+            greeting=f"Olá, <strong>{user.name or user.username}</strong>!",
+            body_paragraphs=[
+                "Use o código de 6 dígitos abaixo para confirmar seu acesso:",
+            ],
+            highlight_card_html=code_box,
+            title_header="Código de Verificação (2FA)",
+            subtitle_header="Taty's English Class • Segurança",
+            alert_html=(
+                "<strong>Não foi você?</strong> Alguém sabe a sua senha. Não informe o código, "
+                "troque a senha imediatamente e avise o nosso suporte."
+            ),
+            metadata_lines=[
+                f"<strong>IP do acesso:</strong> {ip_address}",
+                f"<strong>Data/hora:</strong> {accessed_at}",
+            ],
+            footer_note="Se você não solicitou este código, ignore este e-mail ou entre em contato com o suporte.",
+            max_width=480,
+        )
         ok = BrevoEmailService.send_email(
             to_email=target_email,
             subject=subject,
