@@ -1,0 +1,611 @@
+import json
+import logging
+from typing import Any, Dict, List
+
+logger = logging.getLogger(__name__)
+
+MCP_PROTOCOL_VERSION = "2024-11-05"
+
+# Curated JSON-RPC 2.0 MCP tool catalog exposed to Hermes Agent, Instinct / Open-Instinct,
+# Claude Desktop, Cursor, or any external MCP-compatible agent client.
+TATI_MCP_TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "tati_list_activities",
+        "description": (
+            "List and filter ALL Tati_AI activities across grammar, vocabulary, reading, listening, "
+            "worksheets, flashcards, simulations, games, news, podcasts, musics, CEFR references, and RAG materials. "
+            "Filter by CEFR level(s), category, topic/keyword, and publish status."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "string", "description": "CEFR level (A1, A2, B1, B2, C1, C2, or ALL)."},
+                "levels": {"type": "array", "items": {"type": "string"}, "description": "Multiple CEFR levels."},
+                "category": {"type": "string", "description": "Category (grammar, vocabulary, reading, listening, worksheets, flashcards, simulations, games, news, podcasts, musics, cefr_references, rag_materials, or all)."},
+                "topic": {"type": "string", "description": "Topic or keyword search filter."},
+                "status": {"type": "string", "enum": ["all", "published", "draft"]},
+                "limit": {"type": "integer", "default": 60},
+            },
+        },
+    },
+    {
+        "name": "tati_list_topics_by_level",
+        "description": "Group and filter available Tati_AI topics cleanly by CEFR level (A1..C2) and optional category/keyword.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "category": {"type": "string"},
+                "topic": {"type": "string"},
+                "limit_per_level": {"type": "integer", "default": 30},
+            },
+        },
+    },
+    {
+        "name": "tati_analyze_student_performance",
+        "description": (
+            "Run a deep 360-degree pedagogical performance analysis of a student: weekly study time, "
+            "activity scores by category, strongest/weakest areas, real grammar errors, pronunciation accuracy/fluency, "
+            "struggling vocabulary, exams, learning trail progress, feedbacks, and memory dossier."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {
+                "username": {"type": "string", "description": "Student username or name."},
+            },
+        },
+    },
+    {
+        "name": "tati_get_platform_overview",
+        "description": "Get global Tati_AI class analytics: total/active students, level distribution, difficulties, content counts, top students, and inactive students at risk.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "tati_list_students",
+        "description": "List students filtered by CEFR level or name/username search.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "string"},
+                "search": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_get_student_context",
+        "description": "Fetch a student's memory dossier and recent learning context.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {"username": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_list_flashcard_decks",
+        "description": "List Tati_AI flashcard decks (Modules and CEFR groups) filtered by level or search term.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"level": {"type": "string"}, "search": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_get_flashcard_deck",
+        "description": "Inspect every card, explanation, distractor, and image_prompt of an existing flashcard deck.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"deck_id": {"type": "string"}, "title": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_create_flashcard_deck",
+        "description": "Create an English flashcard deck (single or multi-level CEFR) with automatic Google Colab GPU SDXL images.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "cards"],
+            "properties": {
+                "title": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "level": {"type": "string"},
+                "description": {"type": "string"},
+                "is_published": {"type": "boolean", "default": False},
+                "generate_images": {"type": "boolean", "default": True},
+                "cards": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+    },
+    {
+        "name": "tati_update_flashcard_deck",
+        "description": "Update an existing flashcard deck's metadata, levels, cards, or image prompts and optionally regenerate Colab GPU images.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "deck_id": {"type": "string"},
+                "title": {"type": "string"},
+                "new_title": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "is_published": {"type": "boolean"},
+                "card_updates": {"type": "array", "items": {"type": "object"}},
+                "cards": {"type": "array", "items": {"type": "object"}},
+                "regenerate_images": {"type": "boolean"},
+                "overwrite_images": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "tati_regenerate_deck_images",
+        "description": "Queue Google Colab GPU image regeneration for an existing flashcard deck.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"deck_id": {"type": "string"}, "title": {"type": "string"}, "overwrite": {"type": "boolean", "default": True}},
+        },
+    },
+    {
+        "name": "tati_create_simulation",
+        "description": "Create a new English roleplay simulation scenario in Tati_AI.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "level": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "system_prompt": {"type": "string"},
+                "initial_message": {"type": "string"},
+                "emoji": {"type": "string"},
+                "is_published": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "tati_update_simulation",
+        "description": "Update an existing English roleplay simulation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "new_title": {"type": "string"},
+                "description": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "is_published": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "tati_create_game",
+        "description": "Create a Wordwall or external interactive English game.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "wordwall_url"],
+            "properties": {
+                "title": {"type": "string"},
+                "wordwall_url": {"type": "string"},
+                "description": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "is_published": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "tati_create_news",
+        "description": "Create a curated English reading/news item.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "url"],
+            "properties": {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "description": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "is_published": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "tati_create_podcast",
+        "description": "Create a new English Podcast or YouTube listening activity.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "url"],
+            "properties": {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "description": {"type": "string"},
+                "level": {"type": "string"},
+                "category": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_publish_material",
+        "description": "Publish or unpublish an existing flashcard_deck, simulation, game, or news item.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+                "type": {"type": "string", "enum": ["flashcard_deck", "simulation", "game", "news"]},
+                "id": {"type": "string"},
+                "deck_id": {"type": "string"},
+                "title": {"type": "string"},
+                "is_published": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_propose_learning_trail",
+        "description": "Create or update a structured English Learning Trail for a specific student or CEFR level(s), preserving existing progress.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["phases"],
+            "properties": {
+                "username": {"type": "string"},
+                "level": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "title": {"type": "string"},
+                "teacher_notes": {"type": "string"},
+                "is_unlocked_for_student": {"type": "boolean", "default": False},
+                "phases": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+    },
+    {
+        "name": "tati_get_student_trail",
+        "description": "Inspect a student's current Learning Trail and step completion progress.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {"username": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_toggle_student_trail_lock",
+        "description": "Unlock or lock a student's Learning Trail.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "is_unlocked_for_student"],
+            "properties": {
+                "username": {"type": "string"},
+                "is_unlocked_for_student": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "tati_generate_student_exam",
+        "description": "Generate a personalized Trimestral Exam for a student (pending teacher review).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {"username": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_list_exams",
+        "description": "List Trimestral Exams filtered by student, CEFR level, or status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"username": {"type": "string"}, "level": {"type": "string"}, "status": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_search_rag",
+        "description": "Search Tati_AI's RAG vector knowledge base or list indexed RAG materials.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "top_k": {"type": "integer", "default": 6}},
+        },
+    },
+    {
+        "name": "tati_create_rag_material",
+        "description": "Create and index a new Markdown/text pedagogical document in Tati_AI's RAG knowledge base.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "content"],
+            "properties": {
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "level": {"type": "string"},
+                "notes": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_list_feedbacks",
+        "description": "List student feedbacks filtered by level, area, student, or status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "string"},
+                "area": {"type": "string"},
+                "student": {"type": "string"},
+                "status": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_reply_feedback",
+        "description": "Reply to a student's feedback (triggers in-app notification, push & email).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["feedback_id", "reply"],
+            "properties": {
+                "feedback_id": {"type": "string"},
+                "reply": {"type": "string"},
+                "status": {"type": "string", "default": "resolved"},
+            },
+        },
+    },
+    {
+        "name": "tati_list_bug_reports",
+        "description": "List student-submitted developer bug reports.",
+        "inputSchema": {"type": "object", "properties": {"status": {"type": "string"}}},
+    },
+    {
+        "name": "tati_update_bug_report",
+        "description": "Update a developer bug report status (open, in_progress, resolved).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["bug_id", "status"],
+            "properties": {"bug_id": {"type": "string"}, "status": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_send_notification",
+        "description": "Send an in-app and optional push notification to a specific student or all students of a CEFR level.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "body"],
+            "properties": {
+                "username": {"type": "string"},
+                "level": {"type": "string"},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "category": {"type": "string", "default": "general"},
+                "url": {"type": "string", "default": "/notifications"},
+                "send_push": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_list_prompts",
+        "description": "List editable Tati_AI system prompt files.",
+        "inputSchema": {"type": "object", "properties": {"search": {"type": "string"}}},
+    },
+    {
+        "name": "tati_get_prompt",
+        "description": "Read a specific Tati_AI system prompt file and its required template variables.",
+        "inputSchema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+    },
+    {
+        "name": "tati_update_prompt",
+        "description": "Update a Tati_AI system prompt file (validates all required {variables}).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["name", "content"],
+            "properties": {"name": {"type": "string"}, "content": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_update_student_notes",
+        "description": "Update a student's custom AI tutor instructions (custom_prompt) or study_goals.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {
+                "username": {"type": "string"},
+                "custom_prompt": {"type": "string"},
+                "study_goals": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "name": "tati_manage_skill",
+        "description": "List, create/update, or delete custom SKILL.md skills for Hermes, Instinct, and/or Teacher Tati AI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "content": {"type": "string"},
+                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "enabled": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_manage_mcp",
+        "description": "List, add/update, or delete external MCP servers (HTTP/SSE/stdio) assigned to Hermes, Instinct, or Teacher Tati AI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "name": {"type": "string"},
+                "transport": {"type": "string", "enum": ["http", "sse", "stdio"], "default": "http"},
+                "url": {"type": "string"},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "headers": {"type": "object"},
+                "env": {"type": "object"},
+                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "enabled": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_manage_plugin",
+        "description": "List, create/update, or delete custom agent Plugins (http_tool, webhook, prompt_extension, hermes_package) for Hermes, Instinct, or Teacher Tati AI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "name": {"type": "string"},
+                "plugin_type": {"type": "string", "enum": ["http_tool", "webhook", "prompt_extension", "hermes_package"]},
+                "description": {"type": "string"},
+                "endpoint_url": {"type": "string"},
+                "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+                "headers": {"type": "object"},
+                "package_ref": {"type": "string"},
+                "instructions": {"type": "string"},
+                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "enabled": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_run_plugin",
+        "description": "Invoke an enabled custom HTTP API or Webhook plugin configured for your agents.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": {"type": "string"},
+                "payload": {"type": "object"},
+                "query_params": {"type": "object"},
+            },
+        },
+    },
+    {
+        "name": "tati_list_mcps",
+        "description": "List configured MCP servers, Tati_AI's MCP server endpoint, and Instinct external agent connection status.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "instinct_delegate",
+        "description": "Delegate an external task, web/browser workflow, or prompt to the connected Instinct / Open-Instinct agent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Natural-language task or prompt for Instinct."},
+                "tool": {"type": "string", "description": "Optional MCP tool name if Instinct is connected via MCP HTTP."},
+                "arguments": {"type": "object", "description": "Optional arguments for the Instinct MCP tool."},
+            },
+        },
+    },
+    {
+        "name": "notion_search",
+        "description": "Search pages, databases, and Wikis inside the user's connected Notion workspace (respects selected page scope).",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+    },
+    {
+        "name": "notion_list_subpages",
+        "description": "List nested subpages inside a Notion page or Wiki.",
+        "inputSchema": {"type": "object", "properties": {"page_id": {"type": "string"}, "title": {"type": "string"}}},
+    },
+    {
+        "name": "notion_read_page",
+        "description": "Read content and subpages of a Notion page.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "page_id": {"type": "string"},
+                "title": {"type": "string"},
+                "include_subpages": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "notion_create_page",
+        "description": "Create a new Notion page (only when explicitly requested).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "markdown"],
+            "properties": {
+                "parent_page_id": {"type": "string"},
+                "title": {"type": "string"},
+                "markdown": {"type": "string"},
+            },
+        },
+    },
+]
+
+
+class TatiMcpJsonRpcHandler:
+    """
+    Lightweight Streamable HTTP JSON-RPC 2.0 MCP Server embedded inside Tati_AI.
+    Allows NousResearch Hermes Agent, Instinct / Open-Instinct, or any MCP client
+    to discover and invoke every Tati_AI & scoped Notion tool natively via MCP.
+    """
+
+    @classmethod
+    def handle_rpc(
+        cls,
+        *,
+        user,
+        rpc_body: Dict[str, Any],
+        notion_token: str = "",
+        notion_cfg: Dict[str, Any] | None = None,
+        live_items: List[Dict[str, Any]] | None = None,
+    ) -> Dict[str, Any]:
+        req_id = rpc_body.get("id")
+        method = str(rpc_body.get("method") or "").strip()
+        params = rpc_body.get("params") if isinstance(rpc_body.get("params"), dict) else {}
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "tati-ai-mcp", "version": "2.0.0"},
+                },
+            }
+
+        if method in ("notifications/initialized", "initialized"):
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+        if method == "tools/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"tools": TATI_MCP_TOOLS},
+            }
+
+        if method == "tools/call":
+            from shared.hermes_tati_tools import HermesTatiToolExecutor
+
+            tool_name = str(params.get("name") or "").strip()
+            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            if not tool_name:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Missing required parameter 'name'."},
+                }
+
+            action_obj = dict(arguments)
+            action_obj["action"] = tool_name
+            exec_res = HermesTatiToolExecutor.execute(
+                user=user,
+                action_obj=action_obj,
+                notion_token=notion_token,
+                notion_cfg=notion_cfg or {},
+                live_items=live_items or [],
+            )
+            is_err = not bool(exec_res.get("ok"))
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(exec_res, ensure_ascii=False),
+                        }
+                    ],
+                    "isError": is_err,
+                },
+            }
+
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }

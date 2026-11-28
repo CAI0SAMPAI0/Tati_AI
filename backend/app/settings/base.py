@@ -527,12 +527,69 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-large-en-v1.5")
 AI_CACHE_ENABLED = os.getenv("AI_CACHE_ENABLED", "true").lower() in ("true", "1", "yes")
 AI_CACHE_TTL = int(os.getenv("AI_CACHE_TTL", "86400"))
 
-#    NOTIFICAÇÕES & FEEDBACK EMAILS                                     
+#    NOTIFICAÇÕES, SMTP (GMAIL PRIMÁRIO) & BREVO FALLBACK              
+def _normalize_email_host(raw: str) -> str:
+    host = (raw or "").strip().strip('"').strip("'")
+    if not host:
+        return ""
+    if host.startswith("://"):
+        host = host[3:]
+    for prefix in ("smtp://", "smtps://", "http://", "https://"):
+        if host.lower().startswith(prefix):
+            host = host[len(prefix):]
+    host = host.strip().strip("/")
+    if host.lower() == "gmail.com":
+        return "smtp.gmail.com"
+    return host
+
+
 DEV_NOTIFICATION_EMAIL = os.getenv(
     "DEV_NOTIFICATION_EMAIL", os.getenv("EMAIL_FEEDBACK", "")
 )
-DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", ""
+EMAIL_BACKEND = (
+    os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+    .strip()
+    .strip('"')
+    .strip("'")
+)
+EMAIL_HOST = _normalize_email_host(os.getenv("EMAIL_HOST") or os.getenv("SMTP_HOST", ""))
+EMAIL_PORT = int((os.getenv("EMAIL_PORT") or os.getenv("SMTP_PORT") or "587").strip().strip('"').strip("'"))
+EMAIL_USE_SSL = (
+    os.getenv("EMAIL_USE_SSL", "True" if EMAIL_PORT == 465 else "False")
+    .strip()
+    .strip('"')
+    .strip("'")
+    .lower()
+    in ("true", "1", "yes", "t")
+)
+EMAIL_USE_TLS = (
+    os.getenv("EMAIL_USE_TLS", "True" if EMAIL_PORT == 587 and not EMAIL_USE_SSL else "False")
+    .strip()
+    .strip('"')
+    .strip("'")
+    .lower()
+    in ("true", "1", "yes", "t")
+)
+if EMAIL_USE_SSL and EMAIL_USE_TLS:
+    EMAIL_USE_TLS = False
+EMAIL_HOST_USER = (
+    (os.getenv("EMAIL_HOST_USER") or os.getenv("SMTP_USER") or "")
+    .strip()
+    .strip('"')
+    .strip("'")
+)
+EMAIL_HOST_PASSWORD = (
+    (os.getenv("EMAIL_HOST_PASSWORD") or os.getenv("SMTP_PASSWORD") or "")
+    .strip()
+    .strip('"')
+    .strip("'")
+)
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "12"))
+DEFAULT_FROM_EMAIL = (
+    (os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "")
+    .strip()
+    .strip('"')
+    .strip("'")
 )
 
 #    GOOGLE OAUTH & REDIRECTS                                           

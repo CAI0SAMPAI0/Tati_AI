@@ -63,3 +63,42 @@ class SystemHealthAndMiddlewareTestCase(TestCase):
         for resp in responses:
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.json().get('status'), 'ok')
+
+    def test_asgi_lifespan_shutdown_does_not_raise_synchronous_only_operation(self):
+        import asyncio
+        from asgiref.sync import sync_to_async
+        from django.db import connections
+        from app.asgi import lifespan_handler
+
+        # Garante que existe uma conexão inicializada na MainThread (cenário real do boot ASGI)
+        _ = connections["default"]
+        self.assertTrue(len(connections.all(initialized_only=True)) >= 1)
+
+        sent_events = []
+        incoming = iter(
+            [
+                {"type": "lifespan.startup"},
+                {"type": "lifespan.shutdown"},
+            ]
+        )
+
+        async def _receive():
+            return next(incoming)
+
+        async def _send(event):
+            sent_events.append(event)
+
+        async def _run_lifespan():
+            # Inicializa também a conexão na thread worker do sync_to_async (cenário real de requests ASGI)
+            await sync_to_async(lambda: connections["default"], thread_sensitive=True)()
+            await lifespan_handler({"type": "lifespan"}, _receive, _send)
+
+        asyncio.run(_run_lifespan())
+
+        self.assertEqual(
+            sent_events,
+            [
+                {"type": "lifespan.startup.complete"},
+                {"type": "lifespan.shutdown.complete"},
+            ],
+        )

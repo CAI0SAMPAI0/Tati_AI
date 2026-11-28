@@ -345,6 +345,17 @@ class HermesTatiToolExecutor:
         if act in ("tati_generate_student_exam", "generate_student_exam"):
             return cls._generate_student_exam(user, action_obj)
 
+        # === 1B. EXTENDED TATI_AI ACTIVITIES, ANALYTICS, CRUD, RAG, MCP, SKILLS & INSTINCT ===
+        from shared.hermes_extended_tools import HermesExtendedToolExecutor
+
+        extended_res = HermesExtendedToolExecutor.dispatch(
+            user=user,
+            act=act,
+            action_obj=action_obj,
+        )
+        if extended_res is not None:
+            return extended_res
+
         # === 2. NOTION READ / SEARCH (CONTENT SOURCE — STRICTLY SCOPED TO SELECTED PAGES + AUTOMATIC SUBPAGES) ===
 
         if act in ("notion_read_page", "read_page"):

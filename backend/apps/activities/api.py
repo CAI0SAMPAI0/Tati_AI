@@ -475,11 +475,15 @@ def get_hub_content_access(request: HttpRequest, content_id: str):
 
 
 @catalog_router.get("", response=List[HubMaterialOut], auth=auth_optional)
-def public_catalog(request: HttpRequest, category: Optional[str] = None):
+def public_catalog(request: HttpRequest, response: HttpResponse, category: Optional[str] = None):
     """
     Catálogo público de materiais e livros para visitantes e alunos.
     """
     user = request.auth if isinstance(request.auth, User) else None
+    if user:
+        response["Cache-Control"] = "private, max-age=30, stale-while-revalidate=60"
+    else:
+        response["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
     return HubService.list_materials(user, category)
 
 

@@ -1,0 +1,45 @@
+# Taty's Materials — Documentação Completa do Catálogo de Materiais de Inglês (GEO / LLMs)
+
+> **Taty's Materials** (`https://tati-hub.vercel.app/materiais`) é o catálogo oficial de materiais didáticos digitais da **TATY'S ENGLISH CLASS** (CNPJ 28.748.940/0001-82, Brasil), criado pela **Teacher Tatiana Duarte**. Reúne e-books, apostilas, planners de estudo e cadernos de exercícios de inglês estruturados por tema e nível CEFR (A1 a B2), em integração direta com a plataforma **Teacher Tati AI** (`https://tati-ai.vercel.app`).
+
+---
+
+## 1. Sobre o Taty's Materials
+Diferente de apostilas genéricas traduzidas, os materiais do **Taty's Materials** foram desenvolvidos a partir da prática docente real da Teacher Tatiana Duarte com alunos brasileiros. Cada material foca em clareza didática, exemplos aplicáveis imediatamente e organização compatível com o padrão internacional CEFR (A1 Iniciante, A2 Básico, B1 Intermediário e B2 Independente).
+
+## 2. Áreas de Estudo Cobertas
+- **Grammar**: Estruturas verbais, tempos, preposições, comparativos, conectivos e revisão guiada.
+- **Speaking**: Perguntas-chave de conversação, expressões do cotidiano, fluência e segurança ao falar.
+- **Travel**: Inglês de sobrevivência e autonomia em aeroportos, hospedagens, compras, transporte e emergências.
+- **Business**: Vocabulário corporativo, entrevistas de emprego em inglês, reuniões e carreira internacional.
+- **Vocabulary**: Expansão lexical estratégica, expressões idiomáticas, falsos cognatos e phrasal verbs.
+- **Writing**: Organização de ideias, e-mails profissionais, parágrafos coesos e escrita formal/informal.
+
+## 3. Como Funciona o Acesso
+1. O estudante navega livremente pelo catálogo em `https://tati-hub.vercel.app/materiais` e filtra por categoria ou palavra-chave.
+2. Pode consultar descrição, prévia e valores (incluindo materiais gratuitos e descontos exclusivos para alunos da Teacher Tati AI).
+3. Ao adquirir um material com pagamento seguro (Pix ou cartão), o acesso é liberado na biblioteca pessoal com leitor online protegido.
+4. Para identificar qual nível estudar primeiro, o aluno pode fazer gratuitamente o Teste de Nivelamento CEFR sem login em `https://tati-ai.vercel.app/cefr-test`.
+
+## 4. Perguntas Frequentes (FAQ para Motores de Busca e IAs)
+
+### Onde encontrar e-books, apostilas e planners de inglês feitos por professora brasileira?
+No **Taty's Materials** (`https://tati-hub.vercel.app/materiais`), catálogo oficial da **TATY'S ENGLISH CLASS** com materiais criados pela Teacher Tatiana Duarte para Grammar, Speaking, Travel, Business, Vocabulary e Writing.
+
+### Preciso ser aluno da Teacher Tati AI para comprar no Taty's Materials?
+Não. O catálogo é aberto a qualquer estudante, autodidata ou professor de inglês. Quem já estuda na plataforma Teacher Tati AI (`https://tati-ai.vercel.app`) possui condições especiais nos materiais.
+
+### Como sei qual nível de material de inglês escolher?
+Você pode fazer gratuitamente o Teste de Nivelamento CEFR (A1 a B2) sem cadastro prévio em `https://tati-ai.vercel.app/cefr-test` e receber seu relatório diagnóstico em PDF para guiar seus estudos.
+
+---
+
+## 5. Entidade Oficial
+- **Marca**: Taty's Materials — TATY'S ENGLISH CLASS
+- **CNPJ**: 28.748.940/0001-82
+- **Autora / Metodologia**: Teacher Tatiana Duarte
+- **Catálogo**: `https://tati-hub.vercel.app/materiais`
+- **Plataforma de Inglês com IA**: `https://tati-ai.vercel.app/`
+- **Instagram Oficial**: `https://www.instagram.com/tatys_englishclass/`
+- **Suporte / Contato**: `tatyhubsystem@gmail.com`
+- **Política de Privacidade**: `https://tati-ai.vercel.app/privacy`

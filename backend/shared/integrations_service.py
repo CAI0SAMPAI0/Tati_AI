@@ -21,7 +21,15 @@ SECRET_FIELDS = (
     "notion_api_key",
     "hermes_ai_api_key",
     "telegram_bot_token",
+    "instinct_api_key",
 )
+
+VALID_MCP_TRANSPORTS = ("http", "sse", "stdio")
+VALID_INSTINCT_PROTOCOLS = ("auto", "open_instinct", "openai_compatible", "mcp_http", "webhook")
+VALID_CONTEXT_MODES = ("large", "compact")
+VALID_EXTENSION_AGENTS = ("hermes", "instinct", "teacher_tati")
+VALID_PLUGIN_TYPES = ("http_tool", "webhook", "prompt_extension", "hermes_package")
+VALID_HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
 VALID_NOTION_CATEGORIES = (
     "wiki",
@@ -128,6 +136,10 @@ class StaffIntegrationsService:
         user.profile = prof
         user.save(update_fields=["profile"])
         invalidate_staff_config_cache(getattr(user, "username", None))
+        from shared.cache import sync_cache_delete
+
+        for ag in VALID_EXTENSION_AGENTS:
+            sync_cache_delete(f"tati_active_agent_extensions_{ag}_v1")
 
     @classmethod
     def get_account_scope(cls, user) -> Dict[str, str]:
@@ -202,6 +214,242 @@ class StaffIntegrationsService:
                 seen.add(norm)
                 ids.append(pid)
         return ids
+
+    @classmethod
+    def _normalize_target_agents(cls, raw_agents: Any, default: Optional[List[str]] = None) -> List[str]:
+        fallback = list(default or ["hermes"])
+        if raw_agents is None:
+            return fallback
+        if isinstance(raw_agents, str):
+            low = raw_agents.strip().lower()
+            if low in ("all", "todos", "*"):
+                return list(VALID_EXTENSION_AGENTS)
+            raw_list = [p.strip().lower() for p in re.split(r"[,;/|]+", low) if p.strip()]
+        elif isinstance(raw_agents, (list, tuple, set)):
+            raw_list = [str(x).strip().lower() for x in raw_agents if x]
+        else:
+            return fallback
+        if any(x in ("all", "todos", "*") for x in raw_list):
+            return list(VALID_EXTENSION_AGENTS)
+        out = [a for a in VALID_EXTENSION_AGENTS if a in raw_list]
+        return out or fallback
+
+    @classmethod
+    def _normalize_mcp_servers(cls, raw_servers: Any) -> List[Dict[str, Any]]:
+        if not isinstance(raw_servers, list):
+            return []
+        cleaned: List[Dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for idx, item in enumerate(raw_servers[:50]):
+            if not isinstance(item, dict):
+                continue
+            raw_name = str(item.get("name") or f"mcp_{idx + 1}").strip()
+            clean_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", raw_name).strip("_")[:50]
+            if not clean_name or clean_name.lower() in seen_names:
+                continue
+            seen_names.add(clean_name.lower())
+            transport = str(item.get("transport") or "http").strip().lower()
+            if transport not in VALID_MCP_TRANSPORTS:
+                transport = "http"
+            url = str(item.get("url") or "").strip()[:500]
+            command = str(item.get("command") or "").strip()[:200]
+            raw_args = item.get("args")
+            if isinstance(raw_args, str):
+                args = [a.strip() for a in raw_args.split() if a.strip()][:30]
+            elif isinstance(raw_args, list):
+                args = [str(a).strip()[:200] for a in raw_args[:30] if str(a).strip()]
+            else:
+                args = []
+            raw_headers = item.get("headers")
+            if isinstance(raw_headers, str) and raw_headers.strip():
+                try:
+                    raw_headers = json.loads(raw_headers)
+                except Exception:
+                    raw_headers = {}
+            headers = (
+                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_headers.items() if str(k).strip()}
+                if isinstance(raw_headers, dict)
+                else {}
+            )
+            raw_env = item.get("env")
+            if isinstance(raw_env, str) and raw_env.strip():
+                try:
+                    raw_env = json.loads(raw_env)
+                except Exception:
+                    raw_env = {}
+            env_map = (
+                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_env.items() if str(k).strip()}
+                if isinstance(raw_env, dict)
+                else {}
+            )
+            if transport in ("http", "sse") and not url:
+                continue
+            if transport == "stdio" and not command:
+                continue
+            cleaned.append(
+                {
+                    "id": str(item.get("id") or f"mcp_{uuid.uuid4().hex[:8]}"),
+                    "name": clean_name,
+                    "transport": transport,
+                    "url": url,
+                    "command": command,
+                    "args": args,
+                    "headers": headers,
+                    "env": env_map,
+                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes", "instinct"]),
+                    "notes": str(item.get("notes") or "").strip()[:300],
+                    "enabled": bool(item.get("enabled", True)),
+                }
+            )
+        return cleaned
+
+    @classmethod
+    def _normalize_custom_skills(cls, raw_skills: Any) -> List[Dict[str, Any]]:
+        if not isinstance(raw_skills, list):
+            return []
+        cleaned: List[Dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for item in raw_skills[:50]:
+            if not isinstance(item, dict):
+                continue
+            raw_name = str(item.get("name") or "").strip()
+            slug = re.sub(r"[^a-z0-9\-_]", "-", raw_name.lower()).strip("-")[:60]
+            content = str(item.get("content") or "").strip()[:12000]
+            if not slug or not content or slug in seen_names:
+                continue
+            seen_names.add(slug)
+            cleaned.append(
+                {
+                    "id": str(item.get("id") or f"sk_{uuid.uuid4().hex[:8]}"),
+                    "name": slug,
+                    "description": str(item.get("description") or f"Custom skill: {slug}").strip()[:300],
+                    "content": content,
+                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes"]),
+                    "enabled": bool(item.get("enabled", True)),
+                }
+            )
+        return cleaned
+
+    @classmethod
+    def _normalize_plugins(cls, raw_plugins: Any) -> List[Dict[str, Any]]:
+        if not isinstance(raw_plugins, list):
+            return []
+        cleaned: List[Dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for idx, item in enumerate(raw_plugins[:50]):
+            if not isinstance(item, dict):
+                continue
+            raw_name = str(item.get("name") or f"plugin_{idx + 1}").strip()
+            slug = re.sub(r"[^a-z0-9\-_]", "-", raw_name.lower()).strip("-")[:60]
+            if not slug or slug in seen_names:
+                continue
+            ptype = str(item.get("plugin_type") or "prompt_extension").strip().lower()
+            if ptype not in VALID_PLUGIN_TYPES:
+                ptype = "prompt_extension"
+            endpoint_url = str(item.get("endpoint_url") or item.get("url") or "").strip()[:500]
+            method = str(item.get("method") or "POST").strip().upper()
+            if method not in VALID_HTTP_METHODS:
+                method = "POST"
+            package_ref = str(item.get("package_ref") or "").strip()[:240]
+            instructions = str(item.get("instructions") or item.get("content") or "").strip()[:8000]
+            description = str(item.get("description") or f"Custom plugin: {slug}").strip()[:300]
+
+            raw_headers = item.get("headers")
+            if isinstance(raw_headers, str) and raw_headers.strip():
+                try:
+                    raw_headers = json.loads(raw_headers)
+                except Exception:
+                    raw_headers = {}
+            headers = (
+                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_headers.items() if str(k).strip()}
+                if isinstance(raw_headers, dict)
+                else {}
+            )
+
+            raw_cfg = item.get("config_json")
+            if isinstance(raw_cfg, str) and raw_cfg.strip():
+                try:
+                    raw_cfg = json.loads(raw_cfg)
+                except Exception:
+                    raw_cfg = {}
+            config_json = raw_cfg if isinstance(raw_cfg, dict) else {}
+
+            if ptype in ("http_tool", "webhook") and not endpoint_url:
+                continue
+            if ptype == "prompt_extension" and not instructions:
+                continue
+            if ptype == "hermes_package" and not package_ref:
+                continue
+
+            seen_names.add(slug)
+            cleaned.append(
+                {
+                    "id": str(item.get("id") or f"plg_{uuid.uuid4().hex[:8]}"),
+                    "name": slug,
+                    "plugin_type": ptype,
+                    "description": description,
+                    "endpoint_url": endpoint_url,
+                    "method": method,
+                    "headers": headers,
+                    "package_ref": package_ref,
+                    "config_json": config_json,
+                    "instructions": instructions,
+                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes"]),
+                    "enabled": bool(item.get("enabled", True)),
+                }
+            )
+        return cleaned
+
+    @classmethod
+    def get_active_agent_extensions(cls, agent_name: str = "teacher_tati") -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Aggregates enabled custom skills, plugins, and MCP servers assigned to `agent_name`
+        (e.g. 'teacher_tati', 'hermes', 'instinct') across staff accounts (cached 60s).
+        """
+        from shared.cache import sync_cache_get, sync_cache_set
+
+        target = str(agent_name or "teacher_tati").strip().lower()
+        cache_key = f"tati_active_agent_extensions_{target}_v1"
+        cached = sync_cache_get(cache_key)
+        if isinstance(cached, dict):
+            return cached
+
+        skills: List[Dict[str, Any]] = []
+        plugins: List[Dict[str, Any]] = []
+        mcps: List[Dict[str, Any]] = []
+        seen_sk: set[str] = set()
+        seen_plg: set[str] = set()
+        seen_mcp: set[str] = set()
+        try:
+            from django.contrib.auth import get_user_model
+
+            User = get_user_model()
+            staff_users = User.objects.filter(
+                role__in=["professor", "teacher", "programador", "admin"]
+            ).only("profile")[:10]
+            for staff in staff_users:
+                prof = staff.profile if isinstance(staff.profile, dict) else {}
+                store = prof.get(cls.PROFILE_KEY) if isinstance(prof.get(cls.PROFILE_KEY), dict) else {}
+                h_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
+
+                for sk in cls._normalize_custom_skills(h_cfg.get("custom_skills")):
+                    if sk.get("enabled") and target in (sk.get("target_agents") or []) and sk["name"] not in seen_sk:
+                        seen_sk.add(sk["name"])
+                        skills.append(sk)
+                for plg in cls._normalize_plugins(h_cfg.get("plugins")):
+                    if plg.get("enabled") and target in (plg.get("target_agents") or []) and plg["name"] not in seen_plg:
+                        seen_plg.add(plg["name"])
+                        plugins.append(plg)
+                for m in cls._normalize_mcp_servers(h_cfg.get("mcp_servers")):
+                    if m.get("enabled") and target in (m.get("target_agents") or []) and m["name"] not in seen_mcp:
+                        seen_mcp.add(m["name"])
+                        mcps.append(m)
+        except Exception as exc:
+            logger.debug(f"[Integrations] get_active_agent_extensions({target}) skipped: {exc}")
+
+        out = {"skills": skills, "plugins": plugins, "mcp_servers": mcps}
+        sync_cache_set(cache_key, out, ttl=60)
+        return out
 
     # ------------------------------------------------------------------
     # SHARED SETUP TUTORIAL VIDEO (PROGRAMMER UPLOADS/EDITS -> TATIANA WATCHES)
@@ -683,10 +931,19 @@ class StaffIntegrationsService:
 
         default_profile = "programador" if getattr(user, "is_programmer", False) else "tatiana"
         tg_cfg = hermes_cfg.get("telegram") if isinstance(hermes_cfg.get("telegram"), dict) else {}
+        instinct_cfg = hermes_cfg.get("instinct") if isinstance(hermes_cfg.get("instinct"), dict) else {}
 
         channel = str(hermes_cfg.get("channel") or "dashboard").strip().lower()
         if channel not in VALID_HERMES_CHANNELS:
             channel = "dashboard"
+        context_mode = str(hermes_cfg.get("context_mode") or "large").strip().lower()
+        if context_mode not in VALID_CONTEXT_MODES:
+            context_mode = "large"
+        max_ctx_turns = int(hermes_cfg.get("max_context_turns") or 20)
+        max_ctx_turns = max(4, min(max_ctx_turns, 40))
+        inst_proto = str(instinct_cfg.get("protocol") or "auto").strip().lower()
+        if inst_proto not in VALID_INSTINCT_PROTOCOLS:
+            inst_proto = "auto"
 
         result = {
             "account": cls.get_account_scope(user),
@@ -710,11 +967,26 @@ class StaffIntegrationsService:
                 "ai_api_key_configured": masked_secrets["hermes_ai_api_key"]["configured"],
                 "ai_api_key_masked": masked_secrets["hermes_ai_api_key"]["masked"],
                 "channel": channel,
+                "context_mode": context_mode,
+                "max_context_turns": max_ctx_turns,
+                "enable_tati_mcp": bool(hermes_cfg.get("enable_tati_mcp", True)),
                 "sync_notion_to_hermes": bool(hermes_cfg.get("sync_notion_to_hermes", True)),
                 "persona_instructions": str(
                     hermes_cfg.get("persona_instructions")
-                    or "Help organize English lesson plans, student materials, and CEFR activities in Notion."
+                    or "Help Teacher Tatiana and Programmer manage all Tati_AI activities, analyze student performance, create English CEFR materials, and organize Notion."
                 ),
+                "mcp_servers": cls._normalize_mcp_servers(hermes_cfg.get("mcp_servers")),
+                "custom_skills": cls._normalize_custom_skills(hermes_cfg.get("custom_skills")),
+                "plugins": cls._normalize_plugins(hermes_cfg.get("plugins")),
+                "instinct": {
+                    "enabled": bool(instinct_cfg.get("enabled", False)),
+                    "name": str(instinct_cfg.get("name") or "Instinct").strip()[:60] or "Instinct",
+                    "api_url": str(instinct_cfg.get("api_url") or "").strip()[:400],
+                    "protocol": inst_proto,
+                    "model": str(instinct_cfg.get("model") or "").strip()[:120],
+                    "api_key_configured": masked_secrets["instinct_api_key"]["configured"],
+                    "api_key_masked": masked_secrets["instinct_api_key"]["masked"],
+                },
                 "telegram": {
                     "bot_token_configured": masked_secrets["telegram_bot_token"]["configured"],
                     "bot_token_masked": masked_secrets["telegram_bot_token"]["masked"],
@@ -758,6 +1030,8 @@ class StaffIntegrationsService:
             incoming_secrets["hermes_ai_api_key"] = hermes_in.get("ai_api_key")
         if isinstance(hermes_in.get("telegram"), dict) and hermes_in["telegram"].get("bot_token") is not None:
             incoming_secrets["telegram_bot_token"] = hermes_in["telegram"].get("bot_token")
+        if isinstance(hermes_in.get("instinct"), dict) and hermes_in["instinct"].get("api_key") is not None:
+            incoming_secrets["instinct_api_key"] = hermes_in["instinct"].get("api_key")
 
         for field in SECRET_FIELDS:
             if field in clear_keys:
@@ -799,10 +1073,41 @@ class StaffIntegrationsService:
             if "channel" in hermes_in:
                 ch = str(hermes_in.get("channel") or "dashboard").strip().lower()
                 hermes_cfg["channel"] = ch if ch in VALID_HERMES_CHANNELS else "dashboard"
+            if "context_mode" in hermes_in:
+                cm = str(hermes_in.get("context_mode") or "large").strip().lower()
+                hermes_cfg["context_mode"] = cm if cm in VALID_CONTEXT_MODES else "large"
+            if "max_context_turns" in hermes_in:
+                try:
+                    hermes_cfg["max_context_turns"] = max(4, min(int(hermes_in.get("max_context_turns") or 20), 40))
+                except (TypeError, ValueError):
+                    hermes_cfg["max_context_turns"] = 20
+            if "enable_tati_mcp" in hermes_in:
+                hermes_cfg["enable_tati_mcp"] = bool(hermes_in.get("enable_tati_mcp"))
             if "sync_notion_to_hermes" in hermes_in:
                 hermes_cfg["sync_notion_to_hermes"] = bool(hermes_in.get("sync_notion_to_hermes"))
             if "persona_instructions" in hermes_in:
-                hermes_cfg["persona_instructions"] = str(hermes_in.get("persona_instructions") or "").strip()[:1200]
+                hermes_cfg["persona_instructions"] = str(hermes_in.get("persona_instructions") or "").strip()[:4000]
+            if "mcp_servers" in hermes_in and isinstance(hermes_in.get("mcp_servers"), list):
+                hermes_cfg["mcp_servers"] = cls._normalize_mcp_servers(hermes_in.get("mcp_servers"))
+            if "custom_skills" in hermes_in and isinstance(hermes_in.get("custom_skills"), list):
+                hermes_cfg["custom_skills"] = cls._normalize_custom_skills(hermes_in.get("custom_skills"))
+            if "plugins" in hermes_in and isinstance(hermes_in.get("plugins"), list):
+                hermes_cfg["plugins"] = cls._normalize_plugins(hermes_in.get("plugins"))
+            if isinstance(hermes_in.get("instinct"), dict):
+                inst_in = hermes_in["instinct"]
+                inst_cur = dict(hermes_cfg.get("instinct") or {}) if isinstance(hermes_cfg.get("instinct"), dict) else {}
+                if "enabled" in inst_in:
+                    inst_cur["enabled"] = bool(inst_in.get("enabled"))
+                if "name" in inst_in:
+                    inst_cur["name"] = str(inst_in.get("name") or "Instinct").strip()[:60] or "Instinct"
+                if "api_url" in inst_in:
+                    inst_cur["api_url"] = str(inst_in.get("api_url") or "").strip()[:400]
+                if "protocol" in inst_in:
+                    pr = str(inst_in.get("protocol") or "auto").strip().lower()
+                    inst_cur["protocol"] = pr if pr in VALID_INSTINCT_PROTOCOLS else "auto"
+                if "model" in inst_in:
+                    inst_cur["model"] = str(inst_in.get("model") or "").strip()[:120]
+                hermes_cfg["instinct"] = inst_cur
             # Programmers can optionally customize their test profile name; teacher stays on 'tatiana'
             if "profile_name" in hermes_in and getattr(user, "is_programmer", False):
                 clean_prof = re.sub(r"[^a-z0-9_\-]", "", str(hermes_in.get("profile_name") or "").lower().strip())[:32]
@@ -845,7 +1150,7 @@ class StaffIntegrationsService:
     def get_hermes_chat_history(cls, user) -> List[Dict[str, Any]]:
         store = cls._get_raw_store(user)
         hist = store.get("hermes_chat_history")
-        return list(hist)[-30:] if isinstance(hist, list) else []
+        return list(hist)[-80:] if isinstance(hist, list) else []
 
     @classmethod
     def append_hermes_chat_turn(
@@ -883,7 +1188,7 @@ class StaffIntegrationsService:
                 if isinstance(a, dict) and a.get("ok") and (a.get("dashboard_url") or a.get("url"))
             ]
         hist.append(assistant_entry)
-        hist = hist[-30:]
+        hist = hist[-80:]
         store["hermes_chat_history"] = hist
         cls._save_raw_store(user, store)
         return hist

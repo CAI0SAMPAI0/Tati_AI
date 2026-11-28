@@ -7,7 +7,7 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--storage.tsdb.retention.time=15d"
+      - "--storage.tsdb.retention.time=7d"
       - "--web.enable-lifecycle"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -25,10 +25,10 @@ services:
       resources:
         limits:
           cpus: "0.5"
-          memory: 512M
+          memory: 256M
         reservations:
           cpus: "0.05"
-          memory: 128M
+          memory: 96M
       labels:
         - "traefik.enable=true"
         - "traefik.http.routers.prometheus.rule=Host(`prometheus.${DOMAIN}`)"
@@ -117,45 +117,6 @@ services:
           cpus: "0.15"
           memory: 64M
 
-  loki:
-    image: grafana/loki:3.4.2
-    user: "0"
-    command: -config.file=/etc/loki/loki-config.yml
-    volumes:
-      - ./monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
-      - tati_ai_loki_data:/loki
-    networks:
-      - tati_monitoring_net
-    deploy:
-      replicas: 1
-      placement:
-        constraints:
-          - node.role == manager
-      restart_policy:
-        condition: on-failure
-      resources:
-        limits:
-          cpus: "0.4"
-          memory: 256M
-
-  promtail:
-    image: grafana/promtail:3.4.2
-    command: -config.file=/etc/promtail/promtail-config.yml
-    volumes:
-      - ./monitoring/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      - tati_monitoring_net
-    deploy:
-      mode: global
-      restart_policy:
-        condition: on-failure
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 192M
-
   grafana:
     image: grafana/grafana:11.5.2
     user: "0"
@@ -190,7 +151,7 @@ services:
       resources:
         limits:
           cpus: "0.5"
-          memory: 384M
+          memory: 256M
         reservations:
           cpus: "0.05"
           memory: 96M
@@ -207,6 +168,4 @@ volumes:
   tati_ai_prometheus_data:
     external: true
   tati_ai_grafana_data:
-    external: true
-  tati_ai_loki_data:
     external: true

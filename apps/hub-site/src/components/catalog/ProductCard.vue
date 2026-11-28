@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, defineAsyncComponent } from 'vue';
 import {
   BookOpen,
   MessageCircle,
@@ -8,11 +8,10 @@ import {
   PenLine,
   Library,
   Sparkles,
+  ShoppingCart,
 } from 'lucide-vue-next';
-import CheckoutFlow from '@/components/CheckoutFlow.vue';
 import {
   type CatalogMaterial,
-  type MaterialCategory,
   categoryLabel,
   categoryStyles,
   normalizeCategory,
@@ -20,6 +19,9 @@ import {
   formatPrice,
 } from '@/lib/catalog';
 import { useAuthStore } from '@/stores/auth';
+
+// Monta CheckoutFlow sob demanda apenas quando o usuário clica em "Comprar"
+const CheckoutFlow = defineAsyncComponent(() => import('@/components/CheckoutFlow.vue'));
 
 const props = defineProps<{
   item: CatalogMaterial;
@@ -32,6 +34,7 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 const imageError = ref(false);
+const checkoutMounted = ref(false);
 
 const category = computed(() => normalizeCategory(props.item.category));
 const styles = computed(() => categoryStyles(category.value));
@@ -71,7 +74,7 @@ const preview = computed(() => {
 </script>
 
 <template>
-  <article class="card-surface flex h-full flex-col overflow-hidden transition hover:-translate-y-0.5 hover:shadow-glow">
+  <article class="card-surface hub-card-perf flex h-full flex-col overflow-hidden transition-transform duration-150 hover:-translate-y-0.5">
     <!-- Header -->
     <div :class="['flex items-center justify-between px-4 py-2.5 text-[10px] font-bold uppercase tracking-wider', styles.header]">
       <span>{{ categoryLabel(category) }}</span>
@@ -89,6 +92,8 @@ const preview = computed(() => {
           v-if="preview && !imageError"
           :src="preview"
           :alt="item.title"
+          loading="lazy"
+          decoding="async"
           class="h-full w-full object-cover"
           @error="imageError = true"
          referrerpolicy="no-referrer" />
@@ -111,6 +116,8 @@ const preview = computed(() => {
           v-if="preview && !imageError"
           :src="preview"
           :alt="item.title"
+          loading="lazy"
+          decoding="async"
           class="h-full w-full object-cover"
           @error="imageError = true"
          referrerpolicy="no-referrer" />
@@ -139,11 +146,23 @@ const preview = computed(() => {
         Ler agora
       </router-link>
 
-      <!-- Se NÃO comprou ou deslogado: Botão de Compra -->
+      <!-- Se NÃO comprou ou deslogado: Botão leve que monta CheckoutFlow apenas ao clicar -->
       <div v-else class="flex-shrink-0">
+        <button
+          v-if="!checkoutMounted"
+          type="button"
+          class="btn-primary flex items-center gap-1.5 px-3 py-1.5 text-xs"
+          @click="checkoutMounted = true"
+        >
+          <ShoppingCart :size="14" />
+          Comprar
+        </button>
         <CheckoutFlow
+          v-else
           :item="{ id: item.id, title: item.title, price }"
+          :auto-open="true"
           @access-granted="emit('accessGranted')"
+          @closed="checkoutMounted = false"
         />
       </div>
     </div>

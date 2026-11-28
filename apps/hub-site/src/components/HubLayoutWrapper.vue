@@ -21,7 +21,7 @@ const isLoginPage = computed(() => route.path === '/login');
 
     <div
       :class="[
-        'flex min-w-0 flex-1 flex-col transition-all duration-300',
+        'flex min-w-0 flex-1 flex-col transition-[margin-left] duration-200',
         sidebarOpen ? 'md:ml-64' : 'md:ml-0',
       ]"
     >

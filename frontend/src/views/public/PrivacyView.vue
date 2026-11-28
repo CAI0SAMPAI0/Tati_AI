@@ -15,7 +15,7 @@ import {
 import Button from '@/components/ui/Button.vue';
 
 const router = useRouter();
-const CONTACT_EMAIL = 'cmsampaio135@gmail.com';
+const CONTACT_EMAIL = 'tatyhubsystem@gmail.com';
 </script>
 
 <template>

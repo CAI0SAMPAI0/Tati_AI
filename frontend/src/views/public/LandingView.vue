@@ -21,7 +21,10 @@ const isRedirecting = ref(false);
 const isScrolled = ref(false);
 const selectedAccent = ref<'US' | 'UK'>('US');
 const logoError = ref(false);
+const teacherPhotoError = ref(false);
 const HUB_URL = 'https://tati-hub.vercel.app/';
+const INSTAGRAM_URL = 'https://www.instagram.com/tatys_englishclass/';
+const SUPPORT_EMAIL = 'tatyhubsystem@gmail.com';
 
 const NAV_LINKS = [
   { label: 'Teste CEFR', href: '#cefr', external: false },
@@ -596,22 +599,38 @@ onUnmounted(() => {
       <section class="lp-section lp-school" id="escola" aria-labelledby="escola-title">
         <div class="lp-wrap lp-school-grid">
           <figure class="lp-school-photo">
+            <picture v-if="!teacherPhotoError">
+              <source srcset="/images/teacher-tatiana.webp" type="image/webp" />
+              <img
+                src="/images/teacher-tatiana.jpg"
+                alt="Teacher Tatiana Duarte — Fundadora da TATY'S ENGLISH CLASS"
+                loading="lazy"
+                decoding="async"
+                @error="teacherPhotoError = true"
+              />
+            </picture>
             <img
-              v-if="!logoError"
+              v-else-if="!logoError"
               src="/images/tati_logo.jpg"
               alt="TATY'S ENGLISH CLASS — Teacher Tati AI"
               loading="lazy"
+              decoding="async"
             />
             <div v-else class="lp-school-fallback">TT</div>
+            <figcaption class="lp-school-caption">
+              <strong>Teacher Tatiana Duarte</strong>
+              <span>Fundadora · @tatys_englishclass</span>
+            </figcaption>
           </figure>
 
           <div class="lp-school-copy">
             <p class="lp-group-title">Institucional</p>
             <h2 id="escola-title">TATY'S ENGLISH CLASS</h2>
             <p>
-              Ensino de inglês humanizado potencializado por inteligência artificial. Prática guiada
-              de conversação, correção gentil, exercícios de pronúncia e materiais didáticos
-              estruturados pelo padrão internacional CEFR.
+              Idealizada pela <strong>Teacher Tatiana Duarte</strong>, a TATY'S ENGLISH CLASS une
+              ensino de inglês humanizado à inteligência artificial: prática guiada de conversação,
+              correção gentil, exercícios de pronúncia e materiais didáticos estruturados pelo padrão
+              internacional CEFR.
             </p>
 
             <dl class="lp-school-stats">
@@ -639,8 +658,12 @@ onUnmounted(() => {
                 <dd class="lp-mono">28.748.940/0001-82</dd>
               </div>
               <div>
-                <dt>Plataforma</dt>
-                <dd>Teacher Tati AI · Online 24/7</dd>
+                <dt>Instagram Oficial</dt>
+                <dd>
+                  <a :href="INSTAGRAM_URL" target="_blank" rel="noopener noreferrer">
+                    @tatys_englishclass
+                  </a>
+                </dd>
               </div>
               <div>
                 <dt>Materiais</dt>
@@ -648,6 +671,12 @@ onUnmounted(() => {
                   <a :href="HUB_URL" target="_blank" rel="noopener noreferrer">
                     Taty's Materials Hub
                   </a>
+                </dd>
+              </div>
+              <div>
+                <dt>Suporte</dt>
+                <dd>
+                  <a :href="`mailto:${SUPPORT_EMAIL}`">{{ SUPPORT_EMAIL }}</a>
                 </dd>
               </div>
               <div>
@@ -756,6 +785,12 @@ onUnmounted(() => {
           <h2>Institucional</h2>
           <ul>
             <li><a href="#escola">TATY'S ENGLISH CLASS</a></li>
+            <li>
+              <a :href="INSTAGRAM_URL" target="_blank" rel="noopener noreferrer">
+                Instagram (@tatys_englishclass)
+              </a>
+            </li>
+            <li><a :href="`mailto:${SUPPORT_EMAIL}`">Suporte ({{ SUPPORT_EMAIL }})</a></li>
             <li><a href="#duvidas">Dúvidas Frequentes</a></li>
             <li><RouterLink to="/privacy">Política de Privacidade (LGPD)</RouterLink></li>
           </ul>
@@ -1856,14 +1891,44 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center top;
+  display: block;
 }
 
 .lp-school-photo::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 62%, rgba(15, 13, 23, 0.5));
+  background: linear-gradient(180deg, transparent 54%, rgba(15, 13, 23, 0.82) 100%);
   pointer-events: none;
+}
+
+.lp-school-caption {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(213, 180, 221, 0.28);
+  background: rgba(15, 13, 23, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.lp-school-caption strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1.25;
+}
+
+.lp-school-caption span {
+  font: 400 11.5px/1.3 var(--mono);
+  color: var(--brand-soft);
 }
 
 .lp-school-fallback {
@@ -1933,9 +1998,7 @@ onUnmounted(() => {
   border-right: 1px solid var(--line);
 }
 
-.lp-facts-card div:last-child {
-  grid-column: 1 / -1;
-  border-right: 0;
+.lp-facts-card div:nth-last-child(-n + 2) {
   border-bottom: 0;
 }
 

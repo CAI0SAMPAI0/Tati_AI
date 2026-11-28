@@ -6,14 +6,16 @@ import { apiGet, HUB_ENDPOINTS, type PremiumCatalogItem } from '@tati/hub-core';
 import { useAuthStore } from '@/stores/auth';
 import ProductCard from '@/components/catalog/ProductCard.vue';
 import type { CatalogMaterial } from '@/lib/catalog';
+import { getCachedEntry, setCachedEntry } from '@/lib/cache';
 
 const authStore = useAuthStore();
+const cacheKey = computed(() => `my_materials_${authStore.user?.id || authStore.user?.username || 'anon'}`);
 
 const query = useQuery<CatalogMaterial[]>({
   queryKey: computed(() => ['hub-my-materials', authStore.user?.id || authStore.user?.username]),
   queryFn: () =>
-    apiGet<PremiumCatalogItem[]>(HUB_ENDPOINTS.HUB_PUBLIC).then((catalog) =>
-      catalog
+    apiGet<PremiumCatalogItem[]>(HUB_ENDPOINTS.HUB_PUBLIC).then((catalog) => {
+      const owned = catalog
         .filter((entry) => entry.has_access)
         .map((entry) => ({
           id: entry.id,
@@ -25,9 +27,14 @@ const query = useQuery<CatalogMaterial[]>({
           category: entry.category,
           is_featured: entry.is_featured,
           has_access: true,
-        }))
-    ),
+        }));
+      setCachedEntry(cacheKey.value, owned, 20 * 60 * 1000);
+      return owned;
+    }),
+  initialData: () => getCachedEntry<CatalogMaterial[]>(cacheKey.value)?.data,
+  initialDataUpdatedAt: () => getCachedEntry<CatalogMaterial[]>(cacheKey.value)?.updatedAt,
   enabled: computed(() => authStore.isLoaded && Boolean(authStore.token) && Boolean(authStore.user)),
+  staleTime: 5 * 60 * 1000,
 });
 
 const items = computed<CatalogMaterial[]>(() => query.data.value ?? []);

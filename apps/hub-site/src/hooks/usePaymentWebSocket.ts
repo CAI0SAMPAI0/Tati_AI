@@ -1,6 +1,10 @@
 import { ref, onMounted, onUnmounted, watch, type Ref } from 'vue';
 import { getStoredSession } from '@tati/hub-core';
 import { resolveApiUrl } from '@/lib/catalog';
+import {
+  HUB_PAYMENT_STATUS_EVENT,
+  isSharedHubSocketConnected,
+} from '@/hooks/useHubRealtime';
 
 export interface PaymentStatusMessage {
   type: 'payment_status';
@@ -24,7 +28,26 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   let isComponentMounted = true;
 
+  function dispatchStatus(data: PaymentStatusMessage) {
+    if (!isComponentMounted || data.type !== 'payment_status') return;
+    if (data.status === 'confirmed') {
+      options.onConfirmed?.(data);
+    } else if (data.status === 'refused') {
+      options.onRefused?.(data);
+    }
+  }
+
+  function onSharedEvent(event: Event) {
+    const custom = event as CustomEvent<PaymentStatusMessage>;
+    if (custom?.detail) {
+      dispatchStatus(custom.detail);
+    }
+  }
+
   function cleanup() {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(HUB_PAYMENT_STATUS_EVENT, onSharedEvent);
+    }
     if (pingInterval) {
       clearInterval(pingInterval);
       pingInterval = null;
@@ -41,15 +64,23 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
   }
 
   function connect() {
-    const isEnabled = typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
+    const isEnabled =
+      typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
     if (!isComponentMounted || !isEnabled) return;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(HUB_PAYMENT_STATUS_EVENT, onSharedEvent);
+    }
+
+    // Reutiliza o WebSocket único compartilhado do Hub se já estiver ativo
+    if (isSharedHubSocketConnected()) return;
 
     const session = getStoredSession();
     if (!session?.token) return;
 
-    const apiUrl = resolveApiUrl();
-    const wsBase = apiUrl.replace(/^https/, 'wss').replace(/^http/, 'ws');
-    const url = `${wsBase}/payments/ws?token=${session.token}`;
+    const apiUrl = resolveApiUrl().replace(/\/+$/, '');
+    const wsBase = apiUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+    const url = `${wsBase}/ws/notifications?token=${encodeURIComponent(session.token)}`;
 
     try {
       const socket = new WebSocket(url);
@@ -59,7 +90,7 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
         if (!isComponentMounted) return;
         pingInterval = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
-            socket.send('ping');
+            socket.send(JSON.stringify({ type: 'ping' }));
           }
         }, 30_000);
       };
@@ -67,14 +98,12 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
       socket.onmessage = (event) => {
         if (!isComponentMounted || event.data === 'pong') return;
         try {
-          const data = JSON.parse(event.data) as PaymentStatusMessage;
-          if (data.type !== 'payment_status') return;
-
-          if (data.status === 'confirmed') {
-            options.onConfirmed?.(data);
-          } else if (data.status === 'refused') {
-            options.onRefused?.(data);
-          }
+          const parsed = JSON.parse(event.data);
+          const payload =
+            parsed?.data && typeof parsed.data === 'object'
+              ? { ...parsed.data, type: parsed.data.type || parsed.type }
+              : parsed;
+          dispatchStatus(payload as PaymentStatusMessage);
         } catch {
           // mensagem não-JSON ignorada
         }
@@ -111,7 +140,8 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
 
   onMounted(() => {
     isComponentMounted = true;
-    const isEnabled = typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
+    const isEnabled =
+      typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
     if (isEnabled) connect();
   });
 

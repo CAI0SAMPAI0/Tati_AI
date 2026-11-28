@@ -32,7 +32,7 @@ if ! docker network inspect tati_monitoring_net >/dev/null 2>&1; then
     echo "[OK] Rede tati_monitoring_net criada"
 fi
 
-for vol in tati_ai_prometheus_data tati_ai_grafana_data tati_ai_loki_data; do
+for vol in tati_ai_prometheus_data tati_ai_grafana_data; do
     if ! docker volume inspect "$vol" >/dev/null 2>&1; then
         docker volume create "$vol" >/dev/null
         echo "[OK] Volume persistente $vol criado"
