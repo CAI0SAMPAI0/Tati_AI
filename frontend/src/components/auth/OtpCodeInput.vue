@@ -13,12 +13,13 @@ const emit = defineEmits<{
     (e: 'resend'): void;
 }>();
 
+const DEFAULT_COOLDOWN_SECONDS = 30;
 const digits = ref<string[]>(['', '', '', '', '', '']);
 const inputs = ref<HTMLInputElement[]>([]);
-const secondsLeft = ref(props.cooldown ?? 60);
+const secondsLeft = ref(props.cooldown ?? DEFAULT_COOLDOWN_SECONDS);
 let timer: ReturnType<typeof setInterval> | null = null;
 
-function startCooldown(secs = 60) {
+function startCooldown(secs = props.cooldown ?? DEFAULT_COOLDOWN_SECONDS) {
     secondsLeft.value = secs;
     if (timer) clearInterval(timer);
     timer = setInterval(() => {
@@ -73,10 +74,10 @@ function handleKeydown(idx: number, e: KeyboardEvent) {
 function handleResend() {
     if (secondsLeft.value > 0 || props.disabled) return;
     emit('resend');
-    startCooldown(60);
+    startCooldown(props.cooldown ?? DEFAULT_COOLDOWN_SECONDS);
 }
 
-onMounted(() => startCooldown(props.cooldown ?? 60));
+onMounted(() => startCooldown(props.cooldown ?? DEFAULT_COOLDOWN_SECONDS));
 onUnmounted(() => {
     if (timer) clearInterval(timer);
 });

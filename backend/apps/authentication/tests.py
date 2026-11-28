@@ -265,3 +265,44 @@ class AuthenticationSecurityTestCase(TestCase):
         self.assertEqual(response_direct.status_code, 403)
         self.assertIn("Acesso direto bloqueado", response_direct.content.decode("utf-8"))
 
+    def test_presence_prunes_stale_channels_and_dashboard_overlays_live_online(self):
+        import time
+        from django.core.cache import cache
+        from apps.notifications.presence import (
+            PRESENCE_CHANNELS_KEY_PREFIX,
+            PRESENCE_ONLINE_USERS_KEY,
+            CHANNEL_STALE_SECONDS,
+            PresenceService,
+        )
+        from apps.dashboard.services import DashboardService
+
+        cache.clear()
+        User.objects.create(
+            username='live_presence_student',
+            email='live@example.com',
+            name='Live Student',
+            role=UserRole.STUDENT,
+        )
+
+        # 1. Busca inicial popula cache com is_online=False
+        first_list = DashboardService.get_students_list()
+        row1 = next(s for s in first_list if s['username'] == 'live_presence_student')
+        self.assertFalse(row1['is_online'])
+
+        # 2. Aluno conecta via WS / HTTP heartbeat -> cache hit de get_students_list DEVE refletir is_online=True na hora!
+        PresenceService.mark_online('chan_live_1', 'live_presence_student', broadcast=False)
+        second_list = DashboardService.get_students_list()
+        row2 = next(s for s in second_list if s['username'] == 'live_presence_student')
+        self.assertTrue(row2['is_online'])
+
+        # 3. Canal órfão (sem ping por > CHANNEL_STALE_SECONDS) é limpo automaticamente
+        stale_ts = time.time() - (CHANNEL_STALE_SECONDS + 30)
+        cache.set(f'{PRESENCE_CHANNELS_KEY_PREFIX}live_presence_student', {'chan_dead': stale_ts}, timeout=600)
+        cache.set(PRESENCE_ONLINE_USERS_KEY, {'live_presence_student'}, timeout=600)
+        self.assertNotIn('live_presence_student', PresenceService.get_online_usernames())
+
+        third_list = DashboardService.get_students_list()
+        row3 = next(s for s in third_list if s['username'] == 'live_presence_student')
+        self.assertFalse(row3['is_online'])
+        cache.clear()
+

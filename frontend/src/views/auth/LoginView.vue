@@ -74,6 +74,7 @@ const twoFactorOtpId = ref('');
 const twoFactorCode = ref('');
 const twoFactorDest = ref('');
 const twoFactorSelectedChannel = ref<'email' | 'whatsapp'>('email');
+const twoFactorCooldown = ref(30);
 
 function persist2faState() {
   if (typeof window === 'undefined') return;
@@ -329,6 +330,7 @@ async function handleSend2faCode(channel: 'email' | 'whatsapp') {
     const res = await send2faLoginCode(twoFactorChallenge.value.challenge_token, channel);
     twoFactorOtpId.value = res.otp_id;
     twoFactorDest.value = res.masked_destination;
+    twoFactorCooldown.value = res.cooldown_seconds || 30;
     twoFactorCode.value = '';
     persist2faState();
   } catch (err: any) {
@@ -721,6 +723,7 @@ async function handleResetSubmit() {
           <div v-else class="space-y-4">
             <OtpCodeInput
               v-model="twoFactorCode"
+              :cooldown="twoFactorCooldown"
               :disabled="loading"
               @complete="handleVerify2faCode"
               @resend="handleSend2faCode(twoFactorSelectedChannel)"

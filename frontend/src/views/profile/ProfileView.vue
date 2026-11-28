@@ -112,6 +112,7 @@ const tfWhatsappInput = ref(
 const tfOtpId = ref('');
 const tfOtpCode = ref('');
 const tfMaskedDest = ref('');
+const tfCooldown = ref(30);
 const tfDisablePassword = ref('');
 const tfLoading = ref(false);
 
@@ -154,6 +155,7 @@ async function handleStart2faSetup() {
     });
     tfOtpId.value = res.otp_id;
     tfMaskedDest.value = res.masked_destination;
+    tfCooldown.value = res.cooldown_seconds || 30;
     tfOtpCode.value = '';
     toast.success(`Verification code sent to ${res.masked_destination}`);
   } catch (err: any) {
@@ -1031,7 +1033,7 @@ async function handleDeleteAccount() {
               <p class="text-xs text-text-muted text-center">
                 Enter the 6-digit verification code sent to <strong>{{ tfMaskedDest }}</strong>:
               </p>
-              <OtpCodeInput v-model="tfOtpCode" :disabled="tfLoading" @complete="handleConfirm2faSetup"
+              <OtpCodeInput v-model="tfOtpCode" :cooldown="tfCooldown" :disabled="tfLoading" @complete="handleConfirm2faSetup"
                 @resend="handleStart2faSetup" />
               <div class="flex gap-2">
                 <Button variant="secondary" class="flex-1" @click="tfOtpId = ''">Cancel</Button>

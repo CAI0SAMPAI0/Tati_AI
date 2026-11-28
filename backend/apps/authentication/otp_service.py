@@ -24,7 +24,7 @@ EMAIL_FEEDBACK = os.getenv("EMAIL_FEEDBACK")
 
 OTP_TTL_SECONDS = 300
 CHALLENGE_TTL_SECONDS = 600
-RESEND_COOLDOWN_SECONDS = 60
+RESEND_COOLDOWN_SECONDS = 30
 MAX_VERIFY_ATTEMPTS = 5
 MAX_REQUESTS_PER_WINDOW = 5
 RATE_LIMIT_WINDOW_SECONDS = 900
@@ -89,7 +89,7 @@ def _enforce_rate_limit(scope: str, key: str) -> None:
 
 def _enforce_cooldown(cooldown_key: str) -> None:
     if cache.get(cooldown_key):
-        raise HttpError(429, "Aguarde 60 segundos antes de solicitar um novo código.")
+        raise HttpError(429, f"Aguarde {RESEND_COOLDOWN_SECONDS} segundos antes de solicitar um novo código.")
     cache.set(cooldown_key, 1, timeout=RESEND_COOLDOWN_SECONDS)
 
 

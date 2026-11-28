@@ -242,6 +242,32 @@ class DashboardService:
         return res
 
     @staticmethod
+    def _overlay_live_presence(students: list[dict]) -> list[dict]:
+        """Sobrepõe status online e última atividade em tempo real sobre a lista de alunos (mesmo em cache hit)."""
+        if not students:
+            return students
+        from apps.notifications.presence import PresenceService
+
+        online_usernames = PresenceService.get_online_usernames()
+        live_last_active = PresenceService.get_last_active_map(
+            [s.get("username") for s in students if s.get("username")]
+        )
+        enriched = []
+        for s in students:
+            uname = s.get("username")
+            is_online = uname in online_usernames
+            live_ts = live_last_active.get(uname)
+            item = dict(s)
+            item["is_online"] = is_online
+            if is_online:
+                item["is_using_now"] = True
+            if live_ts and (not item.get("last_active") or live_ts > str(item.get("last_active"))):
+                item["last_active"] = live_ts
+                item["last_activity"] = live_ts
+            enriched.append(item)
+        return enriched
+
+    @staticmethod
     def get_students_list(search: str = None, level: str = None) -> list[dict]:
         ver = get_cache_version("dashboard_students_list_ver")
         cache_key = (
@@ -251,7 +277,7 @@ class DashboardService:
         )
         cached = sync_cache_get(cache_key)
         if cached is not None:
-            return cached
+            return DashboardService._overlay_live_presence(cached)
 
         users = (
             User.objects.exclude(username__in=EXCLUDED_USERS)
@@ -1579,8 +1605,8 @@ class DashboardService:
 
         subs = list(
             ActivitySubmission.objects.filter(username__in=usernames)
-            .defer("student_answer", "teacher_feedback", "ai_feedback")
-            .order_by("-created_at")[:500]
+            .only("id", "activity_type", "module_id", "score", "status", "metadata", "created_at")
+            .order_by("-created_at")[:200]
         )
 
         counts = {
@@ -1752,7 +1778,9 @@ class DashboardService:
             )
             counts["pronunciation"] = pron_qs.count()
             prons = list(
-                pron_qs.defer("user_audio_b64").order_by("-created_at")[:500]
+                pron_qs.only(
+                    "id", "mode", "target_phrase", "spoken_phrase", "score", "created_at"
+                ).order_by("-created_at")[:100]
             )
             for p in prons:
                 mode_desc = (
@@ -1890,9 +1918,14 @@ class DashboardService:
         
     @staticmethod
     def get_student_pronunciation_practice(username: str) -> dict:
-        u = User.objects.filter(username=username).first()
+        cache_key = f"dashboard_student_pron_v2_{str(username or '').strip().lower()}"
+        cached = sync_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        u = User.objects.filter(username=username).only("username", "email", "level").first()
         if not u:
-            u = User.objects.filter(username__iexact=username).first()
+            u = User.objects.filter(username__iexact=username).only("username", "email", "level").first()
         if not u:
             raise HttpError(404, "Estudante não encontrado.")
 
@@ -1906,13 +1939,28 @@ class DashboardService:
             usernames.extend(same_email)
         usernames = list(set(usernames))
 
-        pronunciations = (
-            PronunciationHistory.objects.filter(
-                Q(username__in=usernames) | Q(username__iexact=username)
-            )
-            .defer("user_audio_b64")
-            .order_by("-created_at")
+        base_qs = PronunciationHistory.objects.filter(
+            Q(username__in=usernames) | Q(username__iexact=username)
         )
+        agg = base_qs.aggregate(
+            total=Count("id"),
+            completed=Count("id", filter=Q(score__gte=70)),
+        )
+        items = list(
+            base_qs.only(
+                "id",
+                "target_phrase",
+                "spoken_phrase",
+                "score",
+                "accuracy_score",
+                "words_result",
+                "accent",
+                "mode",
+                "created_at",
+            )
+            .order_by("-created_at")[:100]
+        )
+
         pronunciation_list = [
             {
                 "id": str(p.id),
@@ -1924,29 +1972,27 @@ class DashboardService:
                 "spoken_phrase": p.spoken_phrase,
                 "score": p.score,
                 "accuracy_score": p.accuracy_score,
-                "words_result": p.words_result,
-                "feedback": p.feedback,
+                "words_result": p.words_result if isinstance(p.words_result, list) else [],
                 "accent": p.accent,
                 "mode": p.mode,
                 "created_at": p.created_at.isoformat() if p.created_at else None,
             }
-            for p in pronunciations[:500]
+            for p in items
         ]
 
-        last_item = pronunciations.first()
         last_practice_date = (
-            last_item.created_at.isoformat() if last_item and last_item.created_at else None
+            items[0].created_at.isoformat() if items and items[0].created_at else None
         )
 
-        return {
+        res = {
             "pronunciation_list": pronunciation_list,
-            "total_pronunciations": pronunciations.count(),
-            "pronunciation_completed": pronunciations.filter(score__gte=70).count(),
+            "total_pronunciations": int(agg.get("total") or 0),
+            "pronunciation_completed": int(agg.get("completed") or 0),
             "last_practice_date": last_practice_date,
             "current_level": u.level or "A1",
-            "messages_count": Message.objects.filter(username__in=usernames, role="user").count(),
-            "exercises_completed": ActivitySubmission.objects.filter(username__in=usernames).count(),
         }
+        sync_cache_set(cache_key, res, ttl=60)
+        return res
     
     @staticmethod
     def get_weekly_activity(week_offset: int = 0) -> dict:

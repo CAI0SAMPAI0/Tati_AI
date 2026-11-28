@@ -39,6 +39,8 @@ import {
   setActivityCache,
   TTL_1_DAY_MS,
 } from '@/utils/activityCache';
+import { getLivePresenceSnapshot } from '@/utils/livePresence';
+import { getGlobalNotificationSocket } from '@/ws/notificationSocket';
 
 const route = useRoute();
 const router = useRouter();
@@ -160,6 +162,36 @@ function handleStudentUpdated(patch?: Record<string, any>) {
   loadDashboardData(true);
 }
 
+function applyLivePresenceToList(list: any[]): any[] {
+  const { hasSynced, onlineUsers, lastActiveByUser } = getLivePresenceSnapshot();
+  if (!hasSynced) return list;
+  return list.map((item: any) => {
+    const uname = item?.username;
+    if (!uname) return item;
+    const isOnline = onlineUsers.has(uname);
+    const liveTs = lastActiveByUser.get(uname);
+    const nextLastActive =
+      liveTs && (!item.last_active || liveTs > String(item.last_active))
+        ? liveTs
+        : item.last_active;
+    if (item.is_online === isOnline && item.last_active === nextLastActive) {
+      return item;
+    }
+    return {
+      ...item,
+      is_online: isOnline,
+      last_active: nextLastActive,
+    };
+  });
+}
+
+function requestLivePresenceSync() {
+  const ws = getGlobalNotificationSocket();
+  if (ws && ws.isOpen()) {
+    ws.send({ type: 'request_presence_sync' });
+  }
+}
+
 async function loadDashboardData(isSilent = false) {
   const CACHE_STATS_KEY = 'dashboard:stats';
   const CACHE_STUDENTS_KEY = 'dashboard:students';
@@ -169,7 +201,7 @@ async function loadDashboardData(isSilent = false) {
     const cachedStudents = peekActivityCache<any[]>(CACHE_STUDENTS_KEY);
     if (cachedStats || (cachedStudents && cachedStudents.length > 0)) {
       if (cachedStats) stats.value = cachedStats;
-      if (cachedStudents) students.value = cachedStudents;
+      if (cachedStudents) students.value = applyLivePresenceToList(cachedStudents);
       isLoadingData.value = false;
     } else {
       isLoadingData.value = true;
@@ -192,10 +224,11 @@ async function loadDashboardData(isSilent = false) {
         setActivityCache(CACHE_STATS_KEY, statsRes, TTL_1_DAY_MS);
       }
       if (studentsRes && studentsRes.length > 0) {
-        students.value = studentsRes;
-        setActivityCache(CACHE_STUDENTS_KEY, studentsRes, TTL_1_DAY_MS);
+        const merged = applyLivePresenceToList(studentsRes);
+        students.value = merged;
+        setActivityCache(CACHE_STUDENTS_KEY, merged, TTL_1_DAY_MS);
         if (selectedStudent.value) {
-          const freshSelected = studentsRes.find((s: any) => s.username === selectedStudent.value.username);
+          const freshSelected = merged.find((s: any) => s.username === selectedStudent.value.username);
           if (freshSelected) {
             selectedStudent.value = { ...selectedStudent.value, ...freshSelected };
           }
@@ -225,29 +258,47 @@ function isStudentOnline(s: any): boolean {
 function handlePresenceChanged(event: any) {
   const data = event?.detail || event;
   if (!data?.username) return;
-  const s = students.value.find((item: any) => item.username === data.username);
-  if (s) {
-    s.is_online = Boolean(data.is_online);
-    if (data.last_active) {
-      s.last_active = data.last_active;
-    }
-    students.value = [...students.value];
+  const idx = students.value.findIndex((item: any) => item.username === data.username);
+  if (idx !== -1) {
+    const prev = students.value[idx];
+    const updated = {
+      ...prev,
+      is_online: Boolean(data.is_online),
+      last_active: data.last_active || prev.last_active,
+    };
+    const nextList = students.value.slice();
+    nextList[idx] = updated;
+    students.value = nextList;
     if (selectedStudent.value && selectedStudent.value.username === data.username) {
-      selectedStudent.value.is_online = s.is_online;
-      if (data.last_active) {
-        selectedStudent.value.last_active = data.last_active;
-      }
-      selectedStudent.value = { ...selectedStudent.value };
+      selectedStudent.value = {
+        ...selectedStudent.value,
+        is_online: updated.is_online,
+        last_active: updated.last_active,
+      };
     }
   }
 }
 
 function handlePresenceSync(event: any) {
   const data = event?.detail || event;
-  const onlineUsers = new Set(data?.online_users || []);
-  for (const s of students.value) {
-    s.is_online = onlineUsers.has(s.username);
+  const onlineUsers = new Set<string>(Array.isArray(data?.online_users) ? data.online_users : []);
+  if (students.value.length > 0) {
+    students.value = students.value.map((s: any) => {
+      const nextOnline = onlineUsers.has(s.username);
+      if (s.is_online === nextOnline) return s;
+      return { ...s, is_online: nextOnline };
+    });
   }
+  if (selectedStudent.value?.username) {
+    const nextOnline = onlineUsers.has(selectedStudent.value.username);
+    if (selectedStudent.value.is_online !== nextOnline) {
+      selectedStudent.value = { ...selectedStudent.value, is_online: nextOnline };
+    }
+  }
+}
+
+function handleWsConnected() {
+  requestLivePresenceSync();
 }
 
 let dashboardWsTimer: any = null;
@@ -268,10 +319,10 @@ onMounted(() => {
   }
   loadDashboardData();
 
-  // Atualiza o relógio a cada 10s para o indicador reativo 'Online'
+  // Atualiza o relógio a cada 30s para o indicador relativo (presença online vem instantaneamente do WebSocket)
   clockInterval = setInterval(() => {
     currentNow.value = Date.now();
-  }, 10000);
+  }, 30000);
 
   // Fallback em segundo plano estendido para 5 minutos (presença e dados sincronizados via WebSocket)
   pollInterval = setInterval(() => {
@@ -281,7 +332,11 @@ onMounted(() => {
   // Escuta presença e conexões em tempo real via WebSocket (um listener por evento evita chamadas duplicadas)
   window.addEventListener('user_presence_changed', handlePresenceChanged);
   window.addEventListener('presence_sync', handlePresenceSync);
+  window.addEventListener('tati_ws_connected', handleWsConnected);
   window.addEventListener('dashboard_updated', handleDashboardUpdated);
+
+  // Solicita snapshot instantâneo de quem está online caso o WebSocket já estivesse conectado antes de abrir /dashboard
+  requestLivePresenceSync();
 
   // Revalida ao focar / reconectar / aba visível (com cleanup correto para evitar vazamento)
   window.addEventListener('focus', handleRevalidate);
@@ -298,6 +353,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('user_presence_changed', handlePresenceChanged);
   window.removeEventListener('presence_sync', handlePresenceSync);
+  window.removeEventListener('tati_ws_connected', handleWsConnected);
   window.removeEventListener('dashboard_updated', handleDashboardUpdated);
 });
 
@@ -475,6 +531,8 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
                             v-if="s.avatar_url && s.avatar_url !== DEFAULT_AVATAR_URL"
                             :src="s.avatar_url"
                             :alt="s.name || s.username"
+                            loading="lazy"
+                            decoding="async"
                             class="w-full h-full rounded-full object-cover"
                             referrerpolicy="no-referrer"
                             @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
@@ -560,6 +618,8 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
                           v-if="s.avatar_url && s.avatar_url !== DEFAULT_AVATAR_URL"
                           :src="s.avatar_url"
                           :alt="s.name || s.username"
+                          loading="lazy"
+                          decoding="async"
                           class="w-full h-full rounded-full object-cover"
                           referrerpolicy="no-referrer"
                           @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
@@ -656,8 +716,9 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
       </main>
     </div>
 
-    <!-- Student Details Modal -->
+    <!-- Student Details Modal (montado apenas quando aberto para evitar trabalho reativo ocioso) -->
     <StudentModal
+      v-if="isStudentModalOpen && selectedStudent"
       :is-open="isStudentModalOpen"
       :student="selectedStudent"
       @close="isStudentModalOpen = false"

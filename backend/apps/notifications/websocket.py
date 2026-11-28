@@ -78,6 +78,30 @@ def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> Non
         logger.warning(f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}")
 
 
+async def asend_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> None:
+    """
+    Async-native publisher for consumers already running inside the ASGI event loop.
+    Avoids thread-hopping deadlocks when publishing from NotificationConsumer.
+    """
+    channel_layer = get_channel_layer()
+    if channel_layer is None:
+        return
+    payload = {
+        "type": "send_notification",
+        "event_type": event_type,
+        "data": data or {},
+    }
+    try:
+        await channel_layer.group_send(group_name, payload)
+    except Exception as exc:
+        logger.warning(f"[WS] Async failed sending '{event_type}' to group '{group_name}': {exc}")
+
+
+async def anotify_teacher(event_type: str, data: Dict[str, Any]) -> None:
+    """Async version of notify_teacher for WebSocket consumers."""
+    await asend_to_group(TEACHERS_GROUP, event_type, data)
+
+
 def notify_user(user_id: Any, event_type: str, data: Dict[str, Any]) -> None:
     """Sends a WebSocket event to a specific user (accepts either user UUID or username)."""
     if not user_id:

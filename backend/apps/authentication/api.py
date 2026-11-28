@@ -659,9 +659,15 @@ def user_heartbeat(request: HttpRequest):
     user: User = request.auth
     now = django_timezone.now()
     try:
+        from apps.notifications.presence import PresenceService
+
+        PresenceService.mark_http_active(user.username)
+    except Exception as e:
+        logger.debug(f"[Heartbeat] Erro ao atualizar presença em cache: {e}")
+    try:
         User.objects.filter(username=user.username).update(updated_at=now)
     except Exception as e:
-        logger.debug(f"[Heartbeat] Erro ao atualizar presença: {e}")
+        logger.debug(f"[Heartbeat] Erro ao atualizar presença no DB: {e}")
     return {"ok": True, "active": True, "timestamp": now.isoformat()}
 
 

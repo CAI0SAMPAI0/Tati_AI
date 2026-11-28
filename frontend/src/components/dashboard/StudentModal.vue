@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   X,
   User,
@@ -19,9 +19,27 @@ import { apiGet, apiPut, apiPost, apiDelete, apiFetch } from '@/api/client';
 import { CEFR_LEVELS, normalizeLevel } from '@/constants/levels';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import { useToast } from '@/composables/useToast';
-import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { formatDateTime, formatLastActive, isUserActiveNow } from '@/utils';
-import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
+
+// Cache leve em memória (60s) para sub-abas do modal — evita JSON.stringify bloqueante no localStorage ao clicar no aluno
+const MODAL_MEM_TTL_MS = 60_000;
+const modalMemCache = new Map<string, { data: any; expiresAt: number }>();
+
+function getModalCache<T>(key: string): T | null {
+  const entry = modalMemCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt > Date.now()) return entry.data as T;
+  modalMemCache.delete(key);
+  return null;
+}
+
+function setModalCache(key: string, data: any, ttlMs = MODAL_MEM_TTL_MS): void {
+  if (modalMemCache.size > 60) {
+    const firstKey = modalMemCache.keys().next().value;
+    if (firstKey) modalMemCache.delete(firstKey);
+  }
+  modalMemCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
 
 const props = defineProps<{
   isOpen: boolean;
@@ -34,7 +52,6 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
-useBodyScrollLock(computed(() => props.isOpen));
 
 const activeTab = ref<'info' | 'progress' | 'analytics' | 'prompt' | 'insight' | 'interests'>('info');
 const localStudent = ref<any>({});
@@ -42,21 +59,22 @@ const isDeleting = ref(false);
 const isGenerating = ref(false);
 const isAnalyzingInterests = ref(false);
 const insight = ref<string | null>(null);
-const interests = ref<any[]>([]);
-const recommendations = ref<any[]>([]);
+const interests = shallowRef<any[]>([]);
+const recommendations = shallowRef<any[]>([]);
 const promptText = ref('');
-const analytics = ref<any>(null);
+const analytics = shallowRef<any>(null);
 const isFetchingAnalytics = ref(false);
 const nudgeMessage = ref('');
 const isNudging = ref(false);
-const activityProgress = ref<any>(null);
+const activityProgress = shallowRef<any>(null);
 const isFetchingProgress = ref(false);
-const pronunciationData = ref<any>(null);
+const pronunciationData = shallowRef<any>(null);
 const isFetchingPronunciation = ref(false);
 
-// Submissions filter in Progress tab
+// Submissions & pronunciation pagination in Progress tab (mantém o DOM leve e 60fps)
 const progressFilter = ref<'all' | 'pronunciation' | 'grammar' | 'vocabulary' | 'listening' | 'reading' | 'simulations' | 'games' | 'news'>('all');
-const visibleSubmissionsCount = ref(20);
+const visibleSubmissionsCount = ref(15);
+const visiblePronunciationsCount = ref(15);
 
 const pronunciationFilter = ref<'all' | 'preset' | 'write' | 'free'>('all');
 
@@ -70,6 +88,24 @@ const filteredPronunciations = computed(() => {
     if (pronunciationFilter.value === 'free') return m === 'free';
     return true;
   });
+});
+
+const displayedPronunciations = computed(() =>
+  filteredPronunciations.value.slice(0, visiblePronunciationsCount.value)
+);
+
+const displayedFlashcards = computed(() =>
+  (activityProgress.value?.flashcards || []).slice(0, 30)
+);
+
+const maxStudyMinutes = computed(() => {
+  const chart = analytics.value?.study_time_chart || [];
+  let maxVal = 10;
+  for (const d of chart) {
+    const v = Number(d?.study_minutes || 0);
+    if (v > maxVal) maxVal = v;
+  }
+  return maxVal;
 });
 
 const pronunciationCounts = computed(() => {
@@ -97,12 +133,28 @@ function handlePresenceChanged(event: any) {
   }
 }
 
+function handlePresenceSync(event: any) {
+  const data = event?.detail || event;
+  if (!localStudent.value?.username || !Array.isArray(data?.online_users)) return;
+  localStudent.value.is_online = data.online_users.includes(localStudent.value.username);
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.isOpen) {
+    emit('close');
+  }
+}
+
 onMounted(() => {
   window.addEventListener('user_presence_changed', handlePresenceChanged);
+  window.addEventListener('presence_sync', handlePresenceSync);
+  window.addEventListener('keydown', handleKeydown);
 });
 
 onUnmounted(() => {
   window.removeEventListener('user_presence_changed', handlePresenceChanged);
+  window.removeEventListener('presence_sync', handlePresenceSync);
+  window.removeEventListener('keydown', handleKeydown);
 });
 
 watch(
@@ -113,6 +165,7 @@ watch(
         !oldStd || std.username !== oldStd.username;
       localStudent.value = { ...std };
       if (isDifferentStudent) {
+        activeTab.value = 'info';
         promptText.value = std.custom_prompt || '';
         insight.value = null;
         interests.value = [];
@@ -120,18 +173,24 @@ watch(
         analytics.value = null;
         activityProgress.value = null;
         pronunciationData.value = null;
+        progressFilter.value = 'all';
         pronunciationFilter.value = 'all';
+        visibleSubmissionsCount.value = 15;
+        visiblePronunciationsCount.value = 15;
         nudgeMessage.value = `Hi ${std.name || std.username}! Teacher Tati here...`;
-        if (activeTab.value === 'analytics') fetchAnalytics();
-        else if (activeTab.value === 'progress') {
-          fetchActivityProgress();
-          fetchPronunciationPractice();
-        }
       }
     }
   },
   { immediate: true },
 );
+
+watch(progressFilter, () => {
+  visibleSubmissionsCount.value = 15;
+});
+
+watch(pronunciationFilter, () => {
+  visiblePronunciationsCount.value = 15;
+});
 
 watch(
   () => activeTab.value,
@@ -197,17 +256,18 @@ async function fetchAnalytics() {
   const uname = localStudent.value.username;
   if (!uname) return;
   const cacheKey = `student:analytics:${uname}`;
-  const cached = peekActivityCache<any>(cacheKey);
+  const cached = getModalCache<any>(cacheKey);
   if (cached) {
     analytics.value = cached;
     isFetchingAnalytics.value = false;
-  } else {
-    isFetchingAnalytics.value = true;
+    return;
   }
+  isFetchingAnalytics.value = true;
   try {
     const res = await apiGet<any>(`/dashboard/students/${encodeURIComponent(uname)}/analytics`);
+    if (localStudent.value?.username !== uname) return;
     analytics.value = res;
-    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
+    setModalCache(cacheKey, res);
   } catch (err) {
     console.error('Error fetching analytics:', err);
   } finally {
@@ -220,19 +280,20 @@ async function fetchPronunciationPractice() {
   const uname = localStudent.value.username;
   if (!uname) return;
   const cacheKey = `student:pron:${uname}`;
-  const cached = peekActivityCache<any>(cacheKey);
+  const cached = getModalCache<any>(cacheKey);
   if (cached) {
     pronunciationData.value = cached;
     isFetchingPronunciation.value = false;
-  } else {
-    isFetchingPronunciation.value = true;
+    return;
   }
+  isFetchingPronunciation.value = true;
   try {
     const res = await apiGet<any>(
       `/dashboard/students/${encodeURIComponent(uname)}/pronunciation-practice`
     );
+    if (localStudent.value?.username !== uname) return;
     pronunciationData.value = res;
-    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
+    setModalCache(cacheKey, res);
   } catch (err) {
     console.error('Error fetching pronunciation practice:', err);
   } finally {
@@ -243,17 +304,18 @@ async function fetchActivityProgress() {
   const uname = localStudent.value.username;
   if (!uname) return;
   const cacheKey = `student:progress:${uname}`;
-  const cached = peekActivityCache<any>(cacheKey);
+  const cached = getModalCache<any>(cacheKey);
   if (cached) {
     activityProgress.value = cached;
     isFetchingProgress.value = false;
-  } else {
-    isFetchingProgress.value = true;
+    return;
   }
+  isFetchingProgress.value = true;
   try {
     const res = await apiGet<any>(`/dashboard/students/${encodeURIComponent(uname)}/activity-progress`);
+    if (localStudent.value?.username !== uname) return;
     activityProgress.value = res;
-    setActivityCache(cacheKey, res, TTL_1_DAY_MS);
+    setModalCache(cacheKey, res);
   } catch (err) {
     console.error('Error fetching activity progress:', err);
   } finally {
@@ -265,7 +327,7 @@ async function handleGenerateInsight() {
   const uname = localStudent.value.username;
   if (!uname) return;
   const cacheKey = `student:insight:${uname}`;
-  const cached = peekActivityCache<string>(cacheKey);
+  const cached = getModalCache<string>(cacheKey);
   const forceRefresh = Boolean(insight.value);
   if (cached && !forceRefresh) {
     insight.value = cached;
@@ -312,7 +374,7 @@ async function handleGenerateInsight() {
         }
       }
       if (insight.value) {
-        setActivityCache(cacheKey, insight.value, TTL_1_DAY_MS);
+        setModalCache(cacheKey, insight.value, 15 * 60_000);
       }
       toast.success('Insight generated successfully!');
     } else {
@@ -320,7 +382,7 @@ async function handleGenerateInsight() {
         `/dashboard/students/${encodeURIComponent(uname)}/insight?lang=en-US${forceRefresh ? '&force_refresh=true' : ''}`
       );
       insight.value = res.insight;
-      if (res.insight) setActivityCache(cacheKey, res.insight, TTL_1_DAY_MS);
+      if (res.insight) setModalCache(cacheKey, res.insight, 15 * 60_000);
       toast.success('Insight generated successfully!');
     }
   } catch (err) {
@@ -453,10 +515,11 @@ const progressTabs = [
 <template>
   <Teleport to="body">
     <div v-if="isOpen && student"
-      class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 overscroll-contain"
       @click="emit('close')">
       <div role="dialog" aria-modal="true"
-        class="relative w-full max-w-2xl bg-surface border border-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] mx-auto animate-in zoom-in-95 duration-200"
+        style="contain: layout style paint;"
+        class="relative w-full max-w-2xl bg-surface border border-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] mx-auto"
         @click.stop>
         <!-- Header -->
         <div class="px-6 py-4 border-b border-border bg-bg-secondary/40 flex items-center justify-between">
@@ -464,7 +527,7 @@ const progressTabs = [
             <div
               class="w-10 h-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold overflow-hidden shrink-0">
               <img v-if="localStudent.avatar_url && localStudent.avatar_url !== DEFAULT_AVATAR_URL"
-                :src="localStudent.avatar_url" alt="Avatar" class="w-full h-full object-cover"
+                :src="localStudent.avatar_url" alt="Avatar" loading="lazy" decoding="async" class="w-full h-full object-cover"
                 referrerpolicy="no-referrer"
                 @error="(e: any) => { e.currentTarget.style.display = 'none'; }" />
               <span v-else>{{ (localStudent.name || localStudent.username || '?').charAt(0).toUpperCase() }}</span>
@@ -537,7 +600,7 @@ const progressTabs = [
               <div
                 class="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center text-xl font-bold text-primary overflow-hidden shrink-0">
                 <img v-if="localStudent.avatar_url && localStudent.avatar_url !== DEFAULT_AVATAR_URL"
-                  :src="localStudent.avatar_url" alt="" class="w-full h-full rounded-full object-cover"
+                  :src="localStudent.avatar_url" alt="" loading="lazy" decoding="async" class="w-full h-full rounded-full object-cover"
                   referrerpolicy="no-referrer"
                   @error="(e: any) => { e.currentTarget.style.display = 'none'; }" />
                 <span v-else>{{ (localStudent.name || localStudent.username || '?').charAt(0).toUpperCase() }}</span>
@@ -801,7 +864,7 @@ const progressTabs = [
 
                 <div v-else class="space-y-2 max-h-[380px] overflow-y-auto pr-1 custom-scrollbar">
                   <div
-                    v-for="p in filteredPronunciations"
+                    v-for="p in displayedPronunciations"
                     :key="p.id"
                     class="p-3 bg-bg-secondary/40 border border-border rounded-xl space-y-1.5 text-xs"
                   >
@@ -811,7 +874,7 @@ const progressTabs = [
                           {{ p.target_phrase || p.spoken_phrase || (p.mode === 'preset' ? 'Áudio sem fala detectada' : (p.mode === 'write' ? 'Frase Escrita' : 'Fala Livre')) }}
                         </span>
                         <span class="text-[0.62rem] text-text-muted flex items-center gap-1.5 mt-0.5">
-                          <Clock class="w-3 h-3" /> Practiced on {{ formatDateTime(p.created_at) }}
+                          <Clock class="w-3 h-3" /> {{ formatDateTime(p.created_at) }}
                         </span>
                       </div>
                       <span
@@ -830,7 +893,7 @@ const progressTabs = [
 
                     <div v-if="p.words_result?.length" class="flex flex-wrap gap-1 pt-0.5">
                       <span
-                        v-for="(w, wIdx) in p.words_result"
+                        v-for="(w, wIdx) in p.words_result.slice(0, 24)"
                         :key="wIdx"
                         :class="[
                           'text-[0.65rem] px-1.5 py-0.2 rounded font-medium',
@@ -844,19 +907,27 @@ const progressTabs = [
 
                     <div class="text-[0.6rem] text-text-muted flex justify-between pt-1 border-t border-border/40">
                       <span>Modo: {{ p.mode === 'free' ? 'Fala Livre' : p.mode === 'write' ? 'Personalizada' : 'Frase Pronta' }} ({{ p.accent || 'en-US' }})</span>
-                      <span>{{ formatDateTime(p.created_at) }}</span>
                     </div>
                   </div>
+
+                  <button
+                    v-if="filteredPronunciations.length > visiblePronunciationsCount"
+                    type="button"
+                    @click="visiblePronunciationsCount += 15"
+                    class="w-full py-2 text-xs font-bold text-primary hover:bg-primary/5 rounded-xl border border-primary/20 transition-all cursor-pointer"
+                  >
+                    Load more (+{{ filteredPronunciations.length - visiblePronunciationsCount }})
+                  </button>
                 </div>
               </div>
 
               <!-- Flashcards Completed List -->
-              <div v-if="activityProgress.flashcards?.length > 0" class="space-y-2">
+              <div v-if="displayedFlashcards.length > 0" class="space-y-2">
                 <h4 class="text-xs font-bold text-text-muted uppercase tracking-widest">
                   Flashcards Completed
                 </h4>
                 <div class="space-y-1.5 max-h-[140px] overflow-y-auto pr-1 custom-scrollbar">
-                  <div v-for="(f, i) in activityProgress.flashcards" :key="f.id || i"
+                  <div v-for="(f, i) in displayedFlashcards" :key="f.id || i"
                     class="p-2.5 bg-bg-secondary/40 border border-border rounded-xl flex items-center justify-between text-xs">
                     <div class="flex items-center gap-2 min-w-0">
                       <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
@@ -933,7 +1004,7 @@ const progressTabs = [
                     <div class="w-full rounded-t-md transition-all duration-300"
                       :class="day.study_minutes > 0 ? 'bg-primary group-hover:bg-primary-hover' : 'bg-border/30'"
                       :style="{
-                        height: `${Math.min(100, Math.max(8, ((day.study_minutes || 0) / Math.max(...(analytics.study_time_chart || []).map((d: any) => d.study_minutes || 0), 10)) * 100))}%`,
+                        height: `${Math.min(100, Math.max(8, ((day.study_minutes || 0) / maxStudyMinutes) * 100))}%`,
                       }" />
                     <!-- Label -->
                     <span class="text-[0.65rem] text-text-muted mt-1.5 font-bold uppercase tracking-wider">

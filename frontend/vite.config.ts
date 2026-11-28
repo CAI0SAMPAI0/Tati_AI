@@ -40,10 +40,13 @@ const proxyConfig: Record<string, any> = {
   },
 };
 
+const WS_ENABLED_PREFIXES = new Set(['/notifications', '/chat', '/payments']);
+
 for (const prefix of API_PROXY_PATHS) {
   proxyConfig[prefix] = {
     target: BACKEND_TARGET,
     changeOrigin: true,
+    ws: WS_ENABLED_PREFIXES.has(prefix),
     bypass(req: any) {
       if (
         prefix !== '/media' &&

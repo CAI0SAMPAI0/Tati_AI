@@ -88,6 +88,8 @@ services:
       --workers 1
       --loop auto
       --http auto
+      --ws-ping-interval 25
+      --ws-ping-timeout 25
       --backlog 2048
       --limit-concurrency 500
       --timeout-keep-alive 5

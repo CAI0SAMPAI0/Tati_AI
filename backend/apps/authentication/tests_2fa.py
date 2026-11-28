@@ -139,12 +139,23 @@ class TwoFactorAuthTests(TestCase):
                     "apps.authentication.otp_service.BrevoEmailService.send_email",
                     side_effect=fake_send_email,
                 ):
-                    TwoFactorService.send_setup_code(
+                    setup_res = TwoFactorService.send_setup_code(
                         user=self.user,
                         channel="email",
                         preferred_channel="email",
                         client_ip="203.0.113.20",
                     )
+                    self.assertEqual(setup_res.get("cooldown_seconds"), 30)
+                    # Segunda tentativa imediata deve respeitar cooldown de 30 segundos
+                    with self.assertRaises(HttpError) as cd_ctx:
+                        TwoFactorService.send_setup_code(
+                            user=self.user,
+                            channel="email",
+                            preferred_channel="email",
+                            client_ip="203.0.113.20",
+                        )
+                    self.assertEqual(cd_ctx.exception.status_code, 429)
+                    self.assertIn("30 segundos", str(cd_ctx.exception.message))
             self.assertEqual(sent_to, ["student2fa@example.com"])
         finally:
             if old_feedback is None:
