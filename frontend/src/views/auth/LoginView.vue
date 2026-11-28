@@ -279,14 +279,19 @@ async function handleSend2faCode(channel: 'email' | 'whatsapp') {
   }
 }
 
-async function handleVerify2faCode() {
+async function handleVerify2faCode(codeArg?: string | Event) {
+  if (loading.value) return;
   clearMessages();
-  if (!twoFactorOtpId.value || twoFactorCode.value.length !== 6) return;
+  const codeToVerify = (typeof codeArg === 'string' ? codeArg : twoFactorCode.value).replace(/\D/g, '');
+  if (!twoFactorOtpId.value || codeToVerify.length !== 6) return;
   loading.value = true;
   try {
-    const res = await verify2faLoginCode(twoFactorOtpId.value, twoFactorCode.value);
+    const res = await verify2faLoginCode(twoFactorOtpId.value, codeToVerify);
+    if (!res?.access_token) {
+      throw new Error('Authentication response missing access token. Please try again.');
+    }
     setSession(res.access_token, res.user, res.refresh_token);
-    router.push('/chat');
+    await router.replace('/chat');
   } catch (err: any) {
     error.value = err?.data?.detail || err?.message || 'Invalid or expired verification code.';
   } finally {

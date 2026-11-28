@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tati-ai-v2.4.6';
+const CACHE_NAME = 'tati-ai-v2.4.7';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192x192.png', '/icons/icon-512x512.png', '/icons/badge-96x96.png'];
 
 self.addEventListener('install', (event) => {
@@ -56,11 +56,22 @@ self.addEventListener('fetch', (event) => {
   if (request.headers.has('authorization')) return;
   if (request.method !== 'GET') return;
 
-  // Ignora chamadas de API, auth, chat, HMR/webpack dev e requisições dinâmicas
-  const isLocalDev = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  // Ignora chamadas de API, auth, chat, HMR/Vite dev server, túneis temporários e requisições dinâmicas
+  const isLocalDev =
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
+    url.hostname.endsWith('.trycloudflare.com');
   if (
+    isLocalDev ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@fs/') ||
+    url.pathname.startsWith('/@id/') ||
+    url.pathname.startsWith('/node_modules/') ||
     url.pathname.startsWith('/api') ||
     url.pathname.startsWith('/auth') ||
+    url.pathname.startsWith('/profile') ||
+    url.pathname.startsWith('/avatar') ||
     url.pathname.startsWith('/chat') ||
     url.pathname.startsWith('/users') ||
     url.pathname.startsWith('/activities') ||
@@ -68,16 +79,19 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/notifications') ||
     url.pathname.startsWith('/speech') ||
     url.pathname.startsWith('/simulation') ||
+    url.pathname.startsWith('/exams') ||
+    url.pathname.startsWith('/payments') ||
     url.pathname.startsWith('/cefr') ||
     url.pathname.startsWith('/catalog') ||
     url.pathname.startsWith('/grammar') ||
+    url.pathname.startsWith('/flashcard-assets') ||
+    url.pathname.startsWith('/tasks') ||
     url.pathname === '/robots.txt' ||
     url.pathname === '/sitemap.xml' ||
     url.pathname === '/llms.txt' ||
     url.pathname === '/llms-full.txt' ||
     url.pathname.startsWith('/_next/webpack-hmr') ||
     url.pathname.includes('.hot-update.') ||
-    (isLocalDev && url.pathname.startsWith('/_next/')) ||
     url.searchParams.has('_rsc') ||
     request.headers.get('RSC') === '1' ||
     request.headers.get('Next-Router-State-Tree') ||

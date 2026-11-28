@@ -105,7 +105,8 @@ def _send_otp_via_channel(
         accessed_at = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M:%S GMT-03:00")
 
     if channel == "email":
-        target_email = (EMAIL_FEEDBACK or destination) if getattr(settings, "DEBUG", False) else destination
+        override_email = (os.getenv("OTP_DEBUG_OVERRIDE_EMAIL") or "").strip()
+        target_email = override_email if (override_email and getattr(settings, "DEBUG", False)) else destination
         subject = "Seu código de verificação - Teacher Tati"
         code_box = (
             f'<div style="font-size: 32px; font-weight: 800; letter-spacing: 8px; '

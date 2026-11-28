@@ -7,6 +7,8 @@ const BACKEND_TARGET = process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:80
 // Routes owned by Django API / media / WebSockets so a single Cloudflare tunnel on port 3000 serves frontend + backend seamlessly
 const API_PROXY_PATHS = [
   '/auth',
+  '/profile',
+  '/avatar',
   '/activities',
   '/users',
   '/dashboard',
@@ -18,9 +20,14 @@ const API_PROXY_PATHS = [
   '/notifications',
   '/catalog',
   '/grammar',
+  '/flashcard-assets',
+  '/cefr',
+  '/tasks',
   '/admin',
   '/media',
+  '/app/version',
   '/health',
+  '/metrics',
   '/cors-test',
   '/api',
 ];
