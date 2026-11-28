@@ -1668,15 +1668,30 @@ class DashboardService:
             if "test-english" in str(title).lower() or not title:
                 title = f"{cat.title()} Practice"
 
-            status = (
-                "completed"
-                if (
-                    s.status in ("completed", "done")
-                    or (s.score and s.score > 0)
-                    or meta.get("status") in ("completed", "done")
-                )
-                else "pending"
+            ver = meta.get("verification") if isinstance(meta.get("verification"), dict) else {}
+            ver_status = str(
+                ver.get("status")
+                or meta.get("verification_status")
+                or ("pending_review" if s.status == "pending_review" else "legacy")
             )
+            ver_method = str(ver.get("method") or meta.get("verification_method") or "")
+            proof_id = str(ver.get("proof_id") or meta.get("proof_id") or "")
+            proof_image_url = str(ver.get("proof_image_url") or meta.get("proof_image_url") or "")
+            ai_reason = str(ver.get("ai_reason") or meta.get("ai_reason") or "")
+            ai_confidence = ver.get("ai_confidence") if ver.get("ai_confidence") is not None else meta.get("ai_confidence")
+
+            if s.status == "pending_review" or ver_status == "pending_review":
+                status = "pending_review"
+            else:
+                status = (
+                    "completed"
+                    if (
+                        s.status in ("completed", "done")
+                        or (s.score and s.score > 0)
+                        or meta.get("status") in ("completed", "done")
+                    )
+                    else "pending"
+                )
 
             mapped_submissions.append(
                 {
@@ -1685,8 +1700,14 @@ class DashboardService:
                     "activity_type": cat,
                     "title": title,
                     "url": meta.get("url") or "",
-                    "score": s.score or 100,
+                    "score": s.score if s.score is not None else (0 if status == "pending_review" else 100),
                     "status": status,
+                    "verification_status": ver_status,
+                    "verification_method": ver_method,
+                    "proof_id": proof_id,
+                    "proof_image_url": proof_image_url,
+                    "ai_reason": ai_reason,
+                    "ai_confidence": ai_confidence,
                     "created_at": s.created_at.isoformat() if s.created_at else "",
                 }
             )
@@ -1782,9 +1803,18 @@ class DashboardService:
             key=lambda x: x.get("created_at") or "", reverse=True
         )
 
+        pending_proofs = []
+        try:
+            from apps.activities.verification_service import ActivityVerificationService
+
+            pending_proofs = ActivityVerificationService.list_pending_proofs(username=username)
+        except Exception:
+            pass
+
         res = {
             "summary": counts,
             "submissions": mapped_submissions,
+            "pending_proofs": pending_proofs,
             "total": len(mapped_submissions),
             "flashcards": [
                 {

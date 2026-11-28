@@ -2457,3 +2457,89 @@ def delete_rag_material(request: HttpRequest, material_id: str):
         return RagMaterialsService.delete_material(material_id=material_id)
     except LookupError as exc:
         raise HttpError(404, str(exc))
+
+
+# ==============================================================================
+# VERIFICAÇÃO DE ATIVIDADES — REVISÃO DE PRINTS E POLÍTICA (PROFESSORA / DEV)
+# ==============================================================================
+
+
+class ProofReviewInput(BaseModel):
+    decision: str  # approve | reject
+    teacher_note: Optional[str] = ""
+    override_score: Optional[int] = None
+
+
+class ActivityVerificationPolicyInput(BaseModel):
+    mode: Optional[str] = None  # both | native_first | proof_only
+    min_seconds_external: Optional[int] = None
+    min_seconds_listening: Optional[int] = None
+    min_passing_score: Optional[int] = None
+    require_verification: Optional[bool] = None
+    allow_proof_fallback_on_native_error: Optional[bool] = None
+    anti_spam_max_per_10min: Optional[int] = None
+
+
+@dashboard_router.get("/activity-verifications/pending", auth=auth_required)
+def list_pending_activity_verifications(
+    request: HttpRequest,
+    username: Optional[str] = None,
+    include_all: bool = False,
+):
+    """
+    Lista comprovantes (prints) de atividades aguardando revisão humana da Professora Tatiana.
+    """
+    require_staff_user(request)
+    from apps.activities.verification_service import ActivityVerificationService
+
+    items = ActivityVerificationService.list_pending_proofs(username=username, include_all=include_all)
+    return {"items": items, "count": len(items)}
+
+
+@dashboard_router.post("/activity-verifications/{proof_id}/review", auth=auth_required)
+def review_activity_verification_proof(
+    request: HttpRequest,
+    proof_id: str,
+    payload: ProofReviewInput,
+):
+    """
+    Aprova (liberando +25 XP e concluindo etapa na trilha) ou rejeita um comprovante enviado por aluno.
+    """
+    staff = require_staff_user(request)
+    from apps.activities.verification_service import ActivityVerificationService
+
+    return ActivityVerificationService.review_proof_by_teacher(
+        teacher_user=staff,
+        proof_id=proof_id,
+        decision=payload.decision,
+        teacher_note=payload.teacher_note or "",
+        override_score=payload.override_score,
+    )
+
+
+@dashboard_router.get("/config/activity-verification", auth=auth_required)
+def get_dashboard_activity_verification_policy(request: HttpRequest):
+    """
+    Retorna a política global de verificação de atividades (Nativo / Print IA / Ambos).
+    """
+    require_staff_user(request)
+    from apps.activities.verification_service import ActivityVerificationService
+
+    return ActivityVerificationService.get_verification_config()
+
+
+@dashboard_router.put("/config/activity-verification", auth=auth_required)
+def update_dashboard_activity_verification_policy(
+    request: HttpRequest,
+    payload: ActivityVerificationPolicyInput,
+):
+    """
+    Atualiza a política global de verificação de atividades (permite alternar entre Ambos, Nativo Primeiro e Somente Print).
+    """
+    staff = require_staff_user(request)
+    from apps.activities.verification_service import ActivityVerificationService
+
+    return ActivityVerificationService.update_verification_config(
+        staff_user=staff,
+        payload=payload.dict(exclude_none=True),
+    )

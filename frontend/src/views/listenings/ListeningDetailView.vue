@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -12,6 +12,9 @@ import {
   Volume2,
   Mic,
   Square,
+  Clock,
+  ShieldCheck,
+  Loader2,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
@@ -43,6 +46,41 @@ const podcast = ref<Podcast | null>(null);
 const isLoading = ref(true);
 const isCompleting = ref(false);
 const isCompleted = ref(false);
+
+// Quick Listening Comprehension Verification State
+const quizLoading = ref(false);
+const quizAttemptId = ref('');
+const quizQuestions = ref<Array<{ id: string; number: number; question: string; options: string[] }>>([]);
+const quizAnswers = ref<Record<string, string>>({});
+const quizRemainingSec = ref(45);
+const quizFeedback = ref<{ passed: boolean; message: string; score: number } | null>(null);
+let listeningTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopListeningTimer() {
+  if (listeningTimer) {
+    clearInterval(listeningTimer);
+    listeningTimer = null;
+  }
+}
+
+function startListeningTimer(sec: number) {
+  stopListeningTimer();
+  quizRemainingSec.value = Math.max(0, sec);
+  if (quizRemainingSec.value <= 0) return;
+  listeningTimer = setInterval(() => {
+    if (quizRemainingSec.value > 0) {
+      quizRemainingSec.value -= 1;
+    } else {
+      stopListeningTimer();
+    }
+  }, 1000);
+}
+
+const allQuizAnswered = computed(
+  () =>
+    quizQuestions.value.length > 0 &&
+    quizQuestions.value.every((q) => Boolean(quizAnswers.value[q.id]))
+);
 
 const practicePhrase = ref<string | null>(null);
 const practiceResult = ref<any | null>(null);
@@ -83,15 +121,57 @@ async function loadDetail() {
   }
 }
 
-async function handleComplete() {
-  if (!podcast.value) return;
-  isCompleting.value = true;
+async function loadVerificationQuiz() {
+  if (!podcastId.value) return;
+  quizLoading.value = true;
   try {
-    await apiPost(`/activities/podcasts/${podcast.value.id}/complete`, {});
-    isCompleted.value = true;
-    toast.success('Activity marked as completed! XP awarded!');
+    const res = await apiGet<any>(ENDPOINTS.ACTIVITIES_PODCAST_VERIFICATION_QUIZ(podcastId.value));
+    quizAttemptId.value = res?.attempt_id || '';
+    quizQuestions.value = Array.isArray(res?.questions) ? res.questions : [];
+    startListeningTimer(Number(res?.remaining_seconds ?? res?.min_seconds_required ?? 45));
   } catch (err) {
+    console.debug('Listening check init skipped:', err);
+  } finally {
+    quizLoading.value = false;
+  }
+}
+
+async function handleComplete() {
+  if (!podcast.value || !quizAttemptId.value) return;
+  if (quizRemainingSec.value > 0) {
+    toast.error(`Continue ouvindo por mais ${quizRemainingSec.value}s antes de concluir.`);
+    return;
+  }
+  if (!allQuizAnswered.value) {
+    toast.error('Responda todas as perguntas rápidas de compreensão antes de concluir.');
+    return;
+  }
+  isCompleting.value = true;
+  quizFeedback.value = null;
+  try {
+    const res = await apiPost<any>(ENDPOINTS.ACTIVITIES_PODCASTS_COMPLETE(podcast.value.id), {
+      attempt_id: quizAttemptId.value,
+      answers: quizAnswers.value,
+    });
+    if (res?.passed === false) {
+      quizFeedback.value = {
+        passed: false,
+        message: res.message || 'Revise o áudio/transcrição e tente novamente!',
+        score: Number(res.score || 0),
+      };
+      toast.error(quizFeedback.value.message);
+    } else {
+      isCompleted.value = true;
+      quizFeedback.value = {
+        passed: true,
+        message: res?.message || 'Listening verificado e concluído! +25 XP!',
+        score: Number(res?.score || 100),
+      };
+      toast.success(quizFeedback.value.message);
+    }
+  } catch (err: any) {
     console.error('Error completing podcast:', err);
+    toast.error(err?.message || 'Erro ao verificar o listening.');
   } finally {
     isCompleting.value = false;
   }
@@ -136,6 +216,11 @@ async function handleToggleRecord() {
 
 onMounted(() => {
   loadDetail();
+  loadVerificationQuiz();
+});
+
+onUnmounted(() => {
+  stopListeningTimer();
 });
 </script>
 
@@ -297,23 +382,86 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Completion Card -->
-        <div class="p-5 bg-surface border border-border rounded-2xl space-y-3">
-          <h4 class="text-xs font-bold text-text flex items-center gap-2">
-            <CheckCircle class="w-4 h-4 text-primary" />
-            <span>Finished Watching?</span>
-          </h4>
+        <!-- Verified Completion Card (Quick Listening Check) -->
+        <div class="p-5 bg-surface border border-border rounded-2xl space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-bold text-text flex items-center gap-2">
+              <ShieldCheck class="w-4 h-4 text-primary" />
+              <span>Quick Listening Check (+25 XP)</span>
+            </h4>
+            <span
+              v-if="quizRemainingSec > 0 && !isCompleted"
+              class="text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-warning/15 text-warning flex items-center gap-1"
+            >
+              <Clock class="w-3 h-3" /> {{ quizRemainingSec }}s
+            </span>
+          </div>
+
           <p class="text-xs text-text-muted leading-relaxed">
-            Follow along with the transcript. When you are done, mark this activity as completed to update your progress.
+            Assista/ouça o episódio e responda às perguntas rápidas abaixo (mínimo 2 acertos) para confirmar que você realmente praticou.
           </p>
+
+          <div v-if="quizLoading" class="py-4 text-center text-xs text-text-muted flex items-center justify-center gap-2">
+            <Loader2 class="w-4 h-4 animate-spin text-primary" />
+            <span>Preparando perguntas...</span>
+          </div>
+
+          <div v-else-if="quizQuestions.length > 0 && !isCompleted" class="space-y-3">
+            <div
+              v-for="q in quizQuestions"
+              :key="q.id"
+              class="p-3 rounded-xl bg-bg border border-border space-y-2"
+            >
+              <p class="text-xs font-bold text-text leading-snug">
+                {{ q.number }}. {{ q.question }}
+              </p>
+              <div class="space-y-1.5">
+                <button
+                  v-for="opt in q.options"
+                  :key="opt"
+                  type="button"
+                  @click="quizAnswers[q.id] = opt"
+                  class="w-full text-left px-2.5 py-2 rounded-lg text-[0.72rem] font-semibold border transition-colors cursor-pointer"
+                  :class="
+                    quizAnswers[q.id] === opt
+                      ? 'bg-primary/15 border-primary text-primary font-bold'
+                      : 'bg-surface border-border text-text-muted hover:text-text'
+                  "
+                >
+                  {{ opt }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="quizFeedback"
+            class="p-3 rounded-xl text-xs font-semibold border"
+            :class="
+              quizFeedback.passed
+                ? 'bg-success/10 border-success/30 text-success'
+                : 'bg-warning/10 border-warning/30 text-warning'
+            "
+          >
+            {{ quizFeedback.message }}
+          </div>
+
           <Button
             size="sm"
             full-width
-            :disabled="isCompleting || isCompleted"
+            :disabled="isCompleting || isCompleted || quizRemainingSec > 0 || !allQuizAnswered"
             @click="handleComplete"
           >
             <CheckCircle class="w-4 h-4 mr-1.5" />
-            <span>{{ isCompleted ? 'Completed!' : 'Mark as Done' }}</span>
+            <span>
+              {{
+                isCompleted
+                  ? 'Listening Verified ✓'
+                  : quizRemainingSec > 0
+                  ? `Ouça por mais ${quizRemainingSec}s...`
+                  : 'Verify & Complete (+25 XP)'
+              }}
+            </span>
           </Button>
         </div>
       </div>

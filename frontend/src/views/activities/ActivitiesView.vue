@@ -101,6 +101,15 @@ const gamesRaw = ref<any[]>([]);
 const newsRaw = ref<any[]>([]);
 const mySubmissions = ref<any[]>([]);
 const isLoading = ref(grammarItems.value.length === 0);
+const verificationPolicy = ref<{
+  mode: 'both' | 'native_first' | 'proof_only';
+  min_seconds_external: number;
+  min_passing_score: number;
+}>({
+  mode: 'both',
+  min_seconds_external: 45,
+  min_passing_score: 70,
+});
 
 const selectedActivity = ref<any | null>(null);
 
@@ -144,7 +153,7 @@ const completedActivityIds = computed(() => {
   if (Array.isArray(mySubmissions.value)) {
     mySubmissions.value.forEach((sub: any) => {
       const isDoneScore = sub.score !== undefined ? sub.score > 0 : true;
-      const statusNotPending = sub.metadata?.status !== 'pending';
+      const statusNotPending = sub.status !== 'pending_review' && sub.metadata?.status !== 'pending' && sub.metadata?.status !== 'pending_review';
       if (isDoneScore && statusNotPending) {
         if (sub.module_id) set.add(sub.module_id);
         if (sub.activity_id) set.add(sub.activity_id);
@@ -156,6 +165,41 @@ const completedActivityIds = computed(() => {
   }
   return set;
 });
+
+const pendingReviewActivityIds = computed(() => {
+  const set = new Set<string>();
+  if (Array.isArray(mySubmissions.value)) {
+    mySubmissions.value.forEach((sub: any) => {
+      if (sub.status === 'pending_review' || sub.verification_status === 'pending_review' || sub.metadata?.status === 'pending_review') {
+        if (sub.activity_id) set.add(sub.activity_id);
+        if (sub.metadata?.url) set.add(sub.metadata.url);
+        if (sub.metadata?.slug) set.add(sub.metadata.slug);
+        if (sub.metadata?.id) set.add(sub.metadata.id);
+      }
+    });
+  }
+  return set;
+});
+
+function getItemStatus(item: any): 'done' | 'pending_review' | 'pending' {
+  const keys = [item.url, item.wordwall_url, item.slug, item.id].filter(Boolean);
+  if (keys.some((k) => completedActivityIds.value.has(k))) return 'done';
+  if (keys.some((k) => pendingReviewActivityIds.value.has(k))) return 'pending_review';
+  return 'pending';
+}
+
+async function fetchVerificationPolicy() {
+  try {
+    const res = await apiGet<any>(ENDPOINTS.ACTIVITIES_VERIFY_CONFIG);
+    if (res && res.mode) {
+      verificationPolicy.value = {
+        mode: res.mode,
+        min_seconds_external: Number(res.min_seconds_external ?? 45),
+        min_passing_score: Number(res.min_passing_score ?? 70),
+      };
+    }
+  } catch (_) {}
+}
 
 async function fetchSubmissions() {
   try {
@@ -470,54 +514,12 @@ function handleSelectActivity(item: any) {
   };
 }
 
-async function handleMarkDone(item: any) {
-  const actId = item.wordwall_url || item.url || item.slug || item.id;
-  try {
-    const res = await apiPost<any>('/activities/submissions', {
-      activity_id: actId,
-      activity_type: item.category || activeTab.value,
-      score: 100,
-      metadata: {
-        id: item.id,
-        title: item.title || item.name,
-        url: item.wordwall_url || item.url,
-        slug: item.slug,
-        status: 'done',
-        category: item.category || activeTab.value,
-      },
-    });
-
-    const earnedXp = res?.data?.xp_earned ?? 25;
-    toast.success(`Activity completed! +${earnedXp} XP 🎉`);
-    await fetchSubmissions();
-  } catch (e) {
-    toast.error('Error completing activity.');
-  }
+async function handleActivityVerified() {
+  await fetchSubmissions();
 }
 
-async function handleMarkPending(item: any) {
-  const actId = item.wordwall_url || item.url || item.slug || item.id;
-  try {
-    await apiPost('/activities/submissions', {
-      activity_id: actId,
-      activity_type: item.category || activeTab.value,
-      score: 0,
-      status: 'pending',
-      metadata: {
-        id: item.id,
-        title: item.title || item.name,
-        url: item.wordwall_url || item.url,
-        slug: item.slug,
-        status: 'pending',
-        category: item.category || activeTab.value,
-      },
-    });
-
-    toast.success('Activity reverted to pending.');
-    await fetchSubmissions();
-  } catch (e) {
-    toast.error('Error reverting activity.');
-  }
+async function handleActivityPendingReview() {
+  await fetchSubmissions();
 }
 
 const tabs = [
@@ -539,18 +541,21 @@ function handleActivitiesWsRefresh() {
 
 onMounted(() => {
   fetchSubmissions();
+  fetchVerificationPolicy();
   fetchCurrentTabContent().then(() => {
     setTimeout(prewarmStaticActivityCatalogs, 400);
   });
   window.addEventListener('content-updated', handleActivitiesWsRefresh);
   window.addEventListener('learning-trail-step-updated', fetchSubmissions);
   window.addEventListener('user-profile-updated', handleActivitiesWsRefresh);
+  window.addEventListener('activity-verification-reviewed', fetchSubmissions);
 });
 
 onUnmounted(() => {
   window.removeEventListener('content-updated', handleActivitiesWsRefresh);
   window.removeEventListener('learning-trail-step-updated', fetchSubmissions);
   window.removeEventListener('user-profile-updated', handleActivitiesWsRefresh);
+  window.removeEventListener('activity-verification-reviewed', fetchSubmissions);
 });
 </script>
 
@@ -690,11 +695,7 @@ onUnmounted(() => {
               :description="item.description || item.artist || 'Practice English with Teacher Tatiana.'"
               :image-url="item.image || item.thumbnail || item.thumbnail_url"
               :emoji="item.emoji || item.icon"
-              :status="
-                completedActivityIds.has(item.url || item.slug || item.id)
-                  ? 'done'
-                  : 'pending'
-              "
+              :status="getItemStatus(item)"
               :meta="[
                 { icon: BookOpen, label: item.level || effectiveLevel },
                 ...(item.card_count ? [{ icon: FileBox, label: `${item.card_count} cards` }] : []),
@@ -721,14 +722,13 @@ onUnmounted(() => {
     <ActivityViewerModal
       :is-open="Boolean(selectedActivity)"
       :activity="selectedActivity"
-      :is-done="
-        selectedActivity
-          ? completedActivityIds.has(selectedActivity.url || selectedActivity.slug || selectedActivity.id)
-          : false
-      "
+      :is-done="selectedActivity ? getItemStatus(selectedActivity) === 'done' : false"
+      :is-pending-review="selectedActivity ? getItemStatus(selectedActivity) === 'pending_review' : false"
+      :verification-mode="verificationPolicy.mode"
+      :min-seconds-external="verificationPolicy.min_seconds_external"
       @close="selectedActivity = null"
-      @mark-done="handleMarkDone"
-      @mark-pending="handleMarkPending"
+      @verified="handleActivityVerified"
+      @pending-review="handleActivityPendingReview"
     />
   </div>
 </template>

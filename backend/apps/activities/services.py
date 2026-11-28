@@ -3018,27 +3018,44 @@ class SubmissionService:
             )
             .order_by("-created_at")
         )
-        res = [
-            {
-                "id": str(s.id),
-                "activity_id": s.metadata.get("activity_id")
-                if isinstance(s.metadata, dict)
-                else (str(s.module_id) if s.module_id else str(s.id)),
-                "module_id": str(s.module_id) if s.module_id else None,
-                "activity_type": s.activity_type,
-                "score": s.score,
-                "status": s.status,
-                "metadata": s.metadata or {},
-                "created_at": s.created_at.isoformat() if s.created_at else None,
-            }
-            for s in subs
-        ]
+        res = []
+        for s in subs:
+            meta = s.metadata if isinstance(s.metadata, dict) else {}
+            ver = meta.get("verification") if isinstance(meta.get("verification"), dict) else {}
+            ver_status = str(
+                ver.get("status")
+                or meta.get("verification_status")
+                or ("pending_review" if s.status == "pending_review" else "legacy")
+            )
+            res.append(
+                {
+                    "id": str(s.id),
+                    "activity_id": meta.get("activity_id")
+                    or (str(s.module_id) if s.module_id else str(s.id)),
+                    "module_id": str(s.module_id) if s.module_id else None,
+                    "activity_type": s.activity_type,
+                    "score": s.score,
+                    "status": s.status,
+                    "verification_status": ver_status,
+                    "verification_method": ver.get("method") or meta.get("verification_method") or "",
+                    "proof_id": ver.get("proof_id") or meta.get("proof_id") or "",
+                    "proof_image_url": ver.get("proof_image_url") or meta.get("proof_image_url") or "",
+                    "metadata": meta,
+                    "created_at": s.created_at.isoformat() if s.created_at else None,
+                }
+            )
         if cache_key:
             sync_cache_set(cache_key, res, ttl=120)
         return res
 
     @staticmethod
-    def submit_activity(user: Optional[User], data: dict) -> dict:
+    def submit_activity(
+        user: Optional[User],
+        data: dict,
+        *,
+        enforce_verification: bool = False,
+        _verified_bypass: bool = False,
+    ) -> dict:
         username = user.username if user and isinstance(user, User) else "aluno"
         activity_id = data.get("activity_id") or data.get("module_id") or ""
         activity_type = data.get("activity_type", "exercise")
@@ -3063,6 +3080,16 @@ class SubmissionService:
             from django.contrib.auth import get_user_model
             U = get_user_model()
             user = U.objects.filter(username=username).first()
+
+        # Bloqueio real antifraude: impede aluno de marcar atividade externa concluída direto via POST /activities/submissions
+        if enforce_verification and not _verified_bypass and status_req != "pending" and score > 0:
+            from .verification_service import ActivityVerificationService
+
+            if ActivityVerificationService.is_student_verification_required(user, activity_type, metadata):
+                raise HttpError(
+                    403,
+                    "Verificação obrigatória: conclua o exercício dentro do sistema ou envie o comprovante (print) para ganhar +25 XP.",
+                )
 
         # 1. Se for marcar como PENDENTE (Reverter)
         if status_req == "pending" or score <= 0:
@@ -3271,6 +3298,7 @@ class SubmissionService:
         return {
             "success": True,
             "id": str(submission.id),
+            "submission_id": str(submission.id),
             "xp_earned": actual_xp_earned,
             "multiplier": multiplier,
             "weekly_bonus_awarded": weekly_bonus_awarded,

@@ -6,7 +6,7 @@ const props = defineProps<{
   title: string;
   description: string;
   type?: 'flashcard' | 'exercise' | 'simulation' | 'podcast';
-  status?: 'new' | 'done' | 'corrected' | 'pending';
+  status?: 'new' | 'done' | 'corrected' | 'pending' | 'pending_review';
   meta?: Array<{ icon?: any; label: string }>;
   imageUrl?: string;
   emoji?: string;
@@ -21,9 +21,10 @@ const emit = defineEmits<{
 
 const statusConfig = {
   new: { label: 'New', className: 'bg-primary/15 text-primary border-primary/30' },
-  done: { label: 'Completed', className: 'bg-success/15 text-success border-success/30' },
+  done: { label: 'Verified ✓', className: 'bg-success/15 text-success border-success/30' },
   corrected: { label: 'Corrected', className: 'bg-info/15 text-info border-info/30' },
   pending: { label: 'Pending', className: 'bg-warning/15 text-warning border-warning/30' },
+  pending_review: { label: 'Under Review', className: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
 } as const;
 
 const currentStatusStyle = computed(() => {

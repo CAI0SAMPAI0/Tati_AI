@@ -887,27 +887,58 @@ class LearningTrailService:
         step_id: str,
         is_completed: Optional[bool] = None,
         status: Optional[str] = None,
+        enforce_verification: bool = False,
     ) -> Dict[str, Any]:
         """
         Updates a step's status on behalf of the student themselves.
+        When enforce_verification=True, external/verifiable steps require a verified completion first.
         """
         student = User.objects.filter(username=student_username).first()
         if not student:
             raise ValueError("Student not found.")
+
+        trail = cls.get_student_trail(student)
+        matched_step = None
+        for ph in trail.get("phases") or []:
+            if phase_id and str(ph.get("id") or "") != str(phase_id):
+                continue
+            for st in ph.get("steps") or []:
+                if str(st.get("id") or "") == str(step_id):
+                    matched_step = st
+                    break
+            if matched_step:
+                break
 
         if status:
             target_status = status
         elif is_completed is not None:
             target_status = "completed" if is_completed else "pending"
         else:
-            trail = cls.get_student_trail(student)
-            curr = "pending"
-            for ph in trail.get("phases") or []:
-                for st in ph.get("steps") or []:
-                    if st.get("id") == step_id:
-                        curr = cls._normalize_step_status(st)
-                        break
+            curr = cls._normalize_step_status(matched_step) if matched_step else "pending"
             target_status = "pending" if curr == "completed" else "completed"
+
+        if enforce_verification and target_status == "completed" and matched_step:
+            from apps.activities.verification_service import ActivityVerificationService
+
+            step_route = str(matched_step.get("route") or "").strip()
+            step_cat = str(matched_step.get("category") or "").strip().lower()
+            step_title = str(matched_step.get("title") or "").strip()
+            needs_ver = ActivityVerificationService.is_student_verification_required(
+                user,
+                step_cat,
+                {"url": step_route, "route": step_route, "category": step_cat},
+            )
+            if needs_ver:
+                is_verified = ActivityVerificationService.is_activity_verified_for_student(
+                    student.username,
+                    activity_key=step_route or str(step_id),
+                    title=step_title,
+                    step_id=str(step_id),
+                )
+                if not is_verified:
+                    raise PermissionError(
+                        "Conclua a verificação desta atividade (dentro do sistema ou enviando o comprovante por print) para marcar esta etapa da trilha!"
+                    )
 
         return cls.set_step_status(
             student=student,

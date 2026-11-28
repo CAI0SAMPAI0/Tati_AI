@@ -29,9 +29,11 @@ import {
   Package,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
+import { ENDPOINTS } from '@/api/endpoints';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
+import ActivityViewerModal from '@/components/activities/ActivityViewerModal.vue';
 
 const router = useRouter();
 const toast = useToast();
@@ -669,9 +671,61 @@ function handleStartActivity(step: TrailStep, phase?: TrailPhase | null) {
   window.open(directUrl, '_blank');
 }
 
+const trailVerificationActivity = ref<any | null>(null);
+const trailVerificationPolicy = ref<{ mode: 'both' | 'native_first' | 'proof_only'; min_seconds_external: number }>({
+  mode: 'both',
+  min_seconds_external: 45,
+});
+
+function isExternalVerifiableStep(step: TrailStep): boolean {
+  const cat = String(step.category || '').toLowerCase().trim();
+  const routeStr = String(step.route || '').trim();
+  if (['flashcard', 'flashcards', 'simulation', 'simulations', 'pronunciation', 'speaking', 'voice', 'exam'].includes(cat)) {
+    return false;
+  }
+  if (routeStr.startsWith('http://') || routeStr.startsWith('https://')) return true;
+  return ['grammar', 'vocabulary', 'vocab', 'reading', 'listening', 'listenings', 'games', 'game', 'musics', 'music', 'news'].includes(cat);
+}
+
+function resolveStepExternalUrl(step: TrailStep): string {
+  const routeStr = String(step.route || '').trim();
+  if (routeStr.startsWith('http://') || routeStr.startsWith('https://')) return routeStr;
+  const cat = ['grammar', 'vocabulary', 'reading', 'listening'].includes(step.category)
+    ? (step.category === 'grammar' ? 'grammar-points' : step.category)
+    : 'grammar-points';
+  const cleanSlug = step.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const lvl = (trail.value?.level || 'a1').toLowerCase();
+  return `https://test-english.com/${cat}/${lvl}/${cleanSlug}/`;
+}
+
+function openTrailStepVerifier(phase: TrailPhase, step: TrailStep) {
+  selectedNode.value = null;
+  trailVerificationActivity.value = {
+    id: step.id,
+    title: step.title,
+    url: resolveStepExternalUrl(step),
+    level: trail.value?.level || 'A1',
+    category: step.category || 'grammar',
+    trail_phase_id: phase.id,
+    trail_step_id: step.id,
+  };
+}
+
+async function handleTrailActivityVerified() {
+  trailVerificationActivity.value = null;
+  await loadGoals();
+}
+
 // Alterna o status de conclusão e sincroniza todo o sistema com WebSocket e pontuação
 async function handleToggleStepCompletion(phase: TrailPhase, step: TrailStep) {
   if (isTogglingStep.value) return;
+
+  // Se for etapa externa/verificável ainda pendente, abre o verificador real (Nativo ou Print IA)
+  if (!step.is_completed && isExternalVerifiableStep(step)) {
+    openTrailStepVerifier(phase, step);
+    return;
+  }
+
   isTogglingStep.value = true;
   const previousStatus = step.is_completed;
   const previousStepState = step.status;
@@ -695,12 +749,16 @@ async function handleToggleStepCompletion(phase: TrailPhase, step: TrailStep) {
     );
 
     await loadGoals();
-  } catch (err) {
+  } catch (err: any) {
     step.is_completed = previousStatus;
     step.status = previousStepState;
     step.progress = previousProgress;
+    if (err?.status === 403 && isExternalVerifiableStep(step)) {
+      openTrailStepVerifier(phase, step);
+      return;
+    }
     console.error('Error updating learning trail activity:', err);
-    toast.error('Could not update activity status. Please try again.');
+    toast.error(err?.message || 'Could not update activity status. Please try again.');
   } finally {
     isTogglingStep.value = false;
   }
@@ -828,9 +886,22 @@ function handleGoalsWsRefresh() {
   loadGoals(true);
 }
 
+async function loadTrailVerificationPolicy() {
+  try {
+    const res = await apiGet<any>(ENDPOINTS.ACTIVITIES_VERIFY_CONFIG);
+    if (res?.mode) {
+      trailVerificationPolicy.value = {
+        mode: res.mode,
+        min_seconds_external: Number(res.min_seconds_external ?? 45),
+      };
+    }
+  } catch (_) {}
+}
+
 onMounted(() => {
   loadTrail();
   loadGoals();
+  loadTrailVerificationPolicy();
   window.addEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.addEventListener('learning-trail-updated', handleFullTrailUpdate);
   window.addEventListener('exam-updated', handleFullTrailUpdate);
@@ -1504,6 +1575,8 @@ onUnmounted(() => {
                   {{
                     selectedStep.is_completed
                       ? 'Mark as Pending'
+                      : isExternalVerifiableStep(selectedStep)
+                      ? 'Verify & Complete (+25 XP)'
                       : 'Mark as Completed'
                   }}
                 </button>
@@ -1645,5 +1718,17 @@ onUnmounted(() => {
         </div>
       </div>
     </Teleport>
+
+    <!-- Activity Verification Modal for External Learning Trail Steps -->
+    <ActivityViewerModal
+      :is-open="Boolean(trailVerificationActivity)"
+      :activity="trailVerificationActivity"
+      :is-done="false"
+      :verification-mode="trailVerificationPolicy.mode"
+      :min-seconds-external="trailVerificationPolicy.min_seconds_external"
+      @close="trailVerificationActivity = null"
+      @verified="handleTrailActivityVerified"
+      @pending-review="handleTrailActivityVerified"
+    />
   </div>
 </template>

@@ -363,6 +363,7 @@ class ScrapedActivityContent(models.Model):
     audio_text = models.TextField(blank=True, default="")
     questions = models.JSONField(default=list, blank=True)
     raw_content = models.TextField(blank=True, default="")
+    extra_data = models.JSONField(default=dict, blank=True)
     scraped_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
 
@@ -373,6 +374,59 @@ class ScrapedActivityContent(models.Model):
 
     def __str__(self):
         return f"[{self.level}][{self.category}] {self.title or self.slug or self.url}"
+
+
+class ActivityAttempt(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    username = models.CharField(max_length=150, db_index=True)
+    activity_key = models.CharField(max_length=1000, db_index=True)
+    activity_type = models.CharField(max_length=50, default="exercise")
+    title = models.CharField(max_length=500, blank=True, default="")
+    level = models.CharField(max_length=20, blank=True, default="A1")
+    source_domain = models.CharField(max_length=120, blank=True, default="")
+    verification_method = models.CharField(max_length=50, default="screenshot_ai")  # native_interactive, screenshot_ai, listening_check
+    status = models.CharField(max_length=40, default="started", db_index=True)  # started, verified, pending_review, rejected, expired
+    started_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "activity_attempts"
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"Attempt {self.username} [{self.activity_type}] ({self.status})"
+
+
+class ActivityVerificationProof(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    attempt_id = models.UUIDField(null=True, blank=True, db_index=True)
+    submission_id = models.UUIDField(null=True, blank=True, db_index=True)
+    username = models.CharField(max_length=150, db_index=True)
+    activity_key = models.CharField(max_length=1000, db_index=True)
+    activity_title = models.CharField(max_length=500, blank=True, default="")
+    activity_type = models.CharField(max_length=50, default="exercise")
+    source_domain = models.CharField(max_length=120, blank=True, default="")
+    image_url = models.CharField(max_length=1000, blank=True, default="")
+    image_sha256 = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    image_dhash = models.CharField(max_length=32, blank=True, default="")
+    ai_verdict = models.CharField(max_length=40, default="needs_review")  # approved, needs_review, rejected
+    ai_confidence = models.IntegerField(default=0)
+    ai_extracted_score = models.IntegerField(null=True, blank=True)
+    ai_reason = models.TextField(blank=True, default="")
+    ai_raw_response = models.JSONField(default=dict, blank=True)
+    review_status = models.CharField(max_length=40, default="pending_review", db_index=True)  # auto_approved, pending_review, teacher_approved, teacher_rejected, auto_rejected
+    reviewed_by = models.CharField(max_length=150, blank=True, default="")
+    teacher_note = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "activity_verification_proofs"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Proof {self.username} [{self.review_status}] {self.activity_title[:40]}"
 
 
 class PronunciationHistory(models.Model):
