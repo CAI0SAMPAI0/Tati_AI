@@ -79,14 +79,6 @@ export const ENDPOINTS = {
   ACTIVITIES_PODCASTS_EVALUATE: '/activities/podcasts/evaluate',
   ACTIVITIES_PODCASTS_PROGRESS: '/activities/podcasts/progress',
   ACTIVITIES_PODCASTS_COMPLETE: (id: string) => `/activities/podcasts/${id}/complete`,
-  ACTIVITIES_PODCAST_VERIFICATION_QUIZ: (id: string) => `/activities/podcasts/${id}/verification-quiz`,
-
-  // Activity Verification (Native Player + AI Screenshot Proof)
-  ACTIVITIES_VERIFY_CONFIG: '/activities/verify/config',
-  ACTIVITIES_VERIFY_START: '/activities/verify/start',
-  ACTIVITIES_VERIFY_NATIVE_CONTENT: '/activities/verify/native-content',
-  ACTIVITIES_VERIFY_NATIVE_SUBMIT: '/activities/verify/native-submit',
-  ACTIVITIES_VERIFY_PROOF: '/activities/verify/proof',
 
   // Trimestral Exams
   EXAMS_TRIMESTRAL_STATUS: '/exams/trimestral/status',
@@ -132,10 +124,6 @@ export const ENDPOINTS = {
     `/dashboard/config/hermes/sessions/${encodeURIComponent(id)}`,
   DASHBOARD_CONFIG_HERMES_MCP_INFO: '/dashboard/config/hermes/mcp/info',
   DASHBOARD_CONFIG_HERMES_INSTINCT_TEST: '/dashboard/config/hermes/instinct/test',
-  DASHBOARD_ACTIVITY_VERIFICATIONS_PENDING: '/dashboard/activity-verifications/pending',
-  DASHBOARD_ACTIVITY_VERIFICATION_REVIEW: (proofId: string) =>
-    `/dashboard/activity-verifications/${encodeURIComponent(proofId)}/review`,
-  DASHBOARD_CONFIG_ACTIVITY_VERIFICATION: '/dashboard/config/activity-verification',
   DASHBOARD_CONFIG_PROMPTS: '/dashboard/config/prompts',
   DASHBOARD_CONFIG_PROMPT_UPDATE: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}`,
   DASHBOARD_CONFIG_PROMPT_RESET: (name: string) => `/dashboard/config/prompts/${encodeURIComponent(name)}/reset`,

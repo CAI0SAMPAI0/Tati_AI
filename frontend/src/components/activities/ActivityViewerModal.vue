@@ -1,23 +1,23 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  ExternalLink,
   CheckCircle2,
   Clock,
   X,
+  AlertCircle,
+  RefreshCw,
+  CheckSquare,
+  Keyboard,
+  Mic,
   MessageSquareHeart,
   Bug,
-  Laptop,
-  Camera,
-  ShieldCheck,
-  ExternalLink,
 } from 'lucide-vue-next';
 import StudentFeedbackModal from '@/components/feedback/StudentFeedbackModal.vue';
 import DeveloperBugModal from '@/components/feedback/DeveloperBugModal.vue';
-import NativeExercisePlayer from '@/components/activities/NativeExercisePlayer.vue';
-import ProofUploadVerifier from '@/components/activities/ProofUploadVerifier.vue';
 
-export interface ActivityViewerItem {
+interface ActivityItem {
   id: string;
   slug?: string;
   title: string;
@@ -35,41 +35,33 @@ export interface ActivityViewerItem {
     typing: string;
     karaoke: string;
   };
-  trail_phase_id?: string;
-  trail_step_id?: string;
 }
 
 const props = defineProps<{
   isOpen: boolean;
-  activity: ActivityViewerItem | null;
+  activity: ActivityItem | null;
   isDone: boolean;
-  isPendingReview?: boolean;
-  verificationMode?: 'both' | 'native_first' | 'proof_only';
-  minSecondsExternal?: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'verified', payload?: any): void;
-  (e: 'pendingReview', payload?: any): void;
+  (e: 'markDone', activity: ActivityItem): void;
+  (e: 'markPending', activity: ActivityItem): void;
 }>();
 
 const router = useRouter();
+const loading = ref(false);
 const isFeedbackOpen = ref(false);
 const isBugOpen = ref(false);
-
-// Separação explícita: 'native' (dentro do sistema) vs 'proof' (site externo + print IA)
-const activeMethod = ref<'native' | 'proof'>('native');
 
 const sourceName = computed(() => {
   if (!props.activity) return 'Online Exercise';
   if (props.activity.source) return props.activity.source;
   const rawUrl = props.activity.url || props.activity.wordwall_url || '';
   if (rawUrl.includes('wordwall.net')) return 'WordWall';
-  if (rawUrl.includes('lingoclip')) return 'LingoClip';
   if (rawUrl.includes('test-english')) return 'test-english.com';
   if (rawUrl.includes('liveworksheets')) return 'liveworksheets.com';
-  return 'Site Externo';
+  return 'Online Exercise';
 });
 
 const targetUrl = computed(() => {
@@ -82,45 +74,18 @@ const targetUrl = computed(() => {
   return `https://test-english.com/grammar-points/${(props.activity.level || 'a1').toLowerCase()}/${props.activity.slug || ''}`;
 });
 
-const supportsNative = computed(() => {
-  if (!props.activity) return false;
-  const u = (targetUrl.value || '').toLowerCase();
-  const cat = (props.activity.category || '').toLowerCase();
-  return (
-    u.includes('test-english.com') &&
-    (u.includes('/grammar-points/') ||
-      u.includes('/vocabulary/') ||
-      u.includes('/reading/') ||
-      u.includes('/listening/') ||
-      ['grammar', 'vocabulary', 'reading', 'listening', 'listenings'].includes(cat))
-  );
-});
-
-const effectivePolicy = computed(() => props.verificationMode || 'both');
-
-const showMethodSwitcher = computed(
-  () => supportsNative.value && effectivePolicy.value !== 'proof_only'
-);
-
-watch(
-  () => [props.isOpen, props.activity?.url, effectivePolicy.value, supportsNative.value],
-  () => {
-    if (!props.isOpen) return;
-    if (supportsNative.value && effectivePolicy.value !== 'proof_only') {
-      activeMethod.value = 'native';
+async function handleToggleDone() {
+  if (!props.activity) return;
+  loading.value = true;
+  try {
+    if (props.isDone) {
+      emit('markPending', props.activity);
     } else {
-      activeMethod.value = 'proof';
+      emit('markDone', props.activity);
     }
-  },
-  { immediate: true }
-);
-
-function handleVerified(payload: any) {
-  emit('verified', payload);
-}
-
-function handlePendingReview(payload: any) {
-  emit('pendingReview', payload);
+  } finally {
+    loading.value = false;
+  }
 }
 </script>
 
@@ -128,22 +93,22 @@ function handlePendingReview(payload: any) {
   <Teleport to="body">
     <div
       v-if="isOpen && activity"
-      class="fixed inset-0 z-[99999] flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-200"
+      class="fixed inset-0 z-[99999] flex items-center justify-center p-4 animate-in fade-in duration-200"
       @click="emit('close')"
     >
       <div class="fixed inset-0 bg-black/75 dark:bg-black/85 pointer-events-none" />
 
       <div
-        class="bg-surface border border-border rounded-3xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl relative overflow-hidden transform-gpu animate-in zoom-in-95 duration-200 z-10"
+        class="bg-surface border border-border rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden transform-gpu animate-in zoom-in-95 duration-200 z-10"
         @click.stop
       >
         <!-- Header -->
-        <div class="p-4 sm:p-6 pb-4 border-b border-border/40 shrink-0 relative">
+        <div class="p-6 pb-4 border-b border-border/40 shrink-0 relative">
           <button
             type="button"
             @click="emit('close')"
             aria-label="Close"
-            class="absolute top-4 right-4 p-2 rounded-full text-text-subtle hover:text-text hover:bg-surface-hover transition-colors cursor-pointer"
+            class="absolute top-5 right-5 p-2 rounded-full text-text-subtle hover:text-text hover:bg-surface-hover transition-colors cursor-pointer"
           >
             <X class="w-5 h-5" />
           </button>
@@ -169,13 +134,7 @@ function handlePendingReview(payload: any) {
               v-if="isDone"
               class="flex items-center gap-1 text-xs font-bold bg-success/15 text-success border border-success/30 px-3 py-1 rounded-full uppercase"
             >
-              <CheckCircle2 class="w-3.5 h-3.5" /> Verified
-            </span>
-            <span
-              v-else-if="isPendingReview"
-              class="flex items-center gap-1 text-xs font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 px-3 py-1 rounded-full uppercase"
-            >
-              <Clock class="w-3.5 h-3.5" /> Under Review
+              <CheckCircle2 class="w-3.5 h-3.5" /> Completed
             </span>
             <span
               v-else
@@ -185,140 +144,148 @@ function handlePendingReview(payload: any) {
             </span>
           </div>
 
-          <div class="mt-2.5">
-            <h2 class="text-base sm:text-xl font-bold text-text leading-snug">{{ activity.title }}</h2>
-            <p v-if="activity.artist" class="text-xs sm:text-sm font-medium text-text-muted mt-0.5">
+          <div class="mt-3">
+            <h2 class="text-lg sm:text-xl font-bold text-text leading-snug">{{ activity.title }}</h2>
+            <p v-if="activity.artist" class="text-sm font-medium text-text-muted mt-0.5">
               {{ activity.artist }}
             </p>
           </div>
         </div>
 
         <!-- Scrollable Content -->
-        <div class="p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
-          <!-- Status Callout if already Done or Pending Review -->
-          <div v-if="isDone" class="p-4 bg-success/10 border border-success/25 rounded-2xl flex items-start gap-3">
+        <div class="p-6 overflow-y-auto space-y-5 custom-scrollbar">
+          <!-- Image Preview -->
+          <div
+            v-if="activity.image"
+            class="h-36 sm:h-44 rounded-2xl overflow-hidden bg-bg-secondary border border-border/50 shrink-0"
+          >
+            <img :src="activity.image" :alt="activity.title" class="w-full h-full object-cover"  referrerpolicy="no-referrer" />
+          </div>
+
+          <!-- Musics Game Modes -->
+          <div v-if="activity.modes" class="space-y-2.5">
+            <span class="text-xs font-bold text-text-subtle uppercase tracking-wider">
+              Game Modes:
+            </span>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <a
+                :href="activity.modes.choice || `https://lingoclip.app/lyrics/${activity.id}?mode=mc&level=b1#game/level`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="flex flex-col items-center justify-center p-3 rounded-2xl bg-bg hover:bg-primary/5 hover:border-primary/40 border border-border transition-all text-center group shadow-xs"
+              >
+                <div class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-1.5 group-hover:scale-110 transition-transform">
+                  <CheckSquare class="w-4 h-4" />
+                </div>
+                <span class="text-xs font-bold text-text group-hover:text-primary">Multiple Choice</span>
+                <span class="text-[0.65rem] text-text-muted mt-0.5">Quiz mode</span>
+              </a>
+
+              <a
+                :href="activity.modes.typing || `https://lingoclip.app/lyrics/${activity.id}?mode=tp&level=b1#game/level`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="flex flex-col items-center justify-center p-3 rounded-2xl bg-bg hover:bg-primary/5 hover:border-primary/40 border border-border transition-all text-center group shadow-xs"
+              >
+                <div class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-1.5 group-hover:scale-110 transition-transform">
+                  <Keyboard class="w-4 h-4" />
+                </div>
+                <span class="text-xs font-bold text-text group-hover:text-primary">Typing</span>
+                <span class="text-[0.65rem] text-text-muted mt-0.5">Fill in the blanks</span>
+              </a>
+
+              <a
+                :href="activity.modes.karaoke || `https://lingoclip.app/lyrics/${activity.id}#game`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="flex flex-col items-center justify-center p-3 rounded-2xl bg-bg hover:bg-primary/5 hover:border-primary/40 border border-border transition-all text-center group shadow-xs"
+              >
+                <div class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-1.5 group-hover:scale-110 transition-transform">
+                  <Mic class="w-4 h-4" />
+                </div>
+                <span class="text-xs font-bold text-text group-hover:text-primary">Karaoke</span>
+                <span class="text-[0.65rem] text-text-muted mt-0.5">Sing along</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Status Callout -->
+          <div v-if="isDone" class="p-4 bg-success/10 border border-success/20 rounded-2xl flex items-start gap-3">
             <CheckCircle2 class="text-success shrink-0 mt-0.5 w-5 h-5" />
-            <div class="flex-1">
-              <p class="text-sm font-bold text-success">Atividade Verificada e Concluída! (+25 XP)</p>
-              <p class="text-xs text-text-muted mt-0.5">
-                Você já comprovou esta atividade. Se quiser praticar de novo, fique à vontade abaixo ou abra no site original.
-              </p>
-            </div>
-            <a
-              v-if="targetUrl"
-              :href="targetUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="px-3 py-1.5 rounded-xl bg-surface border border-border text-xs font-bold text-text hover:border-primary flex items-center gap-1 shrink-0"
-            >
-              <ExternalLink class="w-3.5 h-3.5" />
-              <span>Revisar</span>
-            </a>
-          </div>
-
-          <div v-else-if="isPendingReview" class="p-4 bg-blue-500/10 border border-blue-500/30 rounded-2xl flex items-start gap-3">
-            <ShieldCheck class="text-blue-400 shrink-0 mt-0.5 w-5 h-5" />
             <div>
-              <p class="text-sm font-bold text-blue-400">Comprovante em Revisão pela Teacher Tatiana</p>
+              <p class="text-sm font-bold text-success">Activity Completed! (+25 XP)</p>
               <p class="text-xs text-text-muted mt-0.5">
-                Recebemos seu print e enviamos para a Tatiana conferir. Assim que ela aprovar, seus +25 XP serão liberados automaticamente!
+                You have recorded completion for this exercise.
               </p>
             </div>
           </div>
 
-          <!-- Internal route shortcut (Flashcards/Simulations/Podcasts if opened via modal) -->
-          <div v-if="activity.route && !activity.route.startsWith('http')" class="text-center py-4 space-y-3">
-            <button
-              type="button"
-              @click="
-                router.push(activity.route!);
-                emit('close');
-              "
-              class="w-full py-3 px-5 rounded-2xl bg-primary text-white font-bold text-sm hover:bg-primary-hover transition-all cursor-pointer"
-            >
-              Abrir Atividade na Plataforma
-            </button>
-          </div>
-
-          <!-- Dual Verification Switcher (Separating clearly: Inside System vs External + Print) -->
-          <template v-else>
-            <div v-if="showMethodSwitcher" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                @click="activeMethod = 'native'"
-                class="p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3"
-                :class="
-                  activeMethod === 'native'
-                    ? 'bg-primary/10 border-primary shadow-sm ring-1 ring-primary/30'
-                    : 'bg-bg border-border hover:border-primary/40'
-                "
-              >
-                <div
-                  class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  :class="activeMethod === 'native' ? 'bg-primary text-white' : 'bg-surface text-text-muted'"
-                >
-                  <Laptop class="w-4 h-4" />
-                </div>
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-xs font-black text-text">1. Fazer Dentro do Sistema</span>
-                  </div>
-                  <p class="text-[0.68rem] text-text-muted mt-0.5 leading-snug">
-                    Responda os exercícios aqui no Tati_AI com correção instantânea e nota real.
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                @click="activeMethod = 'proof'"
-                class="p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3"
-                :class="
-                  activeMethod === 'proof'
-                    ? 'bg-primary/10 border-primary shadow-sm ring-1 ring-primary/30'
-                    : 'bg-bg border-border hover:border-primary/40'
-                "
-              >
-                <div
-                  class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  :class="activeMethod === 'proof' ? 'bg-primary text-white' : 'bg-surface text-text-muted'"
-                >
-                  <Camera class="w-4 h-4" />
-                </div>
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-xs font-black text-text">2. Site Externo + Print (IA)</span>
-                  </div>
-                  <p class="text-[0.68rem] text-text-muted mt-0.5 leading-snug">
-                    Faça no {{ sourceName }} e envie o print da pontuação final validado pela IA.
-                  </p>
-                </div>
-              </button>
+          <div v-else class="p-4 bg-warning/10 border border-warning/20 rounded-2xl flex items-start gap-3">
+            <AlertCircle class="text-warning shrink-0 mt-0.5 w-5 h-5" />
+            <div>
+              <p class="text-sm font-bold text-warning">Status: Pending</p>
+              <p class="text-xs text-text-muted mt-0.5">
+                <template v-if="activity.modes">
+                  Choose one of the game modes above, practice, and then click <strong>2. Mark as Completed (+25 XP)</strong>!
+                </template>
+                <template v-else>
+                  Click <strong>1. Open Activity</strong>, complete the exercise, and click <strong>2. Mark as Completed (+25 XP)</strong>.
+                </template>
+              </p>
             </div>
+          </div>
+        </div>
 
-            <!-- Panel A: Native Interactive Player inside Tati_AI -->
-            <NativeExercisePlayer
-              v-if="activeMethod === 'native' && supportsNative"
-              :activity="{ ...activity, url: targetUrl }"
-              @verified="handleVerified"
-              @fallback-to-proof="activeMethod = 'proof'"
-            />
+        <!-- Action Buttons -->
+        <div class="p-5 border-t border-border/50 bg-surface shrink-0 flex flex-col sm:flex-row gap-3">
+          <button
+            v-if="activity.route"
+            type="button"
+            @click="
+              router.push(activity.route!);
+              emit('close');
+            "
+            class="flex-1 flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-bg hover:bg-surface-hover border border-border text-text font-bold text-sm transition-all shadow-xs cursor-pointer group"
+          >
+            <ExternalLink class="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
+            <span>1. Open Activity</span>
+          </button>
+          <a
+            v-else
+            :href="targetUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex-1 flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-bg hover:bg-surface-hover border border-border text-text font-bold text-sm transition-all shadow-xs cursor-pointer group text-center"
+          >
+            <ExternalLink class="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
+            <span>1. Open on {{ sourceName }}</span>
+          </a>
 
-            <!-- Panel B: External Site + Screenshot Proof verified by Gemini Vision -->
-            <ProofUploadVerifier
-              v-else
-              :activity="activity"
-              :source-name="sourceName"
-              :target-url="targetUrl"
-              :min-seconds-default="minSecondsExternal ?? 45"
-              @verified="handleVerified"
-              @pending-review="handlePendingReview"
-            />
-          </template>
+          <button
+            type="button"
+            @click="handleToggleDone"
+            :disabled="loading"
+            class="flex-1 flex items-center justify-center gap-2 py-3 px-5 rounded-2xl font-bold text-sm transition-all shadow-md cursor-pointer"
+            :class="
+              isDone
+                ? 'bg-surface text-text-muted hover:bg-warning/20 hover:text-warning border border-border'
+                : 'bg-success text-white hover:bg-success/90 shadow-success/20'
+            "
+          >
+            <RefreshCw v-if="loading" class="w-4 h-4 animate-spin" />
+            <template v-else-if="isDone">
+              <Clock class="w-4 h-4" />
+              <span>Revert to Pending</span>
+            </template>
+            <template v-else>
+              <CheckCircle2 class="w-4 h-4" />
+              <span>2. Mark as Completed (+25 XP)</span>
+            </template>
+          </button>
         </div>
 
         <!-- Feedback & Bug report links -->
-        <div class="flex items-center justify-center gap-6 px-6 py-3 border-t border-border/50 text-xs text-text-muted bg-surface/60 shrink-0">
+        <div class="flex items-center justify-center gap-6 px-6 py-3 border-t border-border/50 text-xs text-text-muted bg-surface/60">
           <button
             type="button"
             @click="isFeedbackOpen = true"

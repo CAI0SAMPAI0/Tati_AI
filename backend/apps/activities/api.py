@@ -6,7 +6,7 @@ import logging
 import httpx
 from typing import List, Optional, Any, Dict
 from pydantic import BaseModel
-from ninja import Router, File, Form, UploadedFile, Schema
+from ninja import Router, File, UploadedFile, Schema
 from ninja.errors import HttpError
 from django.http import HttpRequest, HttpResponse
 from django.contrib.auth import get_user_model
@@ -180,49 +180,12 @@ def get_podcast_detail(request: HttpRequest, podcast_id: str):
     return PodcastService.get_podcast(podcast_id)
 
 
-class PodcastCompleteInput(BaseModel):
-    attempt_id: Optional[str] = ""
-    answers: Optional[Dict[str, str]] = None
-
-
-@activities_router.get("/podcasts/{podcast_id}/verification-quiz", auth=auth_required)
-def get_podcast_verification_quiz(request: HttpRequest, podcast_id: str):
-    """
-    Gera/retorna o Quick Listening Check (3 perguntas de compreensão) para verificar o podcast.
-    """
-    from .verification_service import ActivityVerificationService
-
-    return ActivityVerificationService.get_listening_check(request.auth, podcast_id)
-
-
 @activities_router.post("/podcasts/{podcast_id}/complete", auth=auth_optional)
-def complete_podcast(
-    request: HttpRequest,
-    podcast_id: str,
-    payload: Optional[PodcastCompleteInput] = None,
-):
+def complete_podcast(request: HttpRequest, podcast_id: str):
     """
     Registra a conclusão de um episódio de podcast / listening pelo aluno.
-    Exige verificação de compreensão (Quick Listening Check) quando chamado por alunos.
     """
-    from .verification_service import ActivityVerificationService
-
     user = request.auth if isinstance(request.auth, User) else None
-    if user and ActivityVerificationService.is_student_verification_required(
-        user, "listening", {"url": f"/listenings/{podcast_id}", "category": "listening"}
-    ):
-        if not payload or not payload.attempt_id or not payload.answers:
-            raise HttpError(
-                403,
-                "Complete o Quick Listening Check (3 perguntas rápidas) antes de concluir este episódio.",
-            )
-        return ActivityVerificationService.submit_listening_check(
-            user=user,
-            podcast_id=podcast_id,
-            attempt_id=payload.attempt_id,
-            answers=payload.answers,
-        )
-
     title = "Listening Podcast"
     try:
         pod = PodcastService.get_podcast(podcast_id)
@@ -246,7 +209,6 @@ def complete_podcast(
                 "url": f"/listenings/{podcast_id}",
             },
         },
-        _verified_bypass=True,
     )
 
 
@@ -368,139 +330,9 @@ def list_submissions(request: HttpRequest):
 def submit_activity(request: HttpRequest, payload: SubmissionInput):
     """
     Registra a conclusão de qualquer atividade ou quiz, concedendo XP e streak.
-    Atividades externas / podcasts de alunos exigem fluxo de verificação aprovado.
     """
     user = request.auth if isinstance(request.auth, User) else None
-    return SubmissionService.submit_activity(user, payload.dict(), enforce_verification=True)
-
-
-#    VERIFICAÇÃO REAL DE ATIVIDADES (MODO NATIVO + COMPROVANTE PRINT IA)
-
-
-class VerifyStartInput(BaseModel):
-    activity_key: Optional[str] = ""
-    url: Optional[str] = ""
-    activity_type: Optional[str] = "exercise"
-    title: Optional[str] = ""
-    level: Optional[str] = "A1"
-    method: Optional[str] = "screenshot_ai"
-    trail_phase_id: Optional[str] = ""
-    trail_step_id: Optional[str] = ""
-
-
-class VerifyNativeContentInput(BaseModel):
-    url: str
-    category: Optional[str] = "grammar"
-    level: Optional[str] = "A1"
-    title: Optional[str] = ""
-    slug: Optional[str] = ""
-    force_refresh: Optional[bool] = False
-    trail_phase_id: Optional[str] = ""
-    trail_step_id: Optional[str] = ""
-
-
-class VerifyNativeSubmitInput(BaseModel):
-    attempt_id: str
-    answers: Dict[str, str]
-
-
-@activities_router.get("/verify/config", auth=auth_optional)
-def get_activity_verification_config(request: HttpRequest):
-    """
-    Retorna a política ativa de verificação de atividades (both, native_first ou proof_only).
-    """
-    from .verification_service import ActivityVerificationService
-
-    return ActivityVerificationService.get_verification_config()
-
-
-@activities_router.post("/verify/start", auth=auth_required)
-def start_activity_verification(request: HttpRequest, payload: VerifyStartInput):
-    """
-    Registra abertura de atividade externa no servidor e inicia cronômetro mínimo antifraude.
-    """
-    from .verification_service import ActivityVerificationService
-
-    return ActivityVerificationService.start_attempt(
-        user=request.auth,
-        activity_key=payload.activity_key or payload.url or "",
-        activity_type=payload.activity_type or "exercise",
-        title=payload.title or "",
-        level=payload.level or "A1",
-        url=payload.url or "",
-        method=payload.method or "screenshot_ai",
-        trail_phase_id=payload.trail_phase_id or "",
-        trail_step_id=payload.trail_step_id or "",
-    )
-
-
-@activities_router.post("/verify/native-content", auth=auth_required)
-def load_native_activity_content(request: HttpRequest, payload: VerifyNativeContentInput):
-    """
-    Carrega os exercícios extraídos (Test-English multi-aba) sem gabarito para execução nativa dentro do Tati_AI.
-    """
-    from .verification_service import ActivityVerificationService
-
-    return ActivityVerificationService.get_native_exercise(
-        user=request.auth,
-        url=payload.url,
-        category=payload.category or "grammar",
-        level=payload.level or "A1",
-        title=payload.title or "",
-        slug=payload.slug or "",
-        force_refresh=bool(payload.force_refresh),
-        trail_phase_id=payload.trail_phase_id or "",
-        trail_step_id=payload.trail_step_id or "",
-    )
-
-
-@activities_router.post("/verify/native-submit", auth=auth_required)
-def submit_native_activity_answers(request: HttpRequest, payload: VerifyNativeSubmitInput):
-    """
-    Corrige as respostas do exercício nativo no servidor (>= 70%) e libera conclusão + XP.
-    """
-    from .verification_service import ActivityVerificationService
-
-    return ActivityVerificationService.submit_native_exercise(
-        user=request.auth,
-        attempt_id=payload.attempt_id,
-        answers=payload.answers or {},
-    )
-
-
-@activities_router.post("/verify/proof", auth=auth_required)
-def submit_activity_proof_screenshot(
-    request: HttpRequest,
-    file: UploadedFile = File(...),
-    attempt_id: str = Form(""),
-    activity_key: str = Form(""),
-    activity_type: str = Form("exercise"),
-    title: str = Form(""),
-    level: str = Form("A1"),
-    url: str = Form(""),
-    trail_phase_id: str = Form(""),
-    trail_step_id: str = Form(""),
-):
-    """
-    Recebe print de comprovante (upload ou Ctrl+V), verifica tempo mínimo, duplicidade (SHA-256/dHash)
-    e analisa com Gemini Vision. Aprova automaticamente ou encaminha para revisão da Professora Tatiana.
-    """
-    from .verification_service import ActivityVerificationService
-
-    image_bytes = file.read()
-    return ActivityVerificationService.verify_proof_screenshot(
-        user=request.auth,
-        attempt_id=attempt_id,
-        image_bytes=image_bytes,
-        filename=file.name or "proof.png",
-        activity_key=activity_key,
-        activity_type=activity_type,
-        title=title,
-        level=level,
-        url=url,
-        trail_phase_id=trail_phase_id,
-        trail_step_id=trail_step_id,
-    )
+    return SubmissionService.submit_activity(user, payload.dict())
 
 
 class StudentFeedbackInput(BaseModel):

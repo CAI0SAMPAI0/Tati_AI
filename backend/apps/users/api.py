@@ -317,10 +317,7 @@ def toggle_trail_step(request: HttpRequest, payload: StepToggleInput):
             step_id=payload.step_id,
             is_completed=payload.is_completed,
             status=payload.status,
-            enforce_verification=True,
         )
-    except PermissionError as e:
-        raise HttpError(403, str(e))
     except ValueError as e:
         raise HttpError(400, str(e))
 

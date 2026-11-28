@@ -329,13 +329,17 @@ router.beforeEach((to, from, next) => {
     authStore.init();
   }
 
-  // Intercepta tokens de autenticação Google OAuth ou parâmetros nas rotas de autenticação
-  const isAuthRoute = to.path === '/login' || to.path === '/auth/callback' || Boolean(to.query.token);
-  let token = (to.query.token as string | undefined);
-  let refreshToken = (to.query.refresh_token as string | undefined);
-  let userParam = (to.query.user as string | undefined);
+  // Intercepta tokens de autenticação Google OAuth apenas nas rotas de login/callback OAuth.
+  // NUNCA interceptar /reset-password?token=... pois ali o parâmetro token é o token de redefinição de senha!
+  const isOAuthRoute =
+    to.path === '/login' ||
+    to.path === '/auth/callback' ||
+    to.path === '/auth/google/callback';
+  let token = isOAuthRoute ? (to.query.token as string | undefined) : undefined;
+  let refreshToken = isOAuthRoute ? (to.query.refresh_token as string | undefined) : undefined;
+  let userParam = isOAuthRoute ? (to.query.user as string | undefined) : undefined;
 
-  if (isAuthRoute && !token && typeof window !== 'undefined' && window.location.search) {
+  if (isOAuthRoute && !token && typeof window !== 'undefined' && window.location.search) {
     try {
       const searchParams = new URLSearchParams(window.location.search);
       token = searchParams.get('token') || undefined;
@@ -344,7 +348,7 @@ router.beforeEach((to, from, next) => {
     } catch (_) {}
   }
 
-  if (token && isAuthRoute) {
+  if (token && isOAuthRoute) {
     let userObj: any = null;
     try {
       if (userParam) {

@@ -444,7 +444,27 @@ async function handleResetSubmit() {
   }
   loading.value = true;
   try {
-    await resetPasswordWithToken(resetToken.value, resetPw.value);
+    const res = await resetPasswordWithToken(resetToken.value, resetPw.value);
+    if (res?.access_token) {
+      forgotResult.value = {
+        type: 'success',
+        html: 'Password reset successfully! Signing you in...',
+      };
+      setSession(
+        res.access_token,
+        (res.user || { username: 'student' }) as any,
+        res.refresh_token
+      );
+      resetToken.value = '';
+      resetPw.value = '';
+      resetConfirmPw.value = '';
+      if ((res.user as any)?.is_hub_only) {
+        window.location.href = import.meta.env.VITE_HUB_SITE_URL || 'http://localhost:3001/materiais';
+      } else {
+        await router.replace('/chat');
+      }
+      return;
+    }
     forgotResult.value = {
       type: 'success',
       html: 'Password reset successfully! Redirecting to login...',

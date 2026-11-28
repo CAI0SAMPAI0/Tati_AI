@@ -437,48 +437,6 @@ const displayedSubmissions = computed(() => {
   return filteredSubmissions.value.slice(0, visibleSubmissionsCount.value);
 });
 
-const reviewingProofId = ref<string | null>(null);
-const proofTeacherNotes = ref<Record<string, string>>({});
-const lightboxImageUrl = ref<string | null>(null);
-
-function verificationBadgeMeta(sub: any): { label: string; cls: string } {
-  const vs = String(sub.verification_status || '').toLowerCase();
-  const vm = String(sub.verification_method || '').toLowerCase();
-  if (vs === 'pending_review' || sub.status === 'pending_review') {
-    return { label: 'Aguardando Revisão', cls: 'bg-blue-500/15 text-blue-400 border-blue-500/30' };
-  }
-  if (vs === 'verified' || vs === 'teacher_approved' || vs === 'auto_approved') {
-    if (vm.includes('native')) {
-      return { label: 'Verificado · Nativo', cls: 'bg-success/15 text-success border-success/30' };
-    }
-    if (vm.includes('screenshot')) {
-      return { label: 'Verificado · Print IA', cls: 'bg-success/15 text-success border-success/30' };
-    }
-    if (vm.includes('listening')) {
-      return { label: 'Verificado · Listening', cls: 'bg-success/15 text-success border-success/30' };
-    }
-    return { label: 'Verificado ✓', cls: 'bg-success/15 text-success border-success/30' };
-  }
-  return { label: 'Legado', cls: 'bg-surface text-text-subtle border-border' };
-}
-
-async function handleReviewProof(proofId: string, decision: 'approve' | 'reject') {
-  if (!proofId || reviewingProofId.value) return;
-  reviewingProofId.value = proofId;
-  try {
-    const res = await apiPost<any>(`/dashboard/activity-verifications/${encodeURIComponent(proofId)}/review`, {
-      decision,
-      teacher_note: (proofTeacherNotes.value[proofId] || '').trim(),
-    });
-    toast.success(res?.message || (decision === 'approve' ? 'Comprovante aprovado!' : 'Comprovante rejeitado.'));
-    await fetchActivityProgress();
-  } catch (err: any) {
-    toast.error(err?.message || 'Erro ao revisar comprovante.');
-  } finally {
-    reviewingProofId.value = null;
-  }
-}
-
 const progressTabs = [
   { id: 'all', label: 'All' },
   { id: 'pronunciation', label: 'Pronunciation' },
@@ -719,64 +677,6 @@ const progressTabs = [
                 </div>
               </div>
 
-              <!-- Pending Screenshot Proofs for Teacher Review -->
-              <div
-                v-if="activityProgress.pending_proofs && activityProgress.pending_proofs.length > 0"
-                class="p-3.5 rounded-2xl bg-blue-500/5 border border-blue-500/30 space-y-3"
-              >
-                <div class="flex items-center justify-between">
-                  <h4 class="text-xs font-black uppercase tracking-wider text-blue-400">
-                    Comprovantes Aguardando Revisão ({{ activityProgress.pending_proofs.length }})
-                  </h4>
-                </div>
-                <div
-                  v-for="pf in activityProgress.pending_proofs"
-                  :key="pf.id"
-                  class="p-3 rounded-xl bg-surface border border-border space-y-2.5 text-xs"
-                >
-                  <div class="flex items-start gap-3">
-                    <button
-                      v-if="pf.image_url"
-                      type="button"
-                      @click="lightboxImageUrl = pf.image_url"
-                      class="w-20 h-16 rounded-lg overflow-hidden border border-border shrink-0 cursor-pointer hover:opacity-80"
-                    >
-                      <img :src="pf.image_url" :alt="pf.activity_title" class="w-full h-full object-cover" />
-                    </button>
-                    <div class="min-w-0 flex-1 space-y-1">
-                      <p class="font-bold text-text">{{ pf.activity_title }}</p>
-                      <p class="text-[0.68rem] text-text-muted leading-snug">
-                        IA ({{ pf.ai_confidence }}%): {{ pf.ai_reason || 'Solicitou confirmação humana.' }}
-                      </p>
-                      <input
-                        v-model="proofTeacherNotes[pf.id]"
-                        type="text"
-                        placeholder="Observação opcional para o aluno..."
-                        class="w-full px-2.5 py-1.5 rounded-lg bg-bg border border-border text-[0.7rem] text-text outline-none focus:border-primary"
-                      />
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2 justify-end">
-                    <button
-                      type="button"
-                      :disabled="reviewingProofId === pf.id"
-                      @click="handleReviewProof(pf.id, 'reject')"
-                      class="px-3 py-1.5 rounded-lg text-[0.7rem] font-bold border border-danger/40 text-danger hover:bg-danger/10 cursor-pointer"
-                    >
-                      Rejeitar
-                    </button>
-                    <button
-                      type="button"
-                      :disabled="reviewingProofId === pf.id"
-                      @click="handleReviewProof(pf.id, 'approve')"
-                      class="px-3 py-1.5 rounded-lg text-[0.7rem] font-bold bg-success text-white hover:bg-success/90 cursor-pointer"
-                    >
-                      Aprovar (+25 XP)
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               <!-- Submissions Filter & List -->
               <div class="space-y-3">
                 <div class="flex items-center justify-between border-b border-border pb-2">
@@ -798,20 +698,17 @@ const progressTabs = [
                 </div>
 
                 <!-- Submissions items list -->
-                <div class="space-y-2 max-h-[260px] overflow-y-auto pr-1 custom-scrollbar">
+                <div class="space-y-2 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
                   <p v-if="displayedSubmissions.length === 0" class="text-center py-6 text-xs text-text-muted">
                     No completed items in this category.
                   </p>
 
                   <div v-for="s in displayedSubmissions" :key="s.id"
-                    class="p-3 bg-bg-secondary/40 border border-border rounded-xl flex items-center justify-between gap-2 text-xs hover:border-primary/30 transition-all">
+                    class="p-3 bg-bg-secondary/40 border border-border rounded-xl flex items-center justify-between text-xs hover:border-primary/30 transition-all">
                     <div class="flex items-center gap-2.5 min-w-0">
-                      <span
-                        class="w-2 h-2 rounded-full shrink-0"
-                        :class="s.status === 'pending_review' ? 'bg-blue-400' : 'bg-success'"
-                      />
+                      <span class="w-2 h-2 rounded-full bg-success shrink-0" />
                       <div class="min-w-0">
-                        <p class="font-bold text-text truncate max-w-[240px]">
+                        <p class="font-bold text-text truncate max-w-[260px]">
                           {{ s.title || 'Exercise' }}
                         </p>
                         <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -819,21 +716,8 @@ const progressTabs = [
                             class="px-1.5 py-0.2 bg-primary/10 text-primary rounded text-[0.55rem] font-bold uppercase tracking-wider">
                             {{ s.category || 'general' }}
                           </span>
-                          <span
-                            class="px-1.5 py-0.2 rounded border text-[0.55rem] font-bold"
-                            :class="verificationBadgeMeta(s).cls">
-                            {{ verificationBadgeMeta(s).label }}
-                          </span>
-                          <button
-                            v-if="s.proof_image_url"
-                            type="button"
-                            @click="lightboxImageUrl = s.proof_image_url"
-                            class="text-[0.58rem] font-bold text-primary hover:underline cursor-pointer"
-                          >
-                            Ver Print
-                          </button>
                           <a v-if="s.url" :href="s.url" target="_blank" rel="noopener noreferrer"
-                            class="text-[0.6rem] text-text-muted hover:text-primary hover:underline truncate max-w-[140px]">
+                            class="text-[0.6rem] text-text-muted hover:text-primary hover:underline truncate max-w-[150px]">
                             {{ getHostFromUrl(s.url) }}
                           </a>
                         </div>
@@ -841,23 +725,14 @@ const progressTabs = [
                     </div>
 
                     <div class="flex items-center gap-2 shrink-0 text-right">
-                      <span v-if="s.score != null && s.status !== 'pending_review'"
+                      <span v-if="s.score != null"
                         class="font-extrabold text-success bg-success/15 px-2 py-0.5 rounded text-[0.65rem]">
                         {{ s.score }}%
                       </span>
                       <span class="text-[0.6rem] text-text-muted capitalize">
-                        {{ s.status === 'pending_review' ? 'Em Revisão' : s.status }}
+                        {{ s.status }}
                       </span>
                     </div>
-                  </div>
-
-                  <!-- Lightbox overlay for proof image -->
-                  <div
-                    v-if="lightboxImageUrl"
-                    @click="lightboxImageUrl = null"
-                    class="fixed inset-0 z-[100000] bg-black/85 flex items-center justify-center p-4"
-                  >
-                    <img :src="lightboxImageUrl" alt="Comprovante do aluno" class="max-w-full max-h-[88vh] rounded-2xl shadow-2xl" />
                   </div>
 
                   <button v-if="filteredSubmissions.length > visibleSubmissionsCount" type="button"

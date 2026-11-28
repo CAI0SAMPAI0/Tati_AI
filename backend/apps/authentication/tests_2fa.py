@@ -118,3 +118,38 @@ class TwoFactorAuthTests(TestCase):
 
         disabled = TwoFactorService.disable_2fa(self.user, "secret123")
         self.assertFalse(disabled["enabled"])
+
+    def test_2fa_email_targets_real_user_email_even_when_debug_true(self):
+        import os
+        from django.test import override_settings
+
+        sent_to = []
+
+        def fake_send_email(to_email, subject, html_content, recipient_name=None, attachments=None):
+            sent_to.append(to_email)
+            return True
+
+        old_feedback = os.environ.get("EMAIL_FEEDBACK")
+        old_override = os.environ.get("OTP_DEBUG_OVERRIDE_EMAIL")
+        os.environ["EMAIL_FEEDBACK"] = "wrong-dev-inbox@example.com"
+        os.environ.pop("OTP_DEBUG_OVERRIDE_EMAIL", None)
+        try:
+            with override_settings(DEBUG=True):
+                with patch(
+                    "apps.authentication.otp_service.BrevoEmailService.send_email",
+                    side_effect=fake_send_email,
+                ):
+                    TwoFactorService.send_setup_code(
+                        user=self.user,
+                        channel="email",
+                        preferred_channel="email",
+                        client_ip="203.0.113.20",
+                    )
+            self.assertEqual(sent_to, ["student2fa@example.com"])
+        finally:
+            if old_feedback is None:
+                os.environ.pop("EMAIL_FEEDBACK", None)
+            else:
+                os.environ["EMAIL_FEEDBACK"] = old_feedback
+            if old_override is not None:
+                os.environ["OTP_DEBUG_OVERRIDE_EMAIL"] = old_override

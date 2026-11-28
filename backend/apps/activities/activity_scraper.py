@@ -65,15 +65,11 @@ def ensure_scraped_activity_table() -> None:
                             audio_text TEXT DEFAULT '',
                             questions TEXT DEFAULT '[]',
                             raw_content TEXT DEFAULT '',
-                            extra_data TEXT DEFAULT '{}',
                             scraped_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
                         )
                         """
                     )
-                    cols = {c[1] for c in cur.execute("PRAGMA table_info(scraped_activity_contents)").fetchall()}
-                    if "extra_data" not in cols:
-                        cur.execute("ALTER TABLE scraped_activity_contents ADD COLUMN extra_data TEXT DEFAULT '{}'")
                 else:
                     cur.execute(
                         """
@@ -88,12 +84,9 @@ def ensure_scraped_activity_table() -> None:
                             audio_text TEXT DEFAULT '',
                             questions JSONB DEFAULT '[]'::jsonb,
                             raw_content TEXT DEFAULT '',
-                            extra_data JSONB DEFAULT '{}'::jsonb,
                             scraped_at TIMESTAMPTZ DEFAULT NOW(),
                             updated_at TIMESTAMPTZ DEFAULT NOW()
                         );
-                        ALTER TABLE scraped_activity_contents
-                            ADD COLUMN IF NOT EXISTS extra_data JSONB DEFAULT '{}'::jsonb;
                         CREATE INDEX IF NOT EXISTS idx_scraped_activity_cat_lvl
                             ON scraped_activity_contents (category, level);
                         CREATE INDEX IF NOT EXISTS idx_scraped_activity_slug
@@ -436,241 +429,7 @@ class ActivityPlaywrightScraper:
             "audio_text": "",
             "questions": [],
             "raw_content": "",
-            "extra_data": {
-                "exercises": [],
-                "explanation_text": "",
-                "media_embed_url": "",
-                "source_url": url,
-            },
         }
-
-        def _extract_current_page_exercise(pg, tab_index: int, tab_label: str) -> Dict[str, Any]:
-            pre_data = pg.evaluate(
-                """(cat) => {
-                    const docTitle = (document.querySelector('h1')?.textContent || document.title || '')
-                        .replace(/\\s*-\\s*Test-English.*$/i, '')
-                        .trim();
-
-                    // Captura mídia embutida (YouTube / Vimeo / Audio) para Listening
-                    let mediaUrl = '';
-                    const audioEl = document.querySelector('audio source[src], audio[src]');
-                    if (audioEl) {
-                        mediaUrl = audioEl.getAttribute('src') || '';
-                    }
-                    if (!mediaUrl) {
-                        const iframeEl = Array.from(document.querySelectorAll('iframe[src]')).find(f =>
-                            /youtube\\.com|youtube-nocookie\\.com|youtu\\.be|vimeo\\.com|soundcloud\\.com/i.test(f.getAttribute('src') || '')
-                        );
-                        if (iframeEl) mediaUrl = iframeEl.getAttribute('src') || '';
-                    }
-
-                    // Instruções do exercício atual
-                    let instructions = '';
-                    const h2 = document.querySelector('#tabli1-cont h2, #tabli1-cont h3, .entry-content h2, .entry-content h3, .watupro-instructions');
-                    if (h2) {
-                        instructions = (h2.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
-                    }
-
-                    // Captura opções de dropdown e tipo de input por questão antes do submit
-                    const qContainers = Array.from(document.querySelectorAll('.watupro-choices-columns, [id^="div-question-"], .watu-question'));
-                    const selectOptionsByIdx = [];
-                    const inputTypesByIdx = [];
-                    qContainers.forEach(qEl => {
-                        const opts = [];
-                        const selects = qEl.querySelectorAll('select');
-                        selects.forEach(sel => {
-                            Array.from(sel.options).forEach(o => {
-                                const t = (o.textContent || '').trim();
-                                if (t && !/^(select|choose|--|-)$/i.test(t) && !opts.includes(t)) opts.push(t);
-                            });
-                        });
-                        selectOptionsByIdx.push(opts);
-                        if (qEl.querySelector('input[type="radio"]')) {
-                            inputTypesByIdx.push('mcq');
-                        } else if (selects.length > 0 && opts.length > 0) {
-                            inputTypesByIdx.push('select');
-                        } else {
-                            inputTypesByIdx.push('fill_blank');
-                        }
-                    });
-
-                    // Extrai texto principal antes do quiz (#tabli1-cont sem #watupro_quiz)
-                    let preQuizText = '';
-                    const tab1 = document.querySelector('#tabli1-cont') || document.querySelector('.entry-content');
-                    if (tab1) {
-                        const clone = tab1.cloneNode(true);
-                        clone.querySelectorAll(
-                            '#watupro_quiz, form, script, style, .watupro_buttons, .su-button, a[href*="listening"], a[href*="reading"], a[href*="grammar"], a[href*="vocabulary"]'
-                        ).forEach(n => n.remove());
-                        preQuizText = (clone.innerText || clone.textContent || '')
-                            .replace(/See the full list of.*$/gim, '')
-                            .replace(/Questions\\s*$/gim, '')
-                            .replace(/Please wait\\.\\.\\./gi, '')
-                            .replace(/\\n{3,}/g, '\\n\\n')
-                            .trim();
-                    }
-
-                    // Extrai aba 2 (Explanation / Transcription se disponível)
-                    let tab2Text = '';
-                    const tab2 = document.querySelector('#tabli2-cont') || document.querySelector('.su-spoiler-content') || document.querySelector('.transcription');
-                    if (tab2) {
-                        const rawT2 = (tab2.textContent || '').replace(/\\s+/g, ' ').trim();
-                        if (rawT2 && !/Register for more Content/i.test(rawT2) && !/Upgrade to PRO/i.test(rawT2)) {
-                            tab2Text = rawT2.slice(0, 3500);
-                        }
-                    }
-
-                    // Descobre links de abas adicionais (Exercise 2, Exercise 3, Explanation) na mesma lição
-                    const baseClean = window.location.href.split('?')[0].replace(/\\/[0-9]+\\/?$/, '').replace(/\\/$/, '');
-                    const extraTabs = [];
-                    const seenUrls = new Set([window.location.href.split('?')[0].replace(/\\/$/, '')]);
-                    document.querySelectorAll('a[href]').forEach(a => {
-                        const href = (a.href || '').split('?')[0].split('#')[0].replace(/\\/$/, '');
-                        const label = (a.textContent || '').replace(/\\s+/g, ' ').trim();
-                        if (!href || seenUrls.has(href)) return;
-                        if (href.startsWith(baseClean + '/') && /^\\/[0-9]+$/.test(href.slice(baseClean.length))) {
-                            seenUrls.add(href);
-                            extraTabs.push({ url: href + '/', label: label || ('Exercise ' + href.slice(baseClean.length + 1)) });
-                        }
-                    });
-
-                    return { docTitle, mediaUrl, instructions, selectOptionsByIdx, inputTypesByIdx, preQuizText, tab2Text, extraTabs };
-                }""",
-                category,
-            )
-
-            select_opts_by_idx = pre_data.get("selectOptionsByIdx") or []
-            input_types_by_idx = pre_data.get("inputTypesByIdx") or []
-
-            # Preenche respostas dummy e clica em Check Answers no WatuPRO para revelar gabaritos e explicações
-            has_submit = pg.evaluate(
-                """() => {
-                    document.querySelectorAll('select').forEach(s => {
-                        if (s.options.length > 1) s.selectedIndex = 1;
-                    });
-                    const seenRadio = {};
-                    document.querySelectorAll('input[type="radio"]').forEach(r => {
-                        if (!seenRadio[r.name]) {
-                            r.checked = true;
-                            seenRadio[r.name] = true;
-                        }
-                    });
-                    document.querySelectorAll('input[type="text"], textarea').forEach(inp => {
-                        if (!inp.value) inp.value = 'x';
-                    });
-                    const btn = document.querySelector('#action-button') ||
-                        Array.from(document.querySelectorAll('input[type="button"], button')).find(
-                            b => /check answers|submit|finish/i.test(b.value || b.innerText || '')
-                        );
-                    if (btn) {
-                        btn.click();
-                        return true;
-                    }
-                    return false;
-                }"""
-            )
-
-            if has_submit:
-                try:
-                    pg.wait_for_selector(".show-question", timeout=6500)
-                except Exception:
-                    pg.wait_for_timeout(3000)
-
-            post_questions = pg.evaluate(
-                """() => {
-                    const items = [];
-                    const showEls = Array.from(document.querySelectorAll('.show-question'));
-                    showEls.forEach((sq, idx) => {
-                        let qText = '';
-                        const qContent = sq.querySelector('.show-question-content');
-                        if (qContent) {
-                            const cClone = qContent.cloneNode(true);
-                            cClone.querySelectorAll('.watupro_num, img, .watupro-screen-reader').forEach(n => n.remove());
-                            cClone.querySelectorAll('.user-answer').forEach(ua => {
-                                const blank = document.createTextNode(' _______ ');
-                                ua.replaceWith(blank);
-                            });
-                            qText = (cClone.textContent || '').replace(/\\s+/g, ' ').trim();
-                        }
-
-                        const mcOptions = [];
-                        let mcCorrect = '';
-                        sq.querySelectorAll('.show-question-choices li.answer').forEach(li => {
-                            const ansSpan = li.querySelector('span.answer') || li;
-                            const cloneSpan = ansSpan.cloneNode(true);
-                            cloneSpan.querySelectorAll('.watupro-screen-reader').forEach(n => n.remove());
-                            let optTxt = (cloneSpan.textContent || '').replace(/\\s+/g, ' ').trim();
-                            optTxt = optTxt.replace(/^[A-D]\\.\\s*/i, '').trim();
-                            if (optTxt) {
-                                mcOptions.push(optTxt);
-                                if (li.classList.contains('correct-answer')) {
-                                    mcCorrect = optTxt;
-                                }
-                            }
-                        });
-
-                        let correctAns = mcCorrect;
-                        let explanation = '';
-                        const fb = sq.querySelector('.watupro-main-feedback');
-                        if (fb) {
-                            const rawFb = (fb.innerText || fb.textContent || '').replace(/\\s+/g, ' ').trim();
-                            const m = rawFb.match(/Correct answers?:\\s*([^‣\\n]+)(?:‣(.*))?$/i);
-                            if (m) {
-                                if (!correctAns) {
-                                    correctAns = m[1].trim();
-                                }
-                                explanation = (m[2] || '').replace(/‣/g, ' ').replace(/\\s+/g, ' ').trim();
-                            } else {
-                                explanation = rawFb.replace(/‣/g, ' ').replace(/\\s+/g, ' ').trim();
-                            }
-                        }
-
-                        if (qText) {
-                            items.push({
-                                number: idx + 1,
-                                question: qText,
-                                options: mcOptions,
-                                correct_answer: correctAns,
-                                explanation: explanation,
-                            });
-                        }
-                    });
-                    return items;
-                }"""
-            )
-
-            cleaned_qs: List[Dict[str, Any]] = []
-            for i, q in enumerate(post_questions or []):
-                opts = list(q.get("options") or [])
-                inferred_type = "mcq" if opts else "fill_blank"
-                if not opts and i < len(select_opts_by_idx) and select_opts_by_idx[i]:
-                    opts = select_opts_by_idx[i][:8]
-                    inferred_type = "select"
-                elif i < len(input_types_by_idx) and not opts:
-                    inferred_type = input_types_by_idx[i]
-
-                raw_ans = str(q.get("correct_answer") or "").strip()
-                # Divide alternativas aceitas separadas por "/" ou "|" (ex: "don't / do not")
-                accepted = [a.strip() for a in re.split(r"\s*/\s*|\s*\|\s*", raw_ans) if a.strip()] if raw_ans else []
-                primary_ans = accepted[0] if accepted else raw_ans
-
-                cleaned_qs.append({
-                    "id": f"ex{tab_index}_q{i + 1}",
-                    "number": i + 1,
-                    "tab_index": tab_index,
-                    "tab_label": tab_label,
-                    "question": str(q.get("question") or "").strip(),
-                    "input_type": inferred_type,
-                    "options": opts,
-                    "correct_answer": primary_ans,
-                    "accepted_answers": accepted or ([primary_ans] if primary_ans else []),
-                    "explanation": str(q.get("explanation") or "").strip(),
-                })
-
-            return {
-                "pre_data": pre_data,
-                "questions": cleaned_qs,
-            }
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
@@ -698,84 +457,196 @@ class ActivityPlaywrightScraper:
                 page.on("dialog", lambda d: d.accept())
 
                 page.goto(url, wait_until="domcontentloaded", timeout=35000)
-                page.wait_for_timeout(2400)
+                page.wait_for_timeout(2800)
 
                 if "Just a moment" in (page.title() or ""):
                     page.wait_for_timeout(5500)
 
-                first_tab = _extract_current_page_exercise(page, tab_index=1, tab_label="Exercise 1")
-                pre_data = first_tab["pre_data"]
+                # 1. Coleta dados antes do envio (título, opções de <select>, texto de Reading, intro de Listening, regras)
+                pre_data = page.evaluate(
+                    """(cat) => {
+                        const docTitle = (document.querySelector('h1')?.textContent || document.title || '')
+                            .replace(/\\s*-\\s*Test-English.*$/i, '')
+                            .trim();
+
+                        // Captura opções de dropdown por questão antes do submit
+                        const qContainers = Array.from(document.querySelectorAll('.watupro-choices-columns, [id^="div-question-"]'));
+                        const selectOptionsByIdx = qContainers.map(qEl => {
+                            const opts = [];
+                            qEl.querySelectorAll('select').forEach(sel => {
+                                Array.from(sel.options).forEach(o => {
+                                    const t = (o.textContent || '').trim();
+                                    if (t && !opts.includes(t)) opts.push(t);
+                                });
+                            });
+                            return opts;
+                        });
+
+                        // Extrai texto principal antes do quiz (#tabli1-cont sem #watupro_quiz)
+                        let preQuizText = '';
+                        const tab1 = document.querySelector('#tabli1-cont') || document.querySelector('.entry-content');
+                        if (tab1) {
+                            const clone = tab1.cloneNode(true);
+                            clone.querySelectorAll(
+                                '#watupro_quiz, form, script, style, .watupro_buttons, .su-button, a[href*="listening"], a[href*="reading"], a[href*="grammar"], a[href*="vocabulary"]'
+                            ).forEach(n => n.remove());
+                            preQuizText = (clone.innerText || clone.textContent || '')
+                                .replace(/See the full list of.*$/gim, '')
+                                .replace(/Questions\\s*$/gim, '')
+                                .replace(/Please wait\\.\\.\\./gi, '')
+                                .replace(/\\n{3,}/g, '\\n\\n')
+                                .trim();
+                        }
+
+                        // Extrai aba 2 (Explanation / Transcription se disponível)
+                        let tab2Text = '';
+                        const tab2 = document.querySelector('#tabli2-cont') || document.querySelector('.su-spoiler-content') || document.querySelector('.transcription');
+                        if (tab2) {
+                            const rawT2 = (tab2.textContent || '').replace(/\\s+/g, ' ').trim();
+                            if (rawT2 && !/Register for more Content/i.test(rawT2) && !/Upgrade to PRO/i.test(rawT2)) {
+                                tab2Text = rawT2.slice(0, 3500);
+                            }
+                        }
+
+                        return { docTitle, selectOptionsByIdx, preQuizText, tab2Text };
+                    }""",
+                    category,
+                )
 
                 if pre_data.get("docTitle"):
                     result["title"] = pre_data["docTitle"]
 
                 pre_quiz_text = (pre_data.get("preQuizText") or "").strip()
                 tab2_text = (pre_data.get("tab2Text") or "").strip()
-                media_embed_url = (pre_data.get("mediaUrl") or "").strip()
+                select_opts_by_idx = pre_data.get("selectOptionsByIdx") or []
 
                 if category == "reading":
-                    result["reading_text"] = pre_quiz_text[:5000]
+                    result["reading_text"] = pre_quiz_text[:4000]
                 elif category == "listening":
-                    result["audio_text"] = (tab2_text or pre_quiz_text)[:4500]
+                    result["audio_text"] = (tab2_text or pre_quiz_text)[:4000]
                 else:
-                    result["raw_content"] = (tab2_text or pre_quiz_text)[:3500]
+                    result["raw_content"] = (tab2_text or pre_quiz_text)[:3000]
 
-                exercises_list: List[Dict[str, Any]] = []
-                all_questions: List[Dict[str, Any]] = []
+                # 2. Preenche respostas dummy e clica em Check Answers no WatuPRO para revelar gabaritos e explicações
+                has_submit = page.evaluate(
+                    """() => {
+                        document.querySelectorAll('select').forEach(s => {
+                            if (s.options.length > 1) s.selectedIndex = 1;
+                        });
+                        const seenRadio = {};
+                        document.querySelectorAll('input[type="radio"]').forEach(r => {
+                            if (!seenRadio[r.name]) {
+                                r.checked = true;
+                                seenRadio[r.name] = true;
+                            }
+                        });
+                        document.querySelectorAll('input[type="text"], textarea').forEach(inp => {
+                            if (!inp.value) inp.value = 'x';
+                        });
+                        const btn = document.querySelector('#action-button') ||
+                            Array.from(document.querySelectorAll('input[type="button"], button')).find(
+                                b => /check answers|submit|finish/i.test(b.value || b.innerText || '')
+                            );
+                        if (btn) {
+                            btn.click();
+                            return true;
+                        }
+                        return false;
+                    }"""
+                )
+
+                if has_submit:
+                    try:
+                        page.wait_for_selector(".show-question", timeout=6500)
+                    except Exception:
+                        page.wait_for_timeout(3500)
+
+                # 3. Extrai todas as questões corrigidas (.show-question)
+                post_questions = page.evaluate(
+                    """() => {
+                        const items = [];
+                        const showEls = Array.from(document.querySelectorAll('.show-question'));
+                        showEls.forEach((sq, idx) => {
+                            // 3.1 Enunciado com lacunas limpas
+                            let qText = '';
+                            const qContent = sq.querySelector('.show-question-content');
+                            if (qContent) {
+                                const cClone = qContent.cloneNode(true);
+                                cClone.querySelectorAll('.watupro_num, img, .watupro-screen-reader').forEach(n => n.remove());
+                                cClone.querySelectorAll('.user-answer').forEach(ua => {
+                                    const blank = document.createTextNode(' _______ ');
+                                    ua.replaceWith(blank);
+                                });
+                                qText = (cClone.textContent || '').replace(/\\s+/g, ' ').trim();
+                            }
+
+                            // 3.2 Alternativas de múltipla escolha (se houver)
+                            const mcOptions = [];
+                            let mcCorrect = '';
+                            sq.querySelectorAll('.show-question-choices li.answer').forEach(li => {
+                                const ansSpan = li.querySelector('span.answer') || li;
+                                const cloneSpan = ansSpan.cloneNode(true);
+                                cloneSpan.querySelectorAll('.watupro-screen-reader').forEach(n => n.remove());
+                                let optTxt = (cloneSpan.textContent || '').replace(/\\s+/g, ' ').trim();
+                                optTxt = optTxt.replace(/^[A-D]\\.\\s*/i, '').trim();
+                                if (optTxt) {
+                                    mcOptions.push(optTxt);
+                                    if (li.classList.contains('correct-answer')) {
+                                        mcCorrect = optTxt;
+                                    }
+                                }
+                            });
+
+                            // 3.3 Feedback / Resposta correta de lacuna + explicação
+                            let correctAns = mcCorrect;
+                            let explanation = '';
+                            const fb = sq.querySelector('.watupro-main-feedback');
+                            if (fb) {
+                                const rawFb = (fb.innerText || fb.textContent || '').replace(/\\s+/g, ' ').trim();
+                                const m = rawFb.match(/Correct answers?:\\s*([^‣\\n]+)(?:‣(.*))?$/i);
+                                if (m) {
+                                    if (!correctAns) {
+                                        correctAns = m[1].trim();
+                                    }
+                                    explanation = (m[2] || '').replace(/‣/g, ' ').replace(/\\s+/g, ' ').trim();
+                                } else {
+                                    explanation = rawFb.replace(/‣/g, ' ').replace(/\\s+/g, ' ').trim();
+                                }
+                            }
+
+                            if (qText) {
+                                items.push({
+                                    number: idx + 1,
+                                    question: qText,
+                                    options: mcOptions,
+                                    correct_answer: correctAns,
+                                    explanation: explanation,
+                                });
+                            }
+                        });
+                        return items;
+                    }"""
+                )
+
+                cleaned_questions: List[Dict[str, Any]] = []
                 spoken_facts: List[str] = []
 
-                if first_tab["questions"]:
-                    exercises_list.append({
-                        "tab_index": 1,
-                        "tab_label": "Exercise 1",
-                        "instructions": pre_data.get("instructions") or "",
-                        "questions": first_tab["questions"],
+                for i, q in enumerate(post_questions or []):
+                    opts = q.get("options") or []
+                    if not opts and i < len(select_opts_by_idx) and select_opts_by_idx[i]:
+                        opts = select_opts_by_idx[i][:6]
+                    expl = str(q.get("explanation") or "").strip()
+                    if expl:
+                        spoken_facts.append(expl)
+                    cleaned_questions.append({
+                        "number": q.get("number", i + 1),
+                        "question": str(q.get("question") or "").strip(),
+                        "options": opts,
+                        "correct_answer": str(q.get("correct_answer") or "").strip(),
+                        "explanation": expl,
                     })
-                    all_questions.extend(first_tab["questions"])
 
-                # Percorre até 2 abas extras (Exercise 2 e Exercise 3) da mesma lição no Test-English
-                extra_tabs = [
-                    t for t in (pre_data.get("extraTabs") or [])
-                    if isinstance(t, dict) and t.get("url") and not re.search(r"explanation|grammar chart|pro", str(t.get("label") or ""), re.I)
-                ]
-                extra_tabs.sort(key=lambda t: t.get("url", ""))
-                for idx_extra, tab_info in enumerate(extra_tabs[:2], start=2):
-                    tab_url = str(tab_info["url"]).strip()
-                    tab_lbl = str(tab_info.get("label") or f"Exercise {idx_extra}").strip()
-                    if re.fullmatch(r"\d+", tab_lbl):
-                        tab_lbl = f"Exercise {tab_lbl}"
-                    try:
-                        page.goto(tab_url, wait_until="domcontentloaded", timeout=20000)
-                        page.wait_for_timeout(1400)
-                        tab_res = _extract_current_page_exercise(page, tab_index=idx_extra, tab_label=tab_lbl)
-                        if tab_res["questions"]:
-                            exercises_list.append({
-                                "tab_index": idx_extra,
-                                "tab_label": tab_lbl,
-                                "instructions": tab_res["pre_data"].get("instructions") or "",
-                                "questions": tab_res["questions"],
-                            })
-                            all_questions.extend(tab_res["questions"])
-                        if not media_embed_url and tab_res["pre_data"].get("mediaUrl"):
-                            media_embed_url = tab_res["pre_data"]["mediaUrl"]
-                    except Exception as tab_err:
-                        logger.debug(f"[ActivityPlaywrightScraper] Aba extra {tab_url} ignorada: {tab_err}")
-
-                # Renumera lista plana mantendo compatibilidade total com trimestral_exams.py
-                for flat_idx, q in enumerate(all_questions, start=1):
-                    q_copy = dict(q)
-                    q_copy["global_number"] = flat_idx
-                    if q_copy.get("explanation"):
-                        spoken_facts.append(q_copy["explanation"])
-                    result["questions"].append(q_copy)
-
-                result["extra_data"] = {
-                    "exercises": exercises_list,
-                    "explanation_text": tab2_text[:3500],
-                    "media_embed_url": media_embed_url,
-                    "source_url": url,
-                    "tabs_count": len(exercises_list),
-                }
+                result["questions"] = cleaned_questions
 
                 # Para Listening: se o site ocultou o transcript completo, enriquece audio_text com os detalhes falados reais extraídos do gabarito
                 if category == "listening" and spoken_facts:
@@ -838,7 +709,6 @@ class ActivityPlaywrightScraper:
             reading_text = (scraped_data.get("reading_text") or "").strip()
             audio_text = (scraped_data.get("audio_text") or "").strip()
             raw_content = (scraped_data.get("raw_content") or "").strip()
-            extra_data = scraped_data.get("extra_data") if isinstance(scraped_data.get("extra_data"), dict) else {}
 
             try:
                 if existing:
@@ -850,7 +720,6 @@ class ActivityPlaywrightScraper:
                     existing.audio_text = audio_text
                     existing.questions = questions
                     existing.raw_content = raw_content
-                    existing.extra_data = extra_data
                     existing.updated_at = now
                     existing.save()
                     return existing
@@ -866,7 +735,6 @@ class ActivityPlaywrightScraper:
                         audio_text=audio_text,
                         questions=questions,
                         raw_content=raw_content,
-                        extra_data=extra_data,
                         scraped_at=now,
                         updated_at=now,
                     )
