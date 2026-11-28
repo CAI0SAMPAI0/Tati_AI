@@ -1,12 +1,12 @@
-import { WS_BASE } from '../api/client';
+import { API_BASE, WS_BASE } from '../api/client';
 
 export interface NotificationMessage {
   type: string;
   data: Record<string, unknown>;
 }
 
-const BASE_RECONNECT_DELAY_MS = 3000;
-const MAX_RECONNECT_DELAY_MS = 30000;
+const BASE_RECONNECT_DELAY_MS = 1500;
+const MAX_RECONNECT_DELAY_MS = 15000;
 const PING_INTERVAL_MS = 25000;
 const IS_DEBUG = false; // Mudo por padrão para não poluir o DevTools
 
@@ -16,6 +16,10 @@ export class NotificationWebSocket {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempts = 0;
   private shouldReconnect = false;
+  private didOpenCurrent = false;
+  private useQueryAuthFallback = false;
+  private attemptedTokenRefresh = false;
+  private isRefreshingToken = false;
   private beforeUnloadHandler: (() => void) | null = null;
   private onlineHandler: (() => void) | null = null;
   private visibilityHandler: (() => void) | null = null;
@@ -30,6 +34,10 @@ export class NotificationWebSocket {
       this.socket?.readyState === WebSocket.OPEN ||
       this.socket?.readyState === WebSocket.CONNECTING
     );
+  }
+
+  isOpen(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
   }
 
   private startPing(): void {
@@ -50,6 +58,38 @@ export class NotificationWebSocket {
     }
   }
 
+  private async tryRefreshTokenAndReconnect(): Promise<void> {
+    if (this.isRefreshingToken || typeof window === 'undefined') return;
+    const refreshToken = localStorage.getItem('refresh_token');
+    if (!refreshToken) return;
+
+    this.isRefreshingToken = true;
+    this.attemptedTokenRefresh = true;
+    try {
+      const apiBase = API_BASE.replace(/\/+$/, '');
+      const res = await fetch(`${apiBase}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.access_token) {
+        localStorage.setItem('token', data.access_token);
+        document.cookie = `auth_token=${data.access_token}; path=/; max-age=2592000; SameSite=Lax`;
+        window.dispatchEvent(
+          new CustomEvent('tati_auth_token_refreshed', {
+            detail: { token: data.access_token },
+          })
+        );
+      }
+    } catch {
+      // Silencioso; o usuário continuará com fallback HTTP se offline
+    } finally {
+      this.isRefreshingToken = false;
+    }
+  }
+
   connect(): void {
     if (this.isConnectingOrOpen()) {
       return;
@@ -62,9 +102,12 @@ export class NotificationWebSocket {
     }
 
     const base = WS_BASE.replace(/\/+$/, '');
-    const url = `${base}/notifications/ws/`;
+    const url = this.useQueryAuthFallback
+      ? `${base}/notifications/ws/?token=${encodeURIComponent(token)}`
+      : `${base}/notifications/ws/`;
 
     this.shouldReconnect = true;
+    this.didOpenCurrent = false;
 
     // Garante fechamento limpo ao recarregar/descarregar a página e reconexão ao voltar online/visível
     if (typeof window !== 'undefined' && !this.beforeUnloadHandler) {
@@ -84,6 +127,7 @@ export class NotificationWebSocket {
       this.onlineHandler = () => {
         if (this.shouldReconnect && !this.isConnectingOrOpen()) {
           this.reconnectAttempts = 0;
+          this.attemptedTokenRefresh = false;
           if (this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
@@ -98,6 +142,7 @@ export class NotificationWebSocket {
           !this.isConnectingOrOpen()
         ) {
           this.reconnectAttempts = 0;
+          this.attemptedTokenRefresh = false;
           if (this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
@@ -116,12 +161,19 @@ export class NotificationWebSocket {
     }
 
     try {
-      const socket = new WebSocket(url, ['access_token', token]);
+      const socket = this.useQueryAuthFallback
+        ? new WebSocket(url)
+        : new WebSocket(url, ['access_token', token]);
       this.socket = socket;
 
       socket.onopen = () => {
+        this.didOpenCurrent = true;
         this.reconnectAttempts = 0;
+        this.attemptedTokenRefresh = false;
         this.startPing();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('tati_ws_connected'));
+        }
         if (IS_DEBUG) console.debug('[NotificationWS] Conectado.');
       };
 
@@ -139,12 +191,19 @@ export class NotificationWebSocket {
       };
 
       socket.onclose = (event) => {
+        const openedBeforeClose = this.didOpenCurrent;
         if (this.socket === socket) {
           this.socket = null;
           this.stopPing();
         }
 
-        // Se o fechamento foi normal (ex: logout ou unload) ou token inválido/restrito, não reconecta
+        // Token expirado/rejeitado: tenta renovar automaticamente via refresh_token uma vez
+        if (event.code === 4001 && this.shouldReconnect && !this.attemptedTokenRefresh) {
+          void this.tryRefreshTokenAndReconnect();
+          return;
+        }
+
+        // Fechamento intencional (logout/unload) ou token restrito/irrecuperável: não reconecta
         if (
           event.code === 1000 ||
           event.code === 4001 ||
@@ -154,9 +213,16 @@ export class NotificationWebSocket {
           return;
         }
 
+        // Se o handshake falhou antes de abrir (ex: proxy/rede corporativa/WebView rejeitando JWT em Sec-WebSocket-Protocol),
+        // alterna automaticamente para autenticação via query string na próxima reconexão
+        if (!openedBeforeClose) {
+          this.useQueryAuthFallback = !this.useQueryAuthFallback;
+        }
+
         this.scheduleReconnect();
       };
     } catch {
+      this.useQueryAuthFallback = !this.useQueryAuthFallback;
       this.scheduleReconnect();
     }
   }
@@ -168,7 +234,7 @@ export class NotificationWebSocket {
       BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
       MAX_RECONNECT_DELAY_MS
     );
-    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 6);
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 5);
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

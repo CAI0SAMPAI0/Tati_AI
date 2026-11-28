@@ -77,7 +77,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if self.username_group != self.user_group:
             self._joined_groups.append(self.username_group)
 
-        is_teacher = bool(
+        self.is_teacher = bool(
             getattr(self.user, "is_teacher", False)
             or getattr(self.user, "is_staff", False)
             or getattr(self.user, "is_programmer", False)
@@ -85,7 +85,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             in ("admin", "teacher", "professor", "professora", "programador", "programmer")
         )
 
-        if is_teacher:
+        if self.is_teacher:
             self._joined_groups.append(TEACHERS_GROUP)
 
         for grp in self._joined_groups:
@@ -94,7 +94,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         logger.info(
             "[NotificationsWS] Connection accepted for %s (is_teacher=%s, groups=%s)",
             self.username,
-            is_teacher,
+            self.is_teacher,
             self._joined_groups,
         )
 
@@ -102,7 +102,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         await PresenceService.amark_online(self.channel_name, self.username)
 
         # Send initial full online list to teachers/admins
-        if is_teacher:
+        if self.is_teacher:
             online_users = await PresenceService.aget_online_usernames()
             await self.send_json(
                 {
@@ -124,17 +124,28 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 pass
 
     async def receive_json(self, content, **kwargs):
-        """Recebe heartbeats leves e pings do cliente sem bater no banco relacional."""
+        """Recebe heartbeats leves, pings e pedidos de sincronização de presença sem bater no banco relacional."""
         msg_type = content.get("type")
         if msg_type in ("heartbeat", "ping"):
             if hasattr(self, "username"):
-                await PresenceService.arecord_activity(self.username)
+                await PresenceService.arecord_activity(self.username, self.channel_name)
             await self.send_json(
                 {
                     "type": "pong",
                     "timestamp": timezone.now().isoformat(),
                 }
             )
+        elif msg_type == "request_presence_sync":
+            if getattr(self, "is_teacher", False):
+                online_users = await PresenceService.aget_online_usernames()
+                await self.send_json(
+                    {
+                        "type": "presence_sync",
+                        "data": {
+                            "online_users": list(online_users),
+                        },
+                    }
+                )
 
     async def send_notification(self, event):
         await self.send_json(

@@ -37,11 +37,21 @@ export async function requestPasswordReset(
   return apiPost('/auth/forgot-password', { identifier, base_url });
 }
 
+export interface ResetPasswordResponse {
+  ok?: boolean;
+  message?: string;
+  detail?: string;
+  access_token?: string;
+  token_type?: string;
+  refresh_token?: string | null;
+  user?: User;
+}
+
 export async function resetPasswordWithToken(
   token: string,
   newPassword: string
-): Promise<{ message?: string; detail?: string }> {
-  return apiPost('/auth/reset-password', { token, new_password: newPassword });
+): Promise<ResetPasswordResponse> {
+  return apiPost<ResetPasswordResponse>('/auth/reset-password', { token, new_password: newPassword });
 }
 
 const TOKEN_KEY = 'token';

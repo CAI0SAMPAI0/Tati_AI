@@ -9,6 +9,7 @@ import { useSetupVideoUpload } from './composables/useSetupVideoUpload';
 import { registerServiceWorker, subscribeToPush } from './services/pushNotifications';
 import { isApkOrStandalone } from './router';
 import { NotificationWebSocket, setGlobalNotificationSocket } from './ws/notificationSocket';
+import { applyPresenceChange, applyPresenceSync, resetLivePresence } from './utils/livePresence';
 
 const authStore = useAuthStore();
 const themeStore = useThemeStore();
@@ -27,6 +28,15 @@ function startNotificationWebSocket() {
   if (notificationSocket) return;
 
   notificationSocket = new NotificationWebSocket((message) => {
+    if (message.type === 'presence_sync' && message.data) {
+      applyPresenceSync((message.data as any).online_users);
+    } else if (message.type === 'user_presence_changed' && message.data) {
+      const d = message.data as any;
+      if (d?.username) {
+        applyPresenceChange(String(d.username), Boolean(d.is_online), d.last_active ? String(d.last_active) : undefined);
+      }
+    }
+
     if (message.type) {
       window.dispatchEvent(
         new CustomEvent(message.type, {
@@ -85,6 +95,7 @@ function stopNotificationWebSocket() {
   notificationSocket?.disconnect();
   notificationSocket = null;
   setGlobalNotificationSocket(null);
+  resetLivePresence();
 }
 
 function handleGoogleMessage(event: MessageEvent) {

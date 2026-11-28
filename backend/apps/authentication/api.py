@@ -29,7 +29,7 @@ from .schemas import (
     TwoFactorSetupSendInput,
     TwoFactorVerifyLoginInput,
 )
-from .services import AuthService
+from .services import AuthService, is_allowed_frontend_origin
 from .security import auth_required
 
 auth_router = Router(tags=["Auth"])
@@ -167,72 +167,8 @@ def _is_allowed_frontend_origin(origin: str) -> bool:
     """
     Valida rigorosamente se a origem informada pertence ao ecossistema oficial da plataforma,
     prevenindo ataques de Open Redirect e vazamento de tokens OAuth2.
-    Utiliza configurações dinâmicas de ambiente (FRONTEND_URL, CORS_ALLOWED_ORIGINS,
-    CORS_ALLOWED_ORIGIN_REGEXES e ALLOWED_FRONTEND_ORIGINS) sem expor domínios hardcoded em código.
     """
-    if not origin:
-        return False
-    try:
-        import re
-        from urllib.parse import urlparse
-        from django.conf import settings
-
-        parsed = urlparse(origin)
-        if parsed.scheme not in ("http", "https"):
-            return False
-
-        hostname = (parsed.hostname or "").lower()
-        if not hostname:
-            return False
-
-        port_suffix = f":{parsed.port}" if parsed.port else ""
-        canonical_origin = f"{parsed.scheme}://{hostname}{port_suffix}"
-
-        # 1. Desenvolvimento local sempre aceito
-        if hostname in ("localhost", "127.0.0.1"):
-            return True
-
-        # 2. FRONTEND_URL configurado nas settings ou variável de ambiente
-        frontend_url = (
-            getattr(settings, "FRONTEND_URL", "")
-            or os.getenv("FRONTEND_URL", "")
-            or ""
-        ).rstrip("/")
-        if frontend_url and canonical_origin == frontend_url:
-            return True
-
-        # 3. CORS_ALLOWED_ORIGINS definido centralizadamente
-        allowed_origins = getattr(settings, "CORS_ALLOWED_ORIGINS", [])
-        if canonical_origin in allowed_origins:
-            return True
-
-        # 4. Origens adicionais configuradas no ambiente
-        env_origins = [
-            o.strip().rstrip("/")
-            for o in os.getenv("ALLOWED_FRONTEND_ORIGINS", "").split(",")
-            if o.strip()
-        ]
-        if canonical_origin in env_origins:
-            return True
-
-        # 5. Domínios providos dinamicamente pela hospedagem (Railway / Vercel)
-        railway_domain = (os.getenv("RAILWAY_PUBLIC_DOMAIN") or os.getenv("RAILWAY_STATIC_URL") or "").strip().lower()
-        if railway_domain and (hostname == railway_domain or canonical_origin == f"https://{railway_domain}"):
-            return True
-
-        vercel_url = (os.getenv("VERCEL_URL") or "").strip().lower()
-        if vercel_url and (hostname == vercel_url or canonical_origin == f"https://{vercel_url}"):
-            return True
-
-        # 6. Regexes de CORS permitidas definidas centralizadamente no settings
-        origin_regexes = getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", [])
-        for pattern in origin_regexes:
-            if re.match(pattern, canonical_origin):
-                return True
-
-        return False
-    except Exception:
-        return False
+    return is_allowed_frontend_origin(origin)
 
 
 def _build_google_auth_data(request: HttpRequest) -> tuple[str, str]:
@@ -638,7 +574,8 @@ def forgot_password(request: HttpRequest, payload: ForgotPasswordInput):
     """
     Solicitação de recuperação de senha com envio de e-mail e token.
     """
-    return AuthService.process_forgot_password(payload.identifier)
+    candidate_base = (payload.base_url or "").strip() or (request.headers.get("Origin") or "").strip()
+    return AuthService.process_forgot_password(payload.identifier, base_url=candidate_base)
 
 
 @auth_router.post("/reset-password")
@@ -722,9 +659,15 @@ def user_heartbeat(request: HttpRequest):
     user: User = request.auth
     now = django_timezone.now()
     try:
+        from apps.notifications.presence import PresenceService
+
+        PresenceService.mark_http_active(user.username)
+    except Exception as e:
+        logger.debug(f"[Heartbeat] Erro ao atualizar presença em cache: {e}")
+    try:
         User.objects.filter(username=user.username).update(updated_at=now)
     except Exception as e:
-        logger.debug(f"[Heartbeat] Erro ao atualizar presença: {e}")
+        logger.debug(f"[Heartbeat] Erro ao atualizar presença no DB: {e}")
     return {"ok": True, "active": True, "timestamp": now.isoformat()}
 
 

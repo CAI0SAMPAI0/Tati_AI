@@ -21,15 +21,108 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
+def normalize_frontend_origin(origin: str | None) -> str | None:
+    """
+    Valida e normaliza uma origem de frontend para o formato scheme://host[:port].
+    Previne Open Redirect / phishing em links de OAuth e redefinição de senha.
+    """
+    if not origin or not isinstance(origin, str):
+        return None
+    try:
+        import os
+        import re
+        from urllib.parse import urlparse
+
+        parsed = urlparse(origin.strip())
+        if parsed.scheme not in ("http", "https"):
+            return None
+
+        hostname = (parsed.hostname or "").lower()
+        if not hostname:
+            return None
+
+        port_suffix = f":{parsed.port}" if parsed.port else ""
+        canonical_origin = f"{parsed.scheme}://{hostname}{port_suffix}"
+
+        # 1. Desenvolvimento local sempre aceito
+        if hostname in ("localhost", "127.0.0.1"):
+            return canonical_origin
+
+        # 1b. Túnel temporário de desenvolvimento (Cloudflare Quick Tunnel) apenas quando DEBUG=True
+        if getattr(settings, "DEBUG", False) and parsed.scheme == "https" and hostname.endswith(".trycloudflare.com"):
+            return canonical_origin
+
+        # 2. FRONTEND_URL configurado nas settings ou variável de ambiente
+        frontend_url = (
+            getattr(settings, "FRONTEND_URL", "")
+            or os.getenv("FRONTEND_URL", "")
+            or ""
+        ).rstrip("/")
+        if frontend_url and canonical_origin == frontend_url:
+            return canonical_origin
+
+        # 3. CORS_ALLOWED_ORIGINS definido centralizadamente
+        allowed_origins = getattr(settings, "CORS_ALLOWED_ORIGINS", [])
+        if canonical_origin in allowed_origins:
+            return canonical_origin
+
+        # 4. Origens adicionais configuradas no ambiente
+        env_origins = [
+            o.strip().rstrip("/")
+            for o in os.getenv("ALLOWED_FRONTEND_ORIGINS", "").split(",")
+            if o.strip()
+        ]
+        if canonical_origin in env_origins:
+            return canonical_origin
+
+        # 5. Domínios providos dinamicamente pela hospedagem (Railway / Vercel)
+        railway_domain = (
+            os.getenv("RAILWAY_PUBLIC_DOMAIN")
+            or os.getenv("RAILWAY_STATIC_URL")
+            or ""
+        ).strip().lower()
+        if railway_domain and (
+            hostname == railway_domain or canonical_origin == f"https://{railway_domain}"
+        ):
+            return canonical_origin
+
+        vercel_url = (os.getenv("VERCEL_URL") or "").strip().lower()
+        if vercel_url and (
+            hostname == vercel_url or canonical_origin == f"https://{vercel_url}"
+        ):
+            return canonical_origin
+
+        # 6. Regexes de CORS permitidas definidas centralizadamente no settings
+        origin_regexes = getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", [])
+        for pattern in origin_regexes:
+            if re.match(pattern, canonical_origin):
+                return canonical_origin
+
+        return None
+    except Exception:
+        return None
+
+
+def is_allowed_frontend_origin(origin: str | None) -> bool:
+    return normalize_frontend_origin(origin) is not None
+
+
 class AuthService:
     @staticmethod
     def _build_user_out(user: User) -> UserOut:
         raw_prof = user.profile if isinstance(user.profile, dict) else {}
-        # Remove chaves internas pesadas ou sensíveis (leveling_history, staff_integrations, ai_memory) do bootstrap /profile
+        # Remove chaves internas pesadas ou sensíveis do bootstrap /profile
         prof = {
             k: v
             for k, v in raw_prof.items()
-            if k not in ("leveling_history", "active_leveling", "staff_integrations", "ai_memory")
+            if k not in (
+                "leveling_history",
+                "active_leveling",
+                "staff_integrations",
+                "ai_memory",
+                "reset_token",
+                "reset_token_expires",
+            )
         }
         phone_val = getattr(user, "phone", None) or prof.get("whatsapp_number") or ""
         if phone_val:
@@ -163,7 +256,7 @@ class AuthService:
         return cls.build_token_response(user)
 
     @classmethod
-    def process_forgot_password(cls, identifier: str) -> dict:
+    def process_forgot_password(cls, identifier: str, base_url: str | None = None) -> dict:
         import os
         import secrets
         from datetime import datetime, timedelta, timezone
@@ -198,8 +291,11 @@ class AuthService:
         from zoneinfo import ZoneInfo
         from apps.notifications.services import BrevoEmailService
 
+        safe_base_url = normalize_frontend_origin(base_url)
         site_url = (
-            os.getenv("FRONTEND_URL")
+            safe_base_url
+            or getattr(settings, "FRONTEND_URL", "")
+            or os.getenv("FRONTEND_URL")
             or os.getenv("NEXT_PUBLIC_APP_URL")
             or "https://tati-ai.vercel.app"
         )
@@ -256,7 +352,8 @@ class AuthService:
     def reset_password_with_token(cls, token: str, new_password: str) -> dict:
         from datetime import datetime, timezone
 
-        if not token or len(new_password) < 6:
+        token = (token or "").strip()
+        if not token or not new_password or len(new_password) < 6:
             raise HttpError(
                 400, "Senha inválida ou token ausente. Mínimo de 6 caracteres."
             )
@@ -278,6 +375,8 @@ class AuthService:
         if expires_str:
             try:
                 exp = datetime.fromisoformat(str(expires_str))
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
                 if datetime.now(timezone.utc) > exp:
                     raise HttpError(
                         400, "Token expirado. Solicite uma nova redefinição."
@@ -285,17 +384,32 @@ class AuthService:
             except (ValueError, TypeError):
                 pass
 
+        now = django_timezone.now()
         target_user.set_password(new_password)
         prof.pop("reset_token", None)
         prof.pop("reset_token_expires", None)
+        prof["last_active"] = now.isoformat()
         target_user.profile = prof
+        target_user.updated_at = now
+        if hasattr(target_user, "temp_password"):
+            target_user.temp_password = None
         if hasattr(target_user, "reset_token"):
             target_user.reset_token = None
         if hasattr(target_user, "reset_token_expires"):
             target_user.reset_token_expires = None
         target_user.save()
 
-        return {"ok": True, "message": "Senha redefinida com sucesso."}
+        token_response = cls.build_token_response(target_user)
+        token_data = (
+            token_response.model_dump()
+            if hasattr(token_response, "model_dump")
+            else token_response.dict()
+        )
+        return {
+            "ok": True,
+            "message": "Senha redefinida com sucesso.",
+            **token_data,
+        }
 
     @classmethod
     def register_student(cls, data: RegisterInput) -> TokenResponse:

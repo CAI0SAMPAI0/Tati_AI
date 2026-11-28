@@ -68,11 +68,63 @@ const resetPw = ref('');
 const resetConfirmPw = ref('');
 
 // Two Factor Authenticate
+const TWO_FA_STORAGE_KEY = 'tati_2fa_pending_v1';
 const twoFactorChallenge = ref<any>(null);
 const twoFactorOtpId = ref('');
 const twoFactorCode = ref('');
 const twoFactorDest = ref('');
 const twoFactorSelectedChannel = ref<'email' | 'whatsapp'>('email');
+const twoFactorCooldown = ref(30);
+
+function persist2faState() {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(
+      TWO_FA_STORAGE_KEY,
+      JSON.stringify({
+        challenge: twoFactorChallenge.value,
+        otpId: twoFactorOtpId.value,
+        dest: twoFactorDest.value,
+        channel: twoFactorSelectedChannel.value,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      })
+    );
+  } catch {}
+}
+
+function clear2faState() {
+  twoFactorChallenge.value = null;
+  twoFactorOtpId.value = '';
+  twoFactorCode.value = '';
+  twoFactorDest.value = '';
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.removeItem(TWO_FA_STORAGE_KEY);
+    } catch {}
+  }
+}
+
+function restore2faState(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = sessionStorage.getItem(TWO_FA_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.expiresAt || Date.now() > Number(parsed.expiresAt)) {
+      sessionStorage.removeItem(TWO_FA_STORAGE_KEY);
+      return false;
+    }
+    if (parsed.challenge?.challenge_token || parsed.otpId) {
+      twoFactorChallenge.value = parsed.challenge || null;
+      twoFactorOtpId.value = parsed.otpId || '';
+      twoFactorDest.value = parsed.dest || '';
+      twoFactorSelectedChannel.value = parsed.channel === 'whatsapp' ? 'whatsapp' : 'email';
+      activeTab.value = '2fa';
+      return true;
+    }
+  } catch {}
+  return false;
+}
 
 function clearMessages() {
   error.value = '';
@@ -81,6 +133,9 @@ function clearMessages() {
 }
 
 function switchTab(tab: Tab) {
+  if (tab !== '2fa') {
+    clear2faState();
+  }
   activeTab.value = tab;
   clearMessages();
 }
@@ -136,6 +191,9 @@ onMounted(() => {
 
   if (route.query.tab === 'register' || route.name === 'register') {
     activeTab.value = 'register';
+  } else {
+    // Restaura desafio 2FA caso o navegador do celular recarregue a aba ao ir ao Gmail/WhatsApp
+    restore2faState();
   }
 
   if (typeof window !== 'undefined') {
@@ -246,6 +304,7 @@ async function handleLogin() {
       twoFactorOtpId.value = '';
       twoFactorCode.value = '';
       activeTab.value = '2fa';
+      persist2faState();
       if (res.preferred_channel === 'email' || (res.preferred_channel === 'whatsapp' && res.has_whatsapp)) {
         await handleSend2faCode(res.preferred_channel);
       }
@@ -271,7 +330,9 @@ async function handleSend2faCode(channel: 'email' | 'whatsapp') {
     const res = await send2faLoginCode(twoFactorChallenge.value.challenge_token, channel);
     twoFactorOtpId.value = res.otp_id;
     twoFactorDest.value = res.masked_destination;
+    twoFactorCooldown.value = res.cooldown_seconds || 30;
     twoFactorCode.value = '';
+    persist2faState();
   } catch (err: any) {
     error.value = err?.data?.detail || err?.message || 'Failed to send verification code.';
   } finally {
@@ -279,14 +340,20 @@ async function handleSend2faCode(channel: 'email' | 'whatsapp') {
   }
 }
 
-async function handleVerify2faCode() {
+async function handleVerify2faCode(codeArg?: string | Event) {
+  if (loading.value) return;
   clearMessages();
-  if (!twoFactorOtpId.value || twoFactorCode.value.length !== 6) return;
+  const codeToVerify = (typeof codeArg === 'string' ? codeArg : twoFactorCode.value).replace(/\D/g, '');
+  if (!twoFactorOtpId.value || codeToVerify.length !== 6) return;
   loading.value = true;
   try {
-    const res = await verify2faLoginCode(twoFactorOtpId.value, twoFactorCode.value);
+    const res = await verify2faLoginCode(twoFactorOtpId.value, codeToVerify);
+    if (!res?.access_token) {
+      throw new Error('Authentication response missing access token. Please try again.');
+    }
+    clear2faState();
     setSession(res.access_token, res.user, res.refresh_token);
-    router.push('/chat');
+    await router.replace('/chat');
   } catch (err: any) {
     error.value = err?.data?.detail || err?.message || 'Invalid or expired verification code.';
   } finally {
@@ -379,7 +446,27 @@ async function handleResetSubmit() {
   }
   loading.value = true;
   try {
-    await resetPasswordWithToken(resetToken.value, resetPw.value);
+    const res = await resetPasswordWithToken(resetToken.value, resetPw.value);
+    if (res?.access_token) {
+      forgotResult.value = {
+        type: 'success',
+        html: 'Password reset successfully! Signing you in...',
+      };
+      setSession(
+        res.access_token,
+        (res.user || { username: 'student' }) as any,
+        res.refresh_token
+      );
+      resetToken.value = '';
+      resetPw.value = '';
+      resetConfirmPw.value = '';
+      if ((res.user as any)?.is_hub_only) {
+        window.location.href = import.meta.env.VITE_HUB_SITE_URL || 'http://localhost:3001/materiais';
+      } else {
+        await router.replace('/chat');
+      }
+      return;
+    }
     forgotResult.value = {
       type: 'success',
       html: 'Password reset successfully! Redirecting to login...',
@@ -636,6 +723,7 @@ async function handleResetSubmit() {
           <div v-else class="space-y-4">
             <OtpCodeInput
               v-model="twoFactorCode"
+              :cooldown="twoFactorCooldown"
               :disabled="loading"
               @complete="handleVerify2faCode"
               @resend="handleSend2faCode(twoFactorSelectedChannel)"

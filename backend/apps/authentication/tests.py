@@ -35,15 +35,114 @@ class AuthenticationSecurityTestCase(TestCase):
         self.assertEqual(user.role, 'student')
 
     def test_forgot_password_does_not_leak_reset_token(self):
+        from unittest.mock import patch
         from apps.authentication.services import AuthService
         user = User.objects.create(
             username='forgot_user',
             email='forgot@example.com',
             password=hash_password('Password123!'),
         )
-        res = AuthService.process_forgot_password('forgot@example.com')
+        with patch('apps.notifications.services.BrevoEmailService.send_email', return_value=True):
+            res = AuthService.process_forgot_password('forgot@example.com')
         self.assertTrue(res.get('ok'))
         self.assertNotIn('reset_token', res)
+
+    def test_forgot_password_uses_safe_base_url_and_blocks_phishing(self):
+        import re
+        from unittest.mock import patch
+        from django.test import override_settings
+        from apps.authentication.services import AuthService
+
+        User.objects.create(
+            username='reset_link_user',
+            email='resetlink@example.com',
+            password=hash_password('OldPass123!'),
+        )
+
+        sent_links = []
+
+        def fake_send(to_email, subject, html_content, recipient_name=None, attachments=None):
+            m = re.search(r'https?://[^\s"<>]+/reset-password\?token=[^\s"<>]+', html_content)
+            sent_links.append(m.group(0) if m else '')
+            return True
+
+        with patch('apps.notifications.services.BrevoEmailService.send_email', side_effect=fake_send):
+            # 1. Origem oficial permitida
+            AuthService.process_forgot_password('resetlink@example.com', base_url='https://tati-ai.vercel.app/login')
+            self.assertTrue(sent_links[-1].startswith('https://tati-ai.vercel.app/reset-password?token='))
+
+            # 2. Origem maliciosa (phishing) deve ser ignorada e cair no fallback oficial
+            AuthService.process_forgot_password('resetlink@example.com', base_url='https://evil-phishing.com')
+            self.assertFalse(sent_links[-1].startswith('https://evil-phishing.com'))
+            self.assertIn('/reset-password?token=', sent_links[-1])
+
+            # 3. Túnel trycloudflare aceito apenas quando DEBUG=True
+            with override_settings(DEBUG=True):
+                AuthService.process_forgot_password(
+                    'resetlink@example.com',
+                    base_url='https://demo-preview.trycloudflare.com',
+                )
+                self.assertTrue(sent_links[-1].startswith('https://demo-preview.trycloudflare.com/reset-password?token='))
+
+            with override_settings(DEBUG=False):
+                AuthService.process_forgot_password(
+                    'resetlink@example.com',
+                    base_url='https://demo-preview.trycloudflare.com',
+                )
+                self.assertFalse(sent_links[-1].startswith('https://demo-preview.trycloudflare.com'))
+
+    def test_reset_password_updates_password_returns_tokens_and_invalidates_token(self):
+        import re
+        from unittest.mock import patch
+        from ninja.errors import HttpError
+        from apps.authentication.schemas import LoginInput
+        from apps.authentication.services import AuthService
+
+        user = User.objects.create(
+            username='reset_flow_user',
+            email='resetflow@example.com',
+            password=hash_password('OldSecret123!'),
+            role=UserRole.STUDENT,
+        )
+
+        captured_token = {}
+
+        def fake_send(to_email, subject, html_content, recipient_name=None, attachments=None):
+            m = re.search(r'/reset-password\?token=([A-Za-z0-9_\-]+)', html_content)
+            captured_token['token'] = m.group(1) if m else ''
+            return True
+
+        with patch('apps.notifications.services.BrevoEmailService.send_email', side_effect=fake_send):
+            AuthService.process_forgot_password('resetflow@example.com', base_url='http://localhost:3000')
+
+        token = captured_token.get('token', '')
+        self.assertTrue(len(token) >= 20)
+
+        # Redefine senha e verifica login automático via tokens retornados
+        res = AuthService.reset_password_with_token(token, 'NewSecret456!')
+        self.assertTrue(res.get('ok'))
+        self.assertTrue(res.get('access_token'))
+        self.assertTrue(res.get('refresh_token'))
+        self.assertEqual(res.get('token_type'), 'bearer')
+        self.assertEqual(res['user']['username'], 'reset_flow_user')
+        self.assertNotIn('reset_token', res['user'].get('profile') or {})
+
+        decoded = decode_token(res['access_token'])
+        self.assertIsNotNone(decoded)
+        self.assertEqual(decoded.get('sub'), 'reset_flow_user')
+
+        # Token deve ser de uso único
+        with self.assertRaises(HttpError):
+            AuthService.reset_password_with_token(token, 'AnotherSecret789!')
+
+        # Senha antiga não funciona mais; nova senha autentica normalmente
+        user.refresh_from_db()
+        self.assertFalse(verify_password('OldSecret123!', user.password))
+        self.assertTrue(verify_password('NewSecret456!', user.password))
+        login_res = AuthService.authenticate_user(
+            LoginInput(username='reset_flow_user', password='NewSecret456!')
+        )
+        self.assertTrue(hasattr(login_res, 'access_token'))
 
     def test_oauth_origin_validation(self):
         from apps.authentication.api import _is_allowed_frontend_origin
@@ -165,4 +264,45 @@ class AuthenticationSecurityTestCase(TestCase):
         response_direct = protected_media_serve(req_direct_media, f"hub_pages/{content_a}/page_1.webp")
         self.assertEqual(response_direct.status_code, 403)
         self.assertIn("Acesso direto bloqueado", response_direct.content.decode("utf-8"))
+
+    def test_presence_prunes_stale_channels_and_dashboard_overlays_live_online(self):
+        import time
+        from django.core.cache import cache
+        from apps.notifications.presence import (
+            PRESENCE_CHANNELS_KEY_PREFIX,
+            PRESENCE_ONLINE_USERS_KEY,
+            CHANNEL_STALE_SECONDS,
+            PresenceService,
+        )
+        from apps.dashboard.services import DashboardService
+
+        cache.clear()
+        User.objects.create(
+            username='live_presence_student',
+            email='live@example.com',
+            name='Live Student',
+            role=UserRole.STUDENT,
+        )
+
+        # 1. Busca inicial popula cache com is_online=False
+        first_list = DashboardService.get_students_list()
+        row1 = next(s for s in first_list if s['username'] == 'live_presence_student')
+        self.assertFalse(row1['is_online'])
+
+        # 2. Aluno conecta via WS / HTTP heartbeat -> cache hit de get_students_list DEVE refletir is_online=True na hora!
+        PresenceService.mark_online('chan_live_1', 'live_presence_student', broadcast=False)
+        second_list = DashboardService.get_students_list()
+        row2 = next(s for s in second_list if s['username'] == 'live_presence_student')
+        self.assertTrue(row2['is_online'])
+
+        # 3. Canal órfão (sem ping por > CHANNEL_STALE_SECONDS) é limpo automaticamente
+        stale_ts = time.time() - (CHANNEL_STALE_SECONDS + 30)
+        cache.set(f'{PRESENCE_CHANNELS_KEY_PREFIX}live_presence_student', {'chan_dead': stale_ts}, timeout=600)
+        cache.set(PRESENCE_ONLINE_USERS_KEY, {'live_presence_student'}, timeout=600)
+        self.assertNotIn('live_presence_student', PresenceService.get_online_usernames())
+
+        third_list = DashboardService.get_students_list()
+        row3 = next(s for s in third_list if s['username'] == 'live_presence_student')
+        self.assertFalse(row3['is_online'])
+        cache.clear()
 

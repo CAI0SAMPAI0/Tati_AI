@@ -47,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
       // Refresh in background
       apiGet<User>(ENDPOINTS.PROFILE)
         .then((fresh) => {
+          if (!fresh || typeof fresh !== 'object' || !(fresh as any).username) return;
           user.value = normalizeUserAvatar(fresh);
           if (fresh.preferred_accent) {
             accent.value = fresh.preferred_accent;
@@ -82,7 +83,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Busca imediatamente o perfil atualizado em segundo plano para preencher avatar, nome e nível
     apiGet<User>(ENDPOINTS.PROFILE)
       .then((fresh) => {
-        if (fresh) {
+        if (fresh && typeof fresh === 'object' && (fresh as any).username) {
           const freshNormalized = normalizeUserAvatar(fresh);
           user.value = freshNormalized;
           if (fresh.preferred_accent) {

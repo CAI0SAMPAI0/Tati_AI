@@ -28,12 +28,22 @@ interface RequestOptions extends Omit<RequestInit, 'headers'> {
   timeoutMs?: number;
 }
 
-const _envApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
-const _envWsBase = (import.meta.env.VITE_WS_BASE_URL || '').trim();
+const _rawEnvApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
+const _rawEnvWsBase = (import.meta.env.VITE_WS_BASE_URL || '').trim();
+
+const _isBrowserLocalhost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const _isLocalTarget = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1)\b|^wss?:\/\/(localhost|127\.0\.0\.1)\b/i.test(u);
+
+// Se acessado de fora (ex: celular via túnel Cloudflare / LAN), ignora VITE_API_BASE_URL apontando para localhost e usa o proxy same-origin
+const _envApiBase = !_isBrowserLocalhost && _isLocalTarget(_rawEnvApiBase) ? '' : _rawEnvApiBase;
+const _envWsBase = !_isBrowserLocalhost && _isLocalTarget(_rawEnvWsBase) ? '' : _rawEnvWsBase;
 
 export const API_BASE =
   _envApiBase ||
-  (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  (_isBrowserLocalhost
     ? 'http://127.0.0.1:8000'
     : '');
 
@@ -41,7 +51,7 @@ export const WS_BASE =
   _envWsBase ||
   (API_BASE && /^https?:\/\//i.test(API_BASE)
     ? API_BASE.replace(/^http/, 'ws')
-    : typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    : _isBrowserLocalhost
     ? 'ws://127.0.0.1:8000'
     : typeof window !== 'undefined' && window.location?.host
     ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
