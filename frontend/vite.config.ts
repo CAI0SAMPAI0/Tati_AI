@@ -76,4 +76,10 @@ export default defineConfig({
       interval: 100,
     },
   },
+  preview: {
+    port: 3000,
+    host: true,
+    allowedHosts: true,
+    proxy: proxyConfig,
+  },
 });
