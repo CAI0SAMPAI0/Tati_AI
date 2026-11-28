@@ -575,13 +575,13 @@ class ActivityVerificationService:
                 },
             )
 
-        # Pré-aquece o scrape do Test-English em background caso o modo permita nativo
+        # Pré-aquece o exercício nativo em background caso o modo permita nativo e ainda não esteja no banco
         if supports_native and cfg["mode"] in ("both", "native_first"):
             cat_clean = ActivityPlaywrightScraper.classify_category(activity_type, {"category": activity_type}, norm_key)
             if cat_clean and not ScrapedActivityContent.objects.filter(url=norm_key).exists():
                 def _bg_warm():
                     try:
-                        ActivityPlaywrightScraper.scrape_and_save_activity(
+                        cls._generate_native_cefr_exercise_with_ai(
                             url=norm_key,
                             category=cat_clean,
                             level=level or "A1",
@@ -696,6 +696,266 @@ class ActivityVerificationService:
         return exercises, media_info
 
     @classmethod
+    def _generate_native_cefr_exercise_with_ai(
+        cls,
+        *,
+        url: str,
+        category: str,
+        level: str,
+        title: str,
+        slug: str = "",
+    ) -> Optional[ScrapedActivityContent]:
+        """
+        Gera um exercício interativo 100% original da Tati_AI alinhado ao tópico e nível CEFR
+        (2 abas: Exercise 1 Multiple Choice + Exercise 2 Fill in the Blanks, mais Reading Text,
+        Listening Script ou Grammar/Vocab Explanation) via Groq/Gemini e salva no PostgreSQL
+        para reuso instantâneo e compatibilidade com os exames trimestrais.
+        """
+        ensure_scraped_activity_table()
+        lvl = (level or "A1").strip().upper()
+        cat = (category or "grammar").strip().lower()
+        clean_title = (title or slug.replace("-", " ").title() or f"{lvl} {cat.title()} Practice").strip()
+        if not slug and url:
+            slug = urlparse(url).path.strip("/").split("/")[-1]
+
+        extra_media_spec = ""
+        if cat == "reading":
+            extra_media_spec = (
+                'Include a rich original "reading_text" (160-230 words, strictly CEFR '
+                f'{lvl}) and base ALL Exercise 1 and Exercise 2 questions directly on facts/vocabulary from that text.'
+            )
+        elif cat == "listening":
+            extra_media_spec = (
+                'Include a natural spoken dialogue or monologue in "audio_text" (140-200 words, strictly CEFR '
+                f'{lvl}) and base ALL Exercise 1 and Exercise 2 questions directly on what is said in "audio_text".'
+            )
+        else:
+            extra_media_spec = (
+                'Include a concise, practical "explanation_text" (3-5 clear bullet rules + examples in English, CEFR '
+                f'{lvl}) explaining "{clean_title}".'
+            )
+
+        prompt = f"""You are Teacher Tatiana Duarte's pedagogical curriculum author for the Tati_AI English platform.
+Create a complete, original, high-quality interactive CEFR {lvl} English {cat} activity on the exact topic:
+"{clean_title}"
+
+Requirements:
+- Strictly match CEFR level {lvl} vocabulary and grammar complexity.
+- {extra_media_spec}
+- Create 2 exercise tabs in "exercises":
+  1) Tab 1 ("Exercise 1 — Multiple Choice"): 5 clear questions with "input_type": "mcq", 4 distinct options, exact "correct_answer" matching one of the options, and a helpful 1-sentence "explanation".
+  2) Tab 2 ("Exercise 2 — Fill in the Blanks"): 5 clear fill-in-the-blank sentences using "_______" where the student types a short 1-3 word English answer ("input_type": "fill_blank", "options": [], "correct_answer", "accepted_answers" list with valid contractions/variants, and "explanation").
+- Every sentence, option, and explanation must be 100% natural English and unambiguous (only ONE clearly correct answer per question).
+
+Return ONLY valid JSON (no markdown fences) with this exact structure:
+{{
+  "title": "{clean_title}",
+  "explanation_text": "...",
+  "reading_text": "",
+  "audio_text": "",
+  "exercises": [
+    {{
+      "tab_index": 1,
+      "tab_label": "Exercise 1",
+      "instructions": "Choose the correct option for each sentence.",
+      "questions": [
+        {{
+          "id": "ex1_q1",
+          "number": 1,
+          "question": "...",
+          "input_type": "mcq",
+          "options": ["opt1", "opt2", "opt3", "opt4"],
+          "correct_answer": "opt1",
+          "accepted_answers": ["opt1"],
+          "explanation": "..."
+        }}
+      ]
+    }},
+    {{
+      "tab_index": 2,
+      "tab_label": "Exercise 2",
+      "instructions": "Complete each sentence with the correct word or form.",
+      "questions": [
+        {{
+          "id": "ex2_q1",
+          "number": 1,
+          "question": "She _______ to school every day.",
+          "input_type": "fill_blank",
+          "options": [],
+          "correct_answer": "goes",
+          "accepted_answers": ["goes"],
+          "explanation": "..."
+        }}
+      ]
+    }}
+  ]
+}}"""
+
+        raw_txt = ""
+        # 1. Groq (rápido: ~1.5-2.5s!)
+        groq_key = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1")
+        if groq_key:
+            try:
+                from groq import Groq
+
+                client = Groq(api_key=groq_key, timeout=25.0)
+                for g_model in (
+                    os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                    "llama-3.1-8b-instant",
+                ):
+                    try:
+                        comp = client.chat.completions.create(
+                            model=g_model,
+                            messages=[
+                                {"role": "system", "content": "Output strictly valid JSON only. Never wrap in markdown."},
+                                {"role": "user", "content": prompt},
+                            ],
+                            temperature=0.35,
+                            max_tokens=2600,
+                            response_format={"type": "json_object"},
+                        )
+                        raw_txt = (comp.choices[0].message.content or "").strip()
+                        if raw_txt:
+                            break
+                    except Exception as g_err:
+                        logger.debug(f"[ActivityVerification] Groq native exercise model '{g_model}' failed: {g_err}")
+            except Exception as err:
+                logger.warning(f"[ActivityVerification] Groq client error generating native exercise: {err}")
+
+        # 2. Fallback Gemini
+        if not raw_txt:
+            gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY_1")
+            if gemini_key:
+                try:
+                    import google.generativeai as genai
+
+                    genai.configure(api_key=gemini_key)
+                    for gem_model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+                        try:
+                            model = genai.GenerativeModel(gem_model)
+                            resp = model.generate_content(
+                                prompt,
+                                generation_config={
+                                    "temperature": 0.35,
+                                    "max_output_tokens": 2600,
+                                    "response_mime_type": "application/json",
+                                },
+                            )
+                            raw_txt = (getattr(resp, "text", "") or "").strip()
+                            if raw_txt:
+                                break
+                        except Exception as gem_err:
+                            logger.debug(f"[ActivityVerification] Gemini native exercise '{gem_model}' failed: {gem_err}")
+                except Exception as err:
+                    logger.warning(f"[ActivityVerification] Gemini error generating native exercise: {err}")
+
+        if not raw_txt:
+            return None
+
+        try:
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt, flags=re.I | re.S).strip()
+            m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+            parsed = json.loads(m.group(0) if m else cleaned)
+        except Exception as parse_err:
+            logger.warning(f"[ActivityVerification] Could not parse generated native exercise JSON: {parse_err}")
+            return None
+
+        raw_exercises = parsed.get("exercises") if isinstance(parsed.get("exercises"), list) else []
+        cleaned_exercises: List[Dict[str, Any]] = []
+        flat_questions: List[Dict[str, Any]] = []
+
+        for t_idx, ex in enumerate(raw_exercises[:3], start=1):
+            if not isinstance(ex, dict):
+                continue
+            t_label = str(ex.get("tab_label") or f"Exercise {t_idx}").strip()
+            t_instr = str(ex.get("instructions") or "").strip()
+            qs_out = []
+            for q_idx, q in enumerate(ex.get("questions") or [], start=1):
+                if not isinstance(q, dict) or not str(q.get("question") or "").strip():
+                    continue
+                opts = [str(o).strip() for o in (q.get("options") or []) if str(o).strip()]
+                corr = str(q.get("correct_answer") or "").strip()
+                if not corr and opts:
+                    corr = opts[0]
+                if not corr:
+                    continue
+                itype = str(q.get("input_type") or ("mcq" if opts else "fill_blank")).strip().lower()
+                if itype == "mcq" and opts and corr not in opts:
+                    opts[0] = corr
+                accepted = [str(a).strip() for a in (q.get("accepted_answers") or []) if str(a).strip()]
+                if corr not in accepted:
+                    accepted.insert(0, corr)
+                q_obj = {
+                    "id": f"ex{t_idx}_q{q_idx}",
+                    "number": q_idx,
+                    "tab_index": t_idx,
+                    "tab_label": t_label,
+                    "question": str(q["question"]).strip(),
+                    "input_type": itype if itype in ("mcq", "select", "fill_blank") else ("mcq" if opts else "fill_blank"),
+                    "options": opts[:6],
+                    "correct_answer": corr,
+                    "accepted_answers": accepted,
+                    "explanation": str(q.get("explanation") or "").strip(),
+                }
+                qs_out.append(q_obj)
+                flat_questions.append(dict(q_obj, global_number=len(flat_questions) + 1))
+
+            if qs_out:
+                cleaned_exercises.append({
+                    "tab_index": t_idx,
+                    "tab_label": t_label,
+                    "instructions": t_instr,
+                    "questions": qs_out,
+                })
+
+        if not flat_questions:
+            return None
+
+        now = django_timezone.now()
+        reading_txt = str(parsed.get("reading_text") or "").strip()[:5000]
+        audio_txt = str(parsed.get("audio_text") or "").strip()[:4500]
+        expl_txt = str(parsed.get("explanation_text") or "").strip()[:3500]
+        extra_data = {
+            "origin": "tati_ai_native",
+            "exercises": cleaned_exercises,
+            "explanation_text": expl_txt,
+            "media_embed_url": "",
+            "source_url": url,
+            "tabs_count": len(cleaned_exercises),
+        }
+
+        existing = ScrapedActivityContent.objects.filter(url=url).first()
+        if existing:
+            existing.slug = slug[:255]
+            existing.title = clean_title[:500]
+            existing.category = cat
+            existing.level = lvl
+            existing.reading_text = reading_txt
+            existing.audio_text = audio_txt
+            existing.questions = flat_questions
+            existing.raw_content = expl_txt
+            existing.extra_data = extra_data
+            existing.updated_at = now
+            existing.save()
+            return existing
+
+        return ScrapedActivityContent.objects.create(
+            id=uuid.uuid4(),
+            url=url,
+            slug=slug[:255],
+            title=clean_title[:500],
+            category=cat,
+            level=lvl,
+            reading_text=reading_txt,
+            audio_text=audio_txt,
+            questions=flat_questions,
+            raw_content=expl_txt,
+            extra_data=extra_data,
+            scraped_at=now,
+            updated_at=now,
+        )
+
+    @classmethod
     def get_native_exercise(
         cls,
         user: User,
@@ -723,22 +983,23 @@ class ActivityVerificationService:
         cat_clean = ActivityPlaywrightScraper.classify_category(category, {"category": category}, norm_url) or "grammar"
 
         row = ScrapedActivityContent.objects.filter(url=norm_url).first()
-        needs_scrape = force_refresh or not row or not (row.questions or (isinstance(row.extra_data, dict) and row.extra_data.get("exercises")))
-        if needs_scrape:
-            row = ActivityPlaywrightScraper.scrape_and_save_activity(
+        has_valid_questions = bool(
+            row and (row.questions or (isinstance(row.extra_data, dict) and row.extra_data.get("exercises")))
+        )
+        if force_refresh or not has_valid_questions:
+            row = cls._generate_native_cefr_exercise_with_ai(
                 url=norm_url,
                 category=cat_clean,
                 level=level or "A1",
                 title=title,
                 slug=slug,
-                force_refresh=force_refresh,
             )
 
         if not row:
             return {
                 "ok": False,
                 "fallback_to_proof": True,
-                "error": "Não foi possível carregar os exercícios dentro do sistema agora. Use a opção de Comprovante por Print.",
+                "error": "Não foi possível gerar os exercícios dentro do sistema agora. Use a opção de Comprovante por Print.",
             }
 
         exercises_full, media_info = cls._build_exercises_from_scraped(row)
@@ -747,7 +1008,7 @@ class ActivityVerificationService:
             return {
                 "ok": False,
                 "fallback_to_proof": True,
-                "error": "Esta página não possui questões extraíveis no formato nativo. Use a opção de Comprovante por Print.",
+                "error": "Esta atividade não possui questões prontas no modo nativo. Use a opção de Comprovante por Print.",
             }
 
         # Cria/reutiliza tentativa para este exercício nativo
@@ -798,6 +1059,7 @@ class ActivityVerificationService:
             "level": level or row.level,
             "reading_text": media_info["reading_text"],
             "audio_embed_url": media_info["media_embed_url"],
+            "audio_text": media_info["audio_text"] if cat_clean == "listening" else "",
             "audio_script_available": bool(media_info["audio_text"]),
             "explanation_text": media_info["explanation_text"],
             "exercises": sanitized_exercises,

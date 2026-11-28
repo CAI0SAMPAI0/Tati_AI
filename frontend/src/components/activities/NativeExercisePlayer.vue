@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   CheckCircle2,
   XCircle,
@@ -12,10 +12,13 @@ import {
   ChevronDown,
   ChevronUp,
   Camera,
+  Volume2,
+  Square,
 } from 'lucide-vue-next';
 import { apiPost } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
 import { useToast } from '@/composables/useToast';
+import { useTTS } from '@/composables/useTTS';
 
 interface NativeQuestion {
   id: string;
@@ -51,6 +54,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { speak, stop: stopSpeaking, isPlaying: isSpeaking } = useTTS();
 
 const isLoading = ref(false);
 const isSubmitting = ref(false);
@@ -60,6 +64,8 @@ const fallbackSuggested = ref(false);
 const attemptId = ref('');
 const readingText = ref('');
 const audioEmbedUrl = ref('');
+const audioText = ref('');
+const showAudioTranscript = ref(false);
 const explanationText = ref('');
 const showExplanation = ref(false);
 const showReading = ref(true);
@@ -138,6 +144,8 @@ async function loadExercise(forceRefresh = false) {
     attemptId.value = res.attempt_id || '';
     readingText.value = res.reading_text || '';
     audioEmbedUrl.value = res.audio_embed_url || '';
+    audioText.value = res.audio_text || '';
+    showAudioTranscript.value = false;
     explanationText.value = res.explanation_text || '';
     exercises.value = Array.isArray(res.exercises) ? res.exercises : [];
     minPassingScore.value = Number(res.min_passing_score || 70);
@@ -193,6 +201,10 @@ watch(
 
 onMounted(() => {
   loadExercise(false);
+});
+
+onUnmounted(() => {
+  stopSpeaking();
 });
 </script>
 
@@ -303,21 +315,55 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Listening Media Player -->
-      <div v-if="audioEmbedUrl" class="rounded-2xl border border-border bg-bg p-3 space-y-2">
-        <div class="flex items-center gap-2 text-xs font-bold text-primary">
-          <Headphones class="w-4 h-4" />
-          <span>Listening Audio / Video</span>
+      <!-- Listening Media Player (Embed or Native Tati_AI TTS Audio) -->
+      <div v-if="audioEmbedUrl || audioText" class="rounded-2xl border border-border bg-bg p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-primary">
+            <Headphones class="w-4 h-4" />
+            <span>Listening Audio</span>
+          </div>
+          <button
+            v-if="audioText && !audioEmbedUrl"
+            type="button"
+            @click="showAudioTranscript = !showAudioTranscript"
+            class="text-[0.68rem] font-bold text-text-muted hover:text-primary underline cursor-pointer"
+          >
+            {{ showAudioTranscript ? 'Ocultar transcrição' : 'Ver transcrição' }}
+          </button>
         </div>
-        <audio v-if="isAudioDirectFile" :src="audioEmbedUrl" controls class="w-full" />
-        <div v-else class="aspect-video rounded-xl overflow-hidden bg-black">
-          <iframe
-            :src="audioEmbedUrl"
-            class="w-full h-full"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowfullscreen
-          />
-        </div>
+
+        <template v-if="audioEmbedUrl">
+          <audio v-if="isAudioDirectFile" :src="audioEmbedUrl" controls class="w-full" />
+          <div v-else class="aspect-video rounded-xl overflow-hidden bg-black">
+            <iframe
+              :src="audioEmbedUrl"
+              class="w-full h-full"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen
+            />
+          </div>
+        </template>
+
+        <template v-else-if="audioText">
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              @click="isSpeaking ? stopSpeaking() : speak(audioText)"
+              class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer"
+              :class="isSpeaking ? 'bg-danger hover:opacity-90' : 'bg-primary hover:bg-primary-hover'"
+            >
+              <Square v-if="isSpeaking" class="w-3.5 h-3.5 fill-current" />
+              <Volume2 v-else class="w-4 h-4" />
+              <span>{{ isSpeaking ? 'Parar Áudio' : 'Ouvir Áudio da Atividade em Inglês' }}</span>
+            </button>
+          </div>
+          <div
+            v-if="showAudioTranscript"
+            class="p-3 rounded-xl bg-surface border border-border text-xs text-text-muted leading-relaxed whitespace-pre-line max-h-44 overflow-y-auto"
+          >
+            {{ audioText }}
+          </div>
+        </template>
       </div>
 
       <!-- Optional Grammar Explanation -->
