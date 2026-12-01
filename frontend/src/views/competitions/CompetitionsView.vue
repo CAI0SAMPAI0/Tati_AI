@@ -330,7 +330,7 @@ const myRankDisplay = computed(() => {
   if (rankingMode.value === 'global' && positionInfo.value && positionInfo.value.position > 0 && myCyclePoints.value > 0) {
     return `${positionInfo.value.position}Âº`;
   }
-  return 'â€”';
+  return '-';
 });
 
 const myRankBadge = computed(() => {
@@ -1095,7 +1095,7 @@ onUnmounted(() => {
                         {{ s.streak_count }}d
                       </span>
                     </template>
-                    <span v-else class="text-text-subtle dark:text-[#7f748d]">â€”</span>
+                    <span v-else class="text-text-subtle dark:text-[#7f748d]"></span>
                   </div> -->
 
                   <span class=" text-right text-xs sm:text-sm font-bold tabular-nums text-text">
