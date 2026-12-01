@@ -19,6 +19,8 @@ services:
       - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
       - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
       - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.transport.respondingtimeouts.readtimeout=0"
+      - "--entrypoints.websecure.transport.respondingtimeouts.idletimeout=360s"
       - "--entrypoints.metrics.address=:8082"
 
       # Metricas Prometheus (acessiveis apenas na rede interna Docker, sem porta publica)
@@ -88,8 +90,8 @@ services:
       --workers 1
       --loop auto
       --http auto
-      --ws-ping-interval 25
-      --ws-ping-timeout 25
+      --ws-ping-interval 20
+      --ws-ping-timeout 60
       --backlog 2048
       --limit-concurrency 500
       --timeout-keep-alive 5

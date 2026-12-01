@@ -5,19 +5,23 @@ export interface NotificationMessage {
   data: Record<string, unknown>;
 }
 
-const BASE_RECONNECT_DELAY_MS = 1500;
-const MAX_RECONNECT_DELAY_MS = 15000;
+const BASE_RECONNECT_DELAY_MS = 2000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+const MAX_CONSECUTIVE_FAILURES = 6;
 const PING_INTERVAL_MS = 25000;
-const IS_DEBUG = false; // Mudo por padrão para não poluir o DevTools
+const VISIBILITY_RESUME_DEBOUNCE_MS = 450;
+const IS_DEBUG = false;
 
 export class NotificationWebSocket {
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private resumeTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempts = 0;
   private shouldReconnect = false;
   private didOpenCurrent = false;
-  private useQueryAuthFallback = false;
+  // Prefere query string (?token=...) por padrão: evita bloqueios de antivírus/firewalls em headers Sec-WebSocket-Protocol longos
+  private useSubprotocolFallback = false;
   private attemptedTokenRefresh = false;
   private isRefreshingToken = false;
   private beforeUnloadHandler: (() => void) | null = null;
@@ -40,6 +44,28 @@ export class NotificationWebSocket {
     return this.socket?.readyState === WebSocket.OPEN;
   }
 
+  private detachAndCloseSocket(target: WebSocket | null, reason = 'Client closed'): void {
+    if (!target) return;
+    target.onopen = null;
+    target.onmessage = null;
+    target.onerror = null;
+    target.onclose = null;
+
+    if (target.readyState === WebSocket.OPEN) {
+      try {
+        target.close(1000, reason);
+      } catch {}
+    } else if (target.readyState === WebSocket.CONNECTING) {
+      // Nunca chama .close() diretamente em CONNECTING (evita o alerta nativo do Chrome no console);
+      // aguarda abrir silenciosamente e fecha imediatamente com código 1000.
+      target.onopen = () => {
+        try {
+          target.close(1000, reason);
+        } catch {}
+      };
+    }
+  }
+
   private startPing(): void {
     this.stopPing();
     this.pingTimer = setInterval(() => {
@@ -56,6 +82,44 @@ export class NotificationWebSocket {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+  }
+
+  private clearTimers(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.resumeTimer) {
+      clearTimeout(this.resumeTimer);
+      this.resumeTimer = null;
+    }
+  }
+
+  private scheduleDebouncedResume(): void {
+    if (!this.shouldReconnect || this.isConnectingOrOpen()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    if (this.resumeTimer) {
+      clearTimeout(this.resumeTimer);
+    }
+    this.resumeTimer = setTimeout(() => {
+      this.resumeTimer = null;
+      if (
+        !this.shouldReconnect ||
+        this.isConnectingOrOpen() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ) {
+        return;
+      }
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.reconnectAttempts = 0;
+      this.attemptedTokenRefresh = false;
+      this.connect();
+    }, VISIBILITY_RESUME_DEBOUNCE_MS);
   }
 
   private async tryRefreshTokenAndReconnect(): Promise<void> {
@@ -95,78 +159,43 @@ export class NotificationWebSocket {
       return;
     }
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.shouldReconnect = true;
+      return;
+    }
 
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     if (!token) {
       return;
     }
 
+    // Se a aba está oculta em segundo plano, aguarda ficar visível para abrir o socket
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.shouldReconnect = true;
+      this.registerLifecycleListeners();
+      return;
+    }
+
     const base = WS_BASE.replace(/\/+$/, '');
-    const url = this.useQueryAuthFallback
-      ? `${base}/notifications/ws/?token=${encodeURIComponent(token)}`
-      : `${base}/notifications/ws/`;
+    const url = this.useSubprotocolFallback
+      ? `${base}/notifications/ws/`
+      : `${base}/notifications/ws/?token=${encodeURIComponent(token)}`;
 
     this.shouldReconnect = true;
     this.didOpenCurrent = false;
-
-    // Garante fechamento limpo ao recarregar/descarregar a página e reconexão ao voltar online/visível
-    if (typeof window !== 'undefined' && !this.beforeUnloadHandler) {
-      this.beforeUnloadHandler = () => {
-        this.shouldReconnect = false;
-        this.stopPing();
-        if (this.socket) {
-          const s = this.socket;
-          this.socket = null;
-          if (s.readyState === WebSocket.OPEN) {
-            try {
-              s.close(1000, 'Page unloaded');
-            } catch {}
-          }
-        }
-      };
-      this.onlineHandler = () => {
-        if (this.shouldReconnect && !this.isConnectingOrOpen()) {
-          this.reconnectAttempts = 0;
-          this.attemptedTokenRefresh = false;
-          if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-          }
-          this.connect();
-        }
-      };
-      this.visibilityHandler = () => {
-        if (
-          document.visibilityState === 'visible' &&
-          this.shouldReconnect &&
-          !this.isConnectingOrOpen()
-        ) {
-          this.reconnectAttempts = 0;
-          this.attemptedTokenRefresh = false;
-          if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-          }
-          this.connect();
-        }
-      };
-      this.tokenRefreshedHandler = () => {
-        this.reconnectWithFreshToken();
-      };
-      window.addEventListener('beforeunload', this.beforeUnloadHandler);
-      window.addEventListener('pagehide', this.beforeUnloadHandler);
-      window.addEventListener('online', this.onlineHandler);
-      window.addEventListener('tati_auth_token_refreshed', this.tokenRefreshedHandler);
-      document.addEventListener('visibilitychange', this.visibilityHandler);
-    }
+    this.registerLifecycleListeners();
 
     try {
-      const socket = this.useQueryAuthFallback
-        ? new WebSocket(url)
-        : new WebSocket(url, ['access_token', token]);
+      const socket = this.useSubprotocolFallback
+        ? new WebSocket(url, ['access_token', token])
+        : new WebSocket(url);
       this.socket = socket;
 
       socket.onopen = () => {
+        if (this.socket !== socket) {
+          this.detachAndCloseSocket(socket, 'Stale socket');
+          return;
+        }
         this.didOpenCurrent = true;
         this.reconnectAttempts = 0;
         this.attemptedTokenRefresh = false;
@@ -182,12 +211,12 @@ export class NotificationWebSocket {
           const message: NotificationMessage = JSON.parse(event.data);
           this.onMessage(message);
         } catch {
-          // Silencioso em caso de erro de parse para não travar
+          // Silencioso em caso de erro de parse
         }
       };
 
       socket.onerror = () => {
-        // Silencioso no console para evitar poluição no DevTools
+        // Tratado em onclose
       };
 
       socket.onclose = (event) => {
@@ -197,13 +226,11 @@ export class NotificationWebSocket {
           this.stopPing();
         }
 
-        // Token expirado/rejeitado: tenta renovar automaticamente via refresh_token uma vez
         if (event.code === 4001 && this.shouldReconnect && !this.attemptedTokenRefresh) {
           void this.tryRefreshTokenAndReconnect();
           return;
         }
 
-        // Fechamento intencional (logout/unload) ou token restrito/irrecuperável: não reconecta
         if (
           event.code === 1000 ||
           event.code === 4001 ||
@@ -213,28 +240,63 @@ export class NotificationWebSocket {
           return;
         }
 
-        // Se o handshake falhou antes de abrir (ex: proxy/rede corporativa/WebView rejeitando JWT em Sec-WebSocket-Protocol),
-        // alterna automaticamente para autenticação via query string na próxima reconexão
         if (!openedBeforeClose) {
-          this.useQueryAuthFallback = !this.useQueryAuthFallback;
+          this.useSubprotocolFallback = !this.useSubprotocolFallback;
         }
 
         this.scheduleReconnect();
       };
     } catch {
-      this.useQueryAuthFallback = !this.useQueryAuthFallback;
+      this.useSubprotocolFallback = !this.useSubprotocolFallback;
       this.scheduleReconnect();
     }
   }
 
+  private registerLifecycleListeners(): void {
+    if (typeof window === 'undefined' || this.beforeUnloadHandler) return;
+
+    this.beforeUnloadHandler = () => {
+      this.stopPing();
+      this.clearTimers();
+      if (this.socket) {
+        const s = this.socket;
+        this.socket = null;
+        this.detachAndCloseSocket(s, 'Page unloaded');
+      }
+    };
+    this.onlineHandler = () => {
+      this.scheduleDebouncedResume();
+    };
+    this.visibilityHandler = () => {
+      if (document.visibilityState === 'visible') {
+        this.scheduleDebouncedResume();
+      }
+    };
+    this.tokenRefreshedHandler = () => {
+      this.reconnectWithFreshToken();
+    };
+
+    window.addEventListener('beforeunload', this.beforeUnloadHandler);
+    window.addEventListener('online', this.onlineHandler);
+    window.addEventListener('tati_auth_token_refreshed', this.tokenRefreshedHandler);
+    document.addEventListener('visibilitychange', this.visibilityHandler);
+  }
+
   private scheduleReconnect(): void {
     if (!this.shouldReconnect || this.reconnectTimer) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (this.reconnectAttempts >= MAX_CONSECUTIVE_FAILURES) {
+      // Pausa tentativas automáticas até próxima interação de visibilidade/rede; fallback HTTP mantém presença ativa
+      return;
+    }
 
-    const delay = Math.min(
-      BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
-      MAX_RECONNECT_DELAY_MS
-    );
-    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 5);
+    const jitter = Math.floor(Math.random() * 600);
+    const delay =
+      Math.min(
+        BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
+        MAX_RECONNECT_DELAY_MS
+      ) + jitter;
+    this.reconnectAttempts += 1;
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
@@ -258,21 +320,14 @@ export class NotificationWebSocket {
   reconnectWithFreshToken(): void {
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     if (!token) return;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.clearTimers();
     this.reconnectAttempts = 0;
     this.shouldReconnect = true;
     if (this.socket) {
       const stale = this.socket;
       this.socket = null;
       this.stopPing();
-      try {
-        if (stale.readyState === WebSocket.OPEN) {
-          stale.close(1000, 'Token refreshed');
-        }
-      } catch {}
+      this.detachAndCloseSocket(stale, 'Token refreshed');
     }
     this.connect();
   }
@@ -280,11 +335,11 @@ export class NotificationWebSocket {
   disconnect(): void {
     this.shouldReconnect = false;
     this.stopPing();
+    this.clearTimers();
 
     if (typeof window !== 'undefined') {
       if (this.beforeUnloadHandler) {
         window.removeEventListener('beforeunload', this.beforeUnloadHandler);
-        window.removeEventListener('pagehide', this.beforeUnloadHandler);
         this.beforeUnloadHandler = null;
       }
       if (this.onlineHandler) {
@@ -301,25 +356,10 @@ export class NotificationWebSocket {
       }
     }
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-
     if (this.socket) {
       const socket = this.socket;
       this.socket = null;
-      if (socket.readyState === WebSocket.OPEN) {
-        try {
-          socket.close(1000, 'Client disconnected');
-        } catch {}
-      } else if (socket.readyState === WebSocket.CONNECTING) {
-        socket.onopen = () => {
-          try {
-            socket.close(1000, 'Client disconnected');
-          } catch {}
-        };
-      }
+      this.detachAndCloseSocket(socket, 'Client disconnected');
     }
   }
 }

@@ -221,17 +221,24 @@ class XPService:
         current += amount
         xp_data["xp"] = current
 
-        now = datetime.now(timezone.utc)
-        current_month_key = f"{now.year}-{now.month:02d}"
+        now_utc = datetime.now(timezone.utc)
+        now_brt = now_utc.astimezone(ZoneInfo("America/Sao_Paulo"))
+        current_month_key = f"{now_brt.year}-{now_brt.month:02d}"
         monthly_xp = xp_data.get("monthly_xp")
         if not isinstance(monthly_xp, dict):
             monthly_xp = {}
         monthly_xp[current_month_key] = int(monthly_xp.get(current_month_key, 0) or 0) + amount
         xp_data["monthly_xp"] = monthly_xp
-        xp_data["updated_at"] = now.isoformat()
+        xp_data["updated_at"] = now_utc.isoformat()
 
         user.xp_data = xp_data
         user.save(update_fields=["xp_data"])
+
+        try:
+            cache.delete(f"ranking:students:{current_month_key}")
+            cache.delete("ranking:students:all")
+        except Exception:
+            pass
 
         try:
             from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user
@@ -263,18 +270,25 @@ class XPService:
         current = max(0, current - amount)
         xp_data["xp"] = current
 
-        now = datetime.now(timezone.utc)
-        current_month_key = f"{now.year}-{now.month:02d}"
+        now_utc = datetime.now(timezone.utc)
+        now_brt = now_utc.astimezone(ZoneInfo("America/Sao_Paulo"))
+        current_month_key = f"{now_brt.year}-{now_brt.month:02d}"
         monthly_xp = xp_data.get("monthly_xp")
         if isinstance(monthly_xp, dict):
             monthly_xp[current_month_key] = max(
                 0, int(monthly_xp.get(current_month_key, 0) or 0) - amount
             )
             xp_data["monthly_xp"] = monthly_xp
-        xp_data["updated_at"] = now.isoformat()
+        xp_data["updated_at"] = now_utc.isoformat()
 
         user.xp_data = xp_data
         user.save(update_fields=["xp_data"])
+
+        try:
+            cache.delete(f"ranking:students:{current_month_key}")
+            cache.delete("ranking:students:all")
+        except Exception:
+            pass
 
         try:
             from apps.notifications.websocket import notify_all_users, notify_teacher, notify_user

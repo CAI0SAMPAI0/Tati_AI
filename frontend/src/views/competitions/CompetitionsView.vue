@@ -35,13 +35,29 @@ const isLoading = ref(true);
 const globalRanking = ref<RankingEntry[]>([]);
 const levelRankings = ref<Record<string, RankingEntry[]>>({});
 
-const now = new Date();
-const currentYear = now.getFullYear();
-const currentMonth = now.getMonth() + 1;
+function getBrazilYearMonth(): { year: number; month: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(new Date());
+    const y = Number(parts.find((p) => p.type === 'year')?.value);
+    const m = Number(parts.find((p) => p.type === 'month')?.value);
+    if (y > 2020 && m >= 1 && m <= 12) {
+      return { year: y, month: m };
+    }
+  } catch {
+    // Fallback para relógio local caso Intl não suporte timeZone
+  }
+  const fallback = new Date();
+  return { year: fallback.getFullYear(), month: fallback.getMonth() + 1 };
+}
 
-const prevDate = new Date(currentYear, currentMonth - 2, 1);
-const prevYear = prevDate.getFullYear();
-const prevMonth = prevDate.getMonth() + 1;
+const { year: currentYear, month: currentMonth } = getBrazilYearMonth();
+
+const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
 
 const MONTH_NAMES = [
   'January',
@@ -76,8 +92,9 @@ const userRankIndex = computed(() => {
 
 async function loadRankings() {
   isLoading.value = true;
-  const queryParams =
-    selectedCycle.value === 'previous' ? `?year=${prevYear}&month=${prevMonth}` : '';
+  const targetYear = selectedCycle.value === 'previous' ? prevYear : currentYear;
+  const targetMonth = selectedCycle.value === 'previous' ? prevMonth : currentMonth;
+  const queryParams = `?year=${targetYear}&month=${targetMonth}`;
 
   try {
     const [globalRes, levelRes] = await Promise.allSettled([

@@ -99,19 +99,20 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         )
 
         # Register online presence and notify teacher dashboard in real time
-        await PresenceService.amark_online(self.channel_name, self.username)
-
-        # Send initial full online list to teachers/admins
-        if self.is_teacher:
-            online_users = await PresenceService.aget_online_usernames()
-            await self.send_json(
-                {
-                    "type": "presence_sync",
-                    "data": {
-                        "online_users": list(online_users),
-                    },
-                }
-            )
+        try:
+            await PresenceService.amark_online(self.channel_name, self.username)
+            if self.is_teacher:
+                online_users = await PresenceService.aget_online_usernames()
+                await self.send_json(
+                    {
+                        "type": "presence_sync",
+                        "data": {
+                            "online_users": list(online_users),
+                        },
+                    }
+                )
+        except Exception as exc:
+            logger.warning("[NotificationsWS] Presence sync warning for %s: %s", self.username, exc)
 
     async def disconnect(self, close_code):
         if hasattr(self, "username") and getattr(self, "user", None):

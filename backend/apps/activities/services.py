@@ -7,6 +7,7 @@ import asyncio
 from asgiref.sync import async_to_sync
 from typing import Optional, Any, List
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from collections import defaultdict
 from django.conf import settings
 from django.core.cache import cache
@@ -35,6 +36,7 @@ from apps.users.services import XPService, StreakService
 
 User = get_user_model()
 DEFAULT_AVATAR_URL = "/images/default-avatar.png"
+COMPETITION_TZ = ZoneInfo("America/Sao_Paulo")
 logger = logging.getLogger(__name__)
 
 from shared.prompt_manager import PromptManager
@@ -637,7 +639,7 @@ class RankingService:
         month: Optional[int] = None,
         all_time: bool = False,
     ) -> dict[str, int]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(COMPETITION_TZ)
         target_year = year if year is not None else now.year
         target_month = month if month is not None else now.month
         month_key = f"{target_year}-{target_month:02d}"
@@ -677,14 +679,19 @@ class RankingService:
             if r.score <= 0 or str(meta.get("status") or "").lower() == "pending":
                 continue
 
-            # Filtra por mês e ano se não for all_time
+            # Filtra por mês e ano no fuso America/Sao_Paulo se não for all_time
             if not all_time:
                 created_at = r.created_at
                 if created_at is not None:
                     if hasattr(created_at, "year") and hasattr(created_at, "month"):
+                        local_dt = (
+                            created_at.astimezone(COMPETITION_TZ)
+                            if getattr(created_at, "tzinfo", None) is not None
+                            else created_at
+                        )
                         if (
-                            created_at.year != target_year
-                            or created_at.month != target_month
+                            local_dt.year != target_year
+                            or local_dt.month != target_month
                         ):
                             continue
                     elif isinstance(created_at, str):
@@ -692,6 +699,8 @@ class RankingService:
                             dt = datetime.fromisoformat(
                                 created_at.replace("Z", "+00:00")
                             )
+                            if dt.tzinfo is not None:
+                                dt = dt.astimezone(COMPETITION_TZ)
                             if dt.year != target_year or dt.month != target_month:
                                 continue
                         except Exception:
@@ -716,7 +725,14 @@ class RankingService:
     ) -> list[dict]:
         from django.core.cache import cache
 
-        cache_key = f"ranking:students:{year or 'cur'}:{month or 'cur'}:{all_time}"
+        now_brt = datetime.now(COMPETITION_TZ)
+        eff_year = year if year is not None else now_brt.year
+        eff_month = month if month is not None else now_brt.month
+        cache_key = (
+            "ranking:students:all"
+            if all_time
+            else f"ranking:students:{eff_year}-{eff_month:02d}"
+        )
         try:
             cached = cache.get(cache_key)
             if cached is not None:
@@ -724,7 +740,7 @@ class RankingService:
         except Exception:
             pass
 
-        scores = cls._activity_scores(year=year, month=month, all_time=all_time)
+        scores = cls._activity_scores(year=eff_year, month=eff_month, all_time=all_time)
         all_users = User.objects.only(
             "username", "name", "role", "level", "profile", "streak_data", "email", "phone"
         )
@@ -954,7 +970,7 @@ class MonthlyCompetitionService:
 
     @classmethod
     def get_previous_month(cls) -> tuple[int, int]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(COMPETITION_TZ)
         if now.month == 1:
             return now.year - 1, 12
         return now.year, now.month - 1
@@ -985,7 +1001,7 @@ class MonthlyCompetitionService:
         """
         Retorna o histórico dos Top 3 vencedores dos últimos ciclos mensais.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(COMPETITION_TZ)
         cur_year, cur_month = now.year, now.month
         history = []
 
