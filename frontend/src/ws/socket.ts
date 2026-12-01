@@ -9,8 +9,6 @@ export class TatiWebSocket {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
-  private didOpenCurrent = false;
-  private useQueryAuthFallback = false;
   private config: WsConnectionConfig;
 
   constructor(config: WsConnectionConfig) {
@@ -33,24 +31,16 @@ export class TatiWebSocket {
     if (this.config.simulationId) {
       params.set('simulation_id', this.config.simulationId);
     }
-    if (this.useQueryAuthFallback) {
-      params.set('token', token);
-    }
     const qs = params.toString();
     const finalUrl = qs ? `${wsUrl}?${qs}` : wsUrl;
 
-    this.didOpenCurrent = false;
     try {
-      this.ws = this.useQueryAuthFallback
-        ? new WebSocket(finalUrl)
-        : new WebSocket(finalUrl, ['access_token', token]);
+      this.ws = new WebSocket(finalUrl, ['access_token', token]);
     } catch {
-      this.useQueryAuthFallback = !this.useQueryAuthFallback;
       return;
     }
 
     this.ws.onopen = () => {
-      this.didOpenCurrent = true;
       this.startPing();
       this.config.onOpen?.();
     };
@@ -65,13 +55,9 @@ export class TatiWebSocket {
     };
 
     this.ws.onclose = (event) => {
-      const openedBeforeClose = this.didOpenCurrent;
       this.stopPing();
       this.config.onClose?.();
       if (!this.destroyed && event.code !== 1000 && event.code !== 4001) {
-        if (!openedBeforeClose) {
-          this.useQueryAuthFallback = !this.useQueryAuthFallback;
-        }
         this.reconnectTimer = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
       }
     };

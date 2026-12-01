@@ -158,6 +158,7 @@ class RateLimitMiddleware:
                 "/api/v1/metrics",
             )
             or "/ws/" in path
+            or "/realtime/" in path
             or headers.get("Upgrade") == "websocket"
         ):
             return None

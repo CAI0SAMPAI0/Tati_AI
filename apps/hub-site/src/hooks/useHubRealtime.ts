@@ -6,49 +6,40 @@ import { clearCachedEntry } from '@/lib/cache';
 
 export const HUB_PAYMENT_STATUS_EVENT = 'hub:payment-status';
 
-let activeSharedSocket: WebSocket | null = null;
-let sharedSocketConnected = false;
+let sharedStreamActive = false;
 
 export function isSharedHubSocketConnected(): boolean {
-  return sharedSocketConnected && activeSharedSocket?.readyState === WebSocket.OPEN;
+  return sharedStreamActive;
 }
 
 /**
- * WebSocket único compartilhado para todo o Taty's Materials Hub.
- * Evita abrir múltiplas conexões por card e sincroniza em tempo real:
- * - Confirmações / recusas de pagamento (payment_status)
- * - Liberação instantânea de materiais (hub_access_granted)
- * - Atualizações do catálogo (hub_catalog_updated)
+ * Stream HTTP/2 SSE único compartilhado para todo o Taty's Materials Hub.
+ * Autentica exclusivamente via header `Authorization: Bearer <token>` (sem expor JWT na URL
+ * e sem bloqueio por Brave Shields / extensões em WebSockets de terceiros).
  */
 export function useHubRealtime() {
   const authStore = useAuthStore();
   const queryClient = useQueryClient();
 
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let abortController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectDelay = 3000;
   let mounted = true;
 
   function cleanup() {
-    sharedSocketConnected = false;
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
+    sharedStreamActive = false;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    if (activeSharedSocket) {
-      activeSharedSocket.onclose = null;
-      activeSharedSocket.onerror = null;
-      activeSharedSocket.onmessage = null;
+    if (abortController) {
+      const ctrl = abortController;
+      abortController = null;
       try {
-        activeSharedSocket.close();
+        ctrl.abort();
       } catch {
         // noop
       }
-      activeSharedSocket = null;
     }
   }
 
@@ -96,78 +87,92 @@ export function useHubRealtime() {
     }
   }
 
-  function connect() {
+  function parseFrame(frame: string) {
+    if (!frame) return;
+    const lines: string[] = [];
+    for (const ln of frame.split(/\r?\n/)) {
+      if (ln.startsWith('data:')) {
+        lines.push(ln.slice(5).trimStart());
+      }
+    }
+    if (!lines.length) return;
+    try {
+      handleIncoming(JSON.parse(lines.join('\n')));
+    } catch {
+      // noop
+    }
+  }
+
+  async function connect() {
     if (!mounted) return;
     const token = authStore.token;
     if (!token) {
       cleanup();
       return;
     }
+    if (abortController) return;
 
-    if (activeSharedSocket && activeSharedSocket.readyState <= WebSocket.OPEN) {
-      return;
-    }
-
+    const controller = new AbortController();
+    abortController = controller;
     const apiUrl = resolveApiUrl().replace(/\/+$/, '');
-    const wsBase = apiUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
-    const url = `${wsBase}/ws/notifications?token=${encodeURIComponent(token)}`;
 
     try {
-      const socket = new WebSocket(url);
-      activeSharedSocket = socket;
+      const res = await fetch(`${apiUrl}/realtime/stream`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
 
-      socket.onopen = () => {
-        if (!mounted) {
-          socket.close();
-          return;
-        }
-        sharedSocketConnected = true;
-        reconnectDelay = 3000;
-        heartbeatTimer = setInterval(() => {
-          if (socket.readyState === WebSocket.OPEN) {
-            try {
-              socket.send(JSON.stringify({ type: 'heartbeat' }));
-            } catch {
-              // noop
-            }
-          }
-        }, 45_000);
-      };
+      if (abortController !== controller) return;
 
-      socket.onmessage = (event) => {
-        if (!mounted || !event.data || event.data === 'pong') return;
-        try {
-          handleIncoming(JSON.parse(event.data));
-        } catch {
-          // ignora payload não-JSON
+      if (!res.ok || !res.body) {
+        abortController = null;
+        sharedStreamActive = false;
+        if (res.status !== 401 && res.status !== 403 && mounted && authStore.token) {
+          reconnectTimer = setTimeout(() => {
+            reconnectDelay = Math.min(reconnectDelay * 1.5, 30_000);
+            void connect();
+          }, reconnectDelay);
         }
-      };
+        return;
+      }
 
-      socket.onclose = () => {
-        sharedSocketConnected = false;
-        if (heartbeatTimer) {
-          clearInterval(heartbeatTimer);
-          heartbeatTimer = null;
-        }
-        if (activeSharedSocket === socket) {
-          activeSharedSocket = null;
-        }
-        if (!mounted || !authStore.token) return;
-        reconnectTimer = setTimeout(() => {
-          reconnectDelay = Math.min(reconnectDelay * 1.5, 30_000);
-          connect();
-        }, reconnectDelay);
-      };
+      sharedStreamActive = true;
+      reconnectDelay = 3000;
 
-      socket.onerror = () => {
-        try {
-          socket.close();
-        } catch {
-          // noop
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep = buffer.indexOf('\n\n');
+        while (sep !== -1) {
+          const chunk = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          parseFrame(chunk);
+          sep = buffer.indexOf('\n\n');
         }
-      };
+      }
     } catch {
-      // Ambiente sem suporte a WebSocket
+      // Reconexão silenciosa
+    } finally {
+      if (abortController === controller) {
+        abortController = null;
+        sharedStreamActive = false;
+        if (mounted && authStore.token) {
+          reconnectTimer = setTimeout(() => {
+            reconnectDelay = Math.min(reconnectDelay * 1.5, 30_000);
+            void connect();
+          }, reconnectDelay);
+        }
+      }
     }
   }
 
@@ -176,14 +181,14 @@ export function useHubRealtime() {
     (newToken, oldToken) => {
       if (newToken !== oldToken) {
         cleanup();
-        if (newToken) connect();
+        if (newToken) void connect();
       }
     },
   );
 
   onMounted(() => {
     mounted = true;
-    if (authStore.token) connect();
+    if (authStore.token) void connect();
   });
 
   onUnmounted(() => {

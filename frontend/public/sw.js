@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tati-ai-v2.5.0';
+const CACHE_NAME = 'tati-ai-v2.5.1';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192x192.png', '/icons/icon-512x512.png', '/icons/badge-96x96.png'];
 
 self.addEventListener('install', (event) => {
@@ -78,6 +78,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/activities') ||
     url.pathname.startsWith('/dashboard') ||
     url.pathname.startsWith('/notifications') ||
+    url.pathname.startsWith('/realtime') ||
     url.pathname.startsWith('/speech') ||
     url.pathname.startsWith('/simulation') ||
     url.pathname.startsWith('/exams') ||

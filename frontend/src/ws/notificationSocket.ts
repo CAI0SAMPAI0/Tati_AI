@@ -1,4 +1,4 @@
-import { API_BASE, WS_BASE } from '../api/client';
+import { API_BASE } from '../api/client';
 
 export interface NotificationMessage {
   type: string;
@@ -7,23 +7,26 @@ export interface NotificationMessage {
 
 const BASE_RECONNECT_DELAY_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 30000;
-const MAX_CONSECUTIVE_FAILURES = 6;
-const PING_INTERVAL_MS = 25000;
-const VISIBILITY_RESUME_DEBOUNCE_MS = 450;
-const IS_DEBUG = false;
+const VISIBILITY_RESUME_DEBOUNCE_MS = 350;
 
+/**
+ * Cliente de eventos em tempo real via HTTP/2 Server-Sent Events (fetch stream)
+ * autenticado exclusivamente pelo header `Authorization: Bearer <token>`:
+ * - Nunca expõe JWT em URLs ou logs;
+ * - Não dispara alertas de `WebSocket connection failed` em navegadores com Brave Shields / uBlock / firewalls;
+ * - Mantém a mesma interface pública (`NotificationWebSocket`) usada por toda a aplicação.
+ */
 export class NotificationWebSocket {
-  private socket: WebSocket | null = null;
+  private abortController: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
-  private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempts = 0;
   private shouldReconnect = false;
-  private didOpenCurrent = false;
-  // Prefere query string (?token=...) por padrão: evita bloqueios de antivírus/firewalls em headers Sec-WebSocket-Protocol longos
-  private useSubprotocolFallback = false;
+  private streamConnected = false;
+  private streamConnecting = false;
   private attemptedTokenRefresh = false;
   private isRefreshingToken = false;
+  private lastHttpHeartbeatAt = 0;
   private beforeUnloadHandler: (() => void) | null = null;
   private onlineHandler: (() => void) | null = null;
   private visibilityHandler: (() => void) | null = null;
@@ -34,54 +37,11 @@ export class NotificationWebSocket {
   ) {}
 
   isConnectingOrOpen(): boolean {
-    return (
-      this.socket?.readyState === WebSocket.OPEN ||
-      this.socket?.readyState === WebSocket.CONNECTING
-    );
+    return this.streamConnected || this.streamConnecting;
   }
 
   isOpen(): boolean {
-    return this.socket?.readyState === WebSocket.OPEN;
-  }
-
-  private detachAndCloseSocket(target: WebSocket | null, reason = 'Client closed'): void {
-    if (!target) return;
-    target.onopen = null;
-    target.onmessage = null;
-    target.onerror = null;
-    target.onclose = null;
-
-    if (target.readyState === WebSocket.OPEN) {
-      try {
-        target.close(1000, reason);
-      } catch {}
-    } else if (target.readyState === WebSocket.CONNECTING) {
-      // Nunca chama .close() diretamente em CONNECTING (evita o alerta nativo do Chrome no console);
-      // aguarda abrir silenciosamente e fecha imediatamente com código 1000.
-      target.onopen = () => {
-        try {
-          target.close(1000, reason);
-        } catch {}
-      };
-    }
-  }
-
-  private startPing(): void {
-    this.stopPing();
-    this.pingTimer = setInterval(() => {
-      if (this.socket?.readyState === WebSocket.OPEN) {
-        try {
-          this.socket.send(JSON.stringify({ type: 'ping', client_time: Date.now() }));
-        } catch {}
-      }
-    }, PING_INTERVAL_MS);
-  }
-
-  private stopPing(): void {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
+    return this.streamConnected;
   }
 
   private clearTimers(): void {
@@ -92,6 +52,18 @@ export class NotificationWebSocket {
     if (this.resumeTimer) {
       clearTimeout(this.resumeTimer);
       this.resumeTimer = null;
+    }
+  }
+
+  private abortCurrentStream(): void {
+    this.streamConnected = false;
+    this.streamConnecting = false;
+    if (this.abortController) {
+      const ctrl = this.abortController;
+      this.abortController = null;
+      try {
+        ctrl.abort();
+      } catch {}
     }
   }
 
@@ -122,10 +94,10 @@ export class NotificationWebSocket {
     }, VISIBILITY_RESUME_DEBOUNCE_MS);
   }
 
-  private async tryRefreshTokenAndReconnect(): Promise<void> {
-    if (this.isRefreshingToken || typeof window === 'undefined') return;
+  private async tryRefreshTokenAndReconnect(): Promise<boolean> {
+    if (this.isRefreshingToken || typeof window === 'undefined') return false;
     const refreshToken = localStorage.getItem('refresh_token');
-    if (!refreshToken) return;
+    if (!refreshToken) return false;
 
     this.isRefreshingToken = true;
     this.attemptedTokenRefresh = true;
@@ -136,7 +108,7 @@ export class NotificationWebSocket {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const data = await res.json();
       if (data?.access_token) {
         localStorage.setItem('token', data.access_token);
@@ -146,9 +118,11 @@ export class NotificationWebSocket {
             detail: { token: data.access_token },
           })
         );
+        return true;
       }
+      return false;
     } catch {
-      // Silencioso; o usuário continuará com fallback HTTP se offline
+      return false;
     } finally {
       this.isRefreshingToken = false;
     }
@@ -161,6 +135,7 @@ export class NotificationWebSocket {
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.shouldReconnect = true;
+      this.registerLifecycleListeners();
       return;
     }
 
@@ -169,86 +144,109 @@ export class NotificationWebSocket {
       return;
     }
 
-    // Se a aba está oculta em segundo plano, aguarda ficar visível para abrir o socket
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      this.shouldReconnect = true;
-      this.registerLifecycleListeners();
-      return;
-    }
-
-    const base = WS_BASE.replace(/\/+$/, '');
-    const url = this.useSubprotocolFallback
-      ? `${base}/notifications/ws/`
-      : `${base}/notifications/ws/?token=${encodeURIComponent(token)}`;
-
     this.shouldReconnect = true;
-    this.didOpenCurrent = false;
     this.registerLifecycleListeners();
+    void this.openStream(token);
+  }
+
+  private async openStream(token: string): Promise<void> {
+    this.abortCurrentStream();
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.streamConnecting = true;
+
+    const apiBase = API_BASE.replace(/\/+$/, '');
+    const streamUrl = `${apiBase}/realtime/stream`;
 
     try {
-      const socket = this.useSubprotocolFallback
-        ? new WebSocket(url, ['access_token', token])
-        : new WebSocket(url);
-      this.socket = socket;
+      const response = await fetch(streamUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
 
-      socket.onopen = () => {
-        if (this.socket !== socket) {
-          this.detachAndCloseSocket(socket, 'Stale socket');
-          return;
+      if (this.abortController !== controller) {
+        return;
+      }
+
+      if (response.status === 401) {
+        this.streamConnecting = false;
+        this.abortController = null;
+        if (this.shouldReconnect && !this.attemptedTokenRefresh) {
+          await this.tryRefreshTokenAndReconnect();
         }
-        this.didOpenCurrent = true;
-        this.reconnectAttempts = 0;
-        this.attemptedTokenRefresh = false;
-        this.startPing();
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('tati_ws_connected'));
+        return;
+      }
+
+      if (response.status === 403 || !response.ok || !response.body) {
+        this.streamConnecting = false;
+        this.abortController = null;
+        if (response.status !== 403) {
+          this.scheduleReconnect();
         }
-        if (IS_DEBUG) console.debug('[NotificationWS] Conectado.');
-      };
+        return;
+      }
 
-      socket.onmessage = (event: MessageEvent) => {
-        try {
-          const message: NotificationMessage = JSON.parse(event.data);
-          this.onMessage(message);
-        } catch {
-          // Silencioso em caso de erro de parse
+      this.streamConnecting = false;
+      this.streamConnected = true;
+      this.reconnectAttempts = 0;
+      this.attemptedTokenRefresh = false;
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tati_ws_connected'));
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf('\n\n');
+        while (boundary !== -1) {
+          const rawEvent = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          this.processSseFrame(rawEvent);
+          boundary = buffer.indexOf('\n\n');
         }
-      };
-
-      socket.onerror = () => {
-        // Tratado em onclose
-      };
-
-      socket.onclose = (event) => {
-        const openedBeforeClose = this.didOpenCurrent;
-        if (this.socket === socket) {
-          this.socket = null;
-          this.stopPing();
-        }
-
-        if (event.code === 4001 && this.shouldReconnect && !this.attemptedTokenRefresh) {
-          void this.tryRefreshTokenAndReconnect();
-          return;
-        }
-
-        if (
-          event.code === 1000 ||
-          event.code === 4001 ||
-          event.code === 4003 ||
-          !this.shouldReconnect
-        ) {
-          return;
-        }
-
-        if (!openedBeforeClose) {
-          this.useSubprotocolFallback = !this.useSubprotocolFallback;
-        }
-
-        this.scheduleReconnect();
-      };
+      }
     } catch {
-      this.useSubprotocolFallback = !this.useSubprotocolFallback;
-      this.scheduleReconnect();
+      // Abort intencional ou oscilação de rede — reconecta silenciosamente sem poluir o console
+    } finally {
+      if (this.abortController === controller) {
+        this.abortController = null;
+        this.streamConnecting = false;
+        this.streamConnected = false;
+        if (this.shouldReconnect) {
+          this.scheduleReconnect();
+        }
+      }
+    }
+  }
+
+  private processSseFrame(frame: string): void {
+    if (!frame) return;
+    const dataLines: string[] = [];
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return;
+    try {
+      const parsed = JSON.parse(dataLines.join('\n')) as NotificationMessage;
+      if (parsed && parsed.type) {
+        this.onMessage(parsed);
+      }
+    } catch {
+      // ignora linhas malformadas
     }
   }
 
@@ -256,13 +254,8 @@ export class NotificationWebSocket {
     if (typeof window === 'undefined' || this.beforeUnloadHandler) return;
 
     this.beforeUnloadHandler = () => {
-      this.stopPing();
       this.clearTimers();
-      if (this.socket) {
-        const s = this.socket;
-        this.socket = null;
-        this.detachAndCloseSocket(s, 'Page unloaded');
-      }
+      this.abortCurrentStream();
     };
     this.onlineHandler = () => {
       this.scheduleDebouncedResume();
@@ -285,15 +278,11 @@ export class NotificationWebSocket {
   private scheduleReconnect(): void {
     if (!this.shouldReconnect || this.reconnectTimer) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (this.reconnectAttempts >= MAX_CONSECUTIVE_FAILURES) {
-      // Pausa tentativas automáticas até próxima interação de visibilidade/rede; fallback HTTP mantém presença ativa
-      return;
-    }
 
     const jitter = Math.floor(Math.random() * 600);
     const delay =
       Math.min(
-        BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
+        BASE_RECONNECT_DELAY_MS * Math.pow(2, Math.min(this.reconnectAttempts, 5)),
         MAX_RECONNECT_DELAY_MS
       ) + jitter;
     this.reconnectAttempts += 1;
@@ -305,16 +294,59 @@ export class NotificationWebSocket {
   }
 
   send(data: any): boolean {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      try {
-        const payload = typeof data === 'string' ? data : JSON.stringify(data);
-        this.socket.send(payload);
-        return true;
-      } catch {
-        return false;
-      }
+    if (!this.streamConnected) {
+      return false;
     }
-    return false;
+
+    const msgType = typeof data === 'object' && data ? data.type : '';
+    if (msgType === 'request_presence_sync') {
+      void this.fetchPresenceSync();
+      return true;
+    }
+
+    if (msgType === 'heartbeat' || msgType === 'ping') {
+      const now = Date.now();
+      // O loop SSE no servidor já renova a presença a cada 20s; envia POST apenas em atividade explícita espaçada
+      if (now - this.lastHttpHeartbeatAt >= 45_000) {
+        this.lastHttpHeartbeatAt = now;
+        const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+        if (token) {
+          const apiBase = API_BASE.replace(/\/+$/, '');
+          fetch(`${apiBase}/auth/heartbeat`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: '{}',
+          }).catch(() => {});
+        }
+      }
+      return true;
+    }
+
+    return true;
+  }
+
+  private async fetchPresenceSync(): Promise<void> {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (!token) return;
+    try {
+      const apiBase = API_BASE.replace(/\/+$/, '');
+      const res = await fetch(`${apiBase}/realtime/presence-sync`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json?.online_users)) {
+        this.onMessage({
+          type: 'presence_sync',
+          data: { online_users: json.online_users },
+        });
+      }
+    } catch {}
   }
 
   reconnectWithFreshToken(): void {
@@ -323,19 +355,14 @@ export class NotificationWebSocket {
     this.clearTimers();
     this.reconnectAttempts = 0;
     this.shouldReconnect = true;
-    if (this.socket) {
-      const stale = this.socket;
-      this.socket = null;
-      this.stopPing();
-      this.detachAndCloseSocket(stale, 'Token refreshed');
-    }
+    this.abortCurrentStream();
     this.connect();
   }
 
   disconnect(): void {
     this.shouldReconnect = false;
-    this.stopPing();
     this.clearTimers();
+    this.abortCurrentStream();
 
     if (typeof window !== 'undefined') {
       if (this.beforeUnloadHandler) {
@@ -354,12 +381,6 @@ export class NotificationWebSocket {
         document.removeEventListener('visibilitychange', this.visibilityHandler);
         this.visibilityHandler = null;
       }
-    }
-
-    if (this.socket) {
-      const socket = this.socket;
-      this.socket = null;
-      this.detachAndCloseSocket(socket, 'Client disconnected');
     }
   }
 }

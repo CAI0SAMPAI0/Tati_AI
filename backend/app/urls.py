@@ -5,6 +5,10 @@ from django.urls import include, path, re_path
 from django.views.static import serve
 
 from app.api import api
+from apps.notifications.realtime_sse import (
+    realtime_presence_sync_view,
+    realtime_sse_stream_view,
+)
 
 
 import json
@@ -55,6 +59,13 @@ urlpatterns = [
     # Servir arquivos estáticos (CSS, JS, Imagens do Admin) e de Mídia
     re_path(r"^static/(?P<path>.*)$", serve, {"document_root": settings.STATIC_ROOT}),
     re_path(r"^media/(?P<path>.*)$", protected_media_serve, {"document_root": settings.MEDIA_ROOT}),
+    # Stream de eventos em tempo real via HTTP/2 SSE (Authorization: Bearer, sem token na URL e imune a bloqueio de WS)
+    path("api/v1/realtime/stream", realtime_sse_stream_view),
+    path("api/realtime/stream", realtime_sse_stream_view),
+    path("realtime/stream", realtime_sse_stream_view),
+    path("api/v1/realtime/presence-sync", realtime_presence_sync_view),
+    path("api/realtime/presence-sync", realtime_presence_sync_view),
+    path("realtime/presence-sync", realtime_presence_sync_view),
     # NinjaAPI Router montado tanto em /api/v1/, /api/ e na raiz para compatibilidade total com todos os apps e frontends
     path("api/v1/", api.urls),
     path("api/", api.urls),

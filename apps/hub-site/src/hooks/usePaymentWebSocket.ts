@@ -1,4 +1,4 @@
-import { ref, onMounted, onUnmounted, watch, type Ref } from 'vue';
+import { onMounted, onUnmounted, watch, type Ref } from 'vue';
 import { getStoredSession } from '@tati/hub-core';
 import { resolveApiUrl } from '@/lib/catalog';
 import {
@@ -23,8 +23,7 @@ export interface UsePaymentWebSocketOptions {
 }
 
 export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
-  const socketRef = ref<WebSocket | null>(null);
-  let pingInterval: ReturnType<typeof setInterval> | null = null;
+  let fallbackAbort: AbortController | null = null;
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   let isComponentMounted = true;
 
@@ -48,22 +47,20 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
     if (typeof window !== 'undefined') {
       window.removeEventListener(HUB_PAYMENT_STATUS_EVENT, onSharedEvent);
     }
-    if (pingInterval) {
-      clearInterval(pingInterval);
-      pingInterval = null;
-    }
     if (reconnectTimeout) {
       clearTimeout(reconnectTimeout);
       reconnectTimeout = null;
     }
-    if (socketRef.value) {
-      socketRef.value.onclose = null;
-      socketRef.value.close();
-      socketRef.value = null;
+    if (fallbackAbort) {
+      const ctrl = fallbackAbort;
+      fallbackAbort = null;
+      try {
+        ctrl.abort();
+      } catch {}
     }
   }
 
-  function connect() {
+  async function connect() {
     const isEnabled =
       typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
     if (!isComponentMounted || !isEnabled) return;
@@ -72,66 +69,77 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
       window.addEventListener(HUB_PAYMENT_STATUS_EVENT, onSharedEvent);
     }
 
-    // Reutiliza o WebSocket único compartilhado do Hub se já estiver ativo
-    if (isSharedHubSocketConnected()) return;
+    if (isSharedHubSocketConnected() || fallbackAbort) return;
 
     const session = getStoredSession();
     if (!session?.token) return;
 
+    const controller = new AbortController();
+    fallbackAbort = controller;
     const apiUrl = resolveApiUrl().replace(/\/+$/, '');
-    const wsBase = apiUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
-    const url = `${wsBase}/ws/notifications?token=${encodeURIComponent(session.token)}`;
 
     try {
-      const socket = new WebSocket(url);
-      socketRef.value = socket;
+      const res = await fetch(`${apiUrl}/realtime/stream`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+          Accept: 'text/event-stream',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
 
-      socket.onopen = () => {
-        if (!isComponentMounted) return;
-        pingInterval = setInterval(() => {
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'ping' }));
+      if (!res.ok || !res.body) return;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep = buffer.indexOf('\n\n');
+        while (sep !== -1) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          const dataLines = frame
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trimStart());
+          if (dataLines.length) {
+            try {
+              const parsed = JSON.parse(dataLines.join('\n'));
+              const payload =
+                parsed?.data && typeof parsed.data === 'object'
+                  ? { ...parsed.data, type: parsed.data.type || parsed.type }
+                  : parsed;
+              dispatchStatus(payload as PaymentStatusMessage);
+            } catch {}
           }
-        }, 30_000);
-      };
-
-      socket.onmessage = (event) => {
-        if (!isComponentMounted || event.data === 'pong') return;
-        try {
-          const parsed = JSON.parse(event.data);
-          const payload =
-            parsed?.data && typeof parsed.data === 'object'
-              ? { ...parsed.data, type: parsed.data.type || parsed.type }
-              : parsed;
-          dispatchStatus(payload as PaymentStatusMessage);
-        } catch {
-          // mensagem não-JSON ignorada
+          sep = buffer.indexOf('\n\n');
         }
-      };
-
-      socket.onclose = () => {
-        if (!isComponentMounted) return;
-        if (pingInterval) {
-          clearInterval(pingInterval);
-          pingInterval = null;
-        }
-        reconnectTimeout = setTimeout(() => {
-          if (isComponentMounted) connect();
-        }, 5_000);
-      };
-
-      socket.onerror = () => {
-        socket.close();
-      };
+      }
     } catch {
-      // Ignora erro em ambientes sem suporte
+      // Silencioso; CheckoutFlow também mantém polling HTTP de segurança
+    } finally {
+      if (fallbackAbort === controller) {
+        fallbackAbort = null;
+        const stillEnabled =
+          typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
+        if (isComponentMounted && stillEnabled && !isSharedHubSocketConnected()) {
+          reconnectTimeout = setTimeout(() => {
+            if (isComponentMounted) void connect();
+          }, 4000);
+        }
+      }
     }
   }
 
   if (typeof options.enabled === 'object') {
     watch(options.enabled, (newVal) => {
       if (newVal) {
-        connect();
+        void connect();
       } else {
         cleanup();
       }
@@ -142,7 +150,7 @@ export function usePaymentWebSocket(options: UsePaymentWebSocketOptions = {}) {
     isComponentMounted = true;
     const isEnabled =
       typeof options.enabled === 'object' ? options.enabled.value : (options.enabled ?? true);
-    if (isEnabled) connect();
+    if (isEnabled) void connect();
   });
 
   onUnmounted(() => {
