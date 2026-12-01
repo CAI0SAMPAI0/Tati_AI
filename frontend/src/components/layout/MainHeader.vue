@@ -119,17 +119,6 @@ const avatarUrl = computed(() => {
       <!-- Notifications Dropdown -->
       <NotificationsDropdown />
 
-      <!-- Theme Switch -->
-      <button
-        type="button"
-        @click="themeStore.toggleTheme"
-        class="p-2 rounded-xl text-text-muted hover:text-text hover:bg-surface-hover transition-colors cursor-pointer"
-        :title="themeStore.isDark ? 'Tema claro' : 'Tema escuro'"
-      >
-        <Sun v-if="themeStore.isDark" class="w-4 h-4 text-yellow-400" />
-        <Moon v-else class="w-4 h-4 text-text-muted" />
-      </button>
-
       <!-- Profile Avatar link -->
       <router-link
         to="/profile"
