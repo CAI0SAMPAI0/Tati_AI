@@ -1137,7 +1137,7 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <!-- Card 1: O DESAFIO CONTINUA / CICLO CONCLUÃDO -->
+        <!-- Card 1: O DESAFIO CONTINUA / CICLO CONCLUÍDO -->
         <section
           class="relative overflow-hidden rounded-2xl border border-primary/25 dark:border-[#c4a0ee]/25 bg-gradient-to-br from-primary/15 via-primary/5 to-surface dark:from-[#30243d] dark:via-[#231b2e] dark:to-[#1c1824] p-5 shadow-sm"
         >
