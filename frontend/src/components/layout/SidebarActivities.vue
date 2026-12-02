@@ -1,20 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import {
-  BookOpen,
-  GraduationCap,
-  History,
-  TrendingUp,
-  Goal,
-  Trophy,
-  BarChart2,
-  Zap,
-  X,
-  MessageSquare,
-} from 'lucide-vue-next';
+import { X } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
 import { canAccessExams } from '@/utils';
+import ActivitiesBookIcon from '@/components/icons/ActivitiesBookIcon.vue';
+import ExamIcon from '@/components/icons/ExamIcon.vue';
+import HistoryClockIcon from '@/components/icons/HistoryClockIcon.vue';
+import HubSparkIcon from '@/components/icons/HubSparkIcon.vue';
+import ProgressChartIcon from '@/components/icons/ProgressChartIcon.vue';
+import GoalsTargetIcon from '@/components/icons/GoalsTargetIcon.vue';
+import AchievementMedalIcon from '@/components/icons/AchievementMedalIcon.vue';
+import CompetitionTrophyIcon from '@/components/icons/CompetitionTrophyIcon.vue';
+import ChatBubbleIcon from '@/components/icons/ChatBubbleIcon.vue';
 
 defineProps<{
   isOpen: boolean;
@@ -36,14 +34,14 @@ function handleItemClick() {
 }
 
 const navItems = computed(() => [
-  { path: '/activities', icon: BookOpen, label: 'Activities' },
-  ...(showExams.value ? [{ path: '/exams', icon: GraduationCap, label: 'Exams' }] : []),
-  { path: '/history', icon: History, label: 'History' },
-  { path: '/activities/hub', icon: Zap, label: 'Hub' },
-  { path: '/progress', icon: TrendingUp, label: 'Progress' },
-  { path: '/goals', icon: Goal, label: 'Goals' },
-  { path: '/achievements', icon: Trophy, label: 'Achievements' },
-  { path: '/competitions', icon: BarChart2, label: 'Competitions' },
+  { path: '/activities', icon: ActivitiesBookIcon, label: 'Activities' },
+  ...(showExams.value ? [{ path: '/exams', icon: ExamIcon, label: 'Exams' }] : []),
+  { path: '/history', icon: HistoryClockIcon, label: 'History' },
+  { path: '/activities/hub', icon: HubSparkIcon, label: 'Hub' },
+  { path: '/progress', icon: ProgressChartIcon, label: 'Progress' },
+  { path: '/goals', icon: GoalsTargetIcon, label: 'Goals' },
+  { path: '/achievements', icon: AchievementMedalIcon, label: 'Achievements' },
+  { path: '/competitions', icon: CompetitionTrophyIcon, label: 'Competitions' },
 ]);
 
 function isItemActive(path: string) {
@@ -119,7 +117,7 @@ function isItemActive(path: string) {
           @click="handleItemClick"
           class="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-bold text-primary bg-primary/10 hover:bg-primary/20 transition-all"
         >
-          <MessageSquare class="w-5 h-5" />
+          <ChatBubbleIcon class="w-5 h-5" />
           <span>Back to chat</span>
         </router-link>
       </div>

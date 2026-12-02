@@ -82,9 +82,11 @@ async function handleSubmit() {
   <Teleport to="body">
     <div
       v-if="isOpen"
-      class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      class="fixed inset-0 z-[99999] flex items-center justify-center p-4 animate-in fade-in duration-200"
       @click="emit('close')"
     >
+      <div class="fixed inset-0 bg-black/75 dark:bg-black/85 pointer-events-none" />
+      
       <div
         class="relative w-full max-w-md bg-surface border border-border rounded-3xl shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-200"
         @click.stop

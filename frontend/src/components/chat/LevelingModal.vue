@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { ClipboardCheck, X, MessageSquare, Mic, Sparkles } from 'lucide-vue-next';
+import { ClipboardCheck, X, MessageSquare, Mic } from 'lucide-vue-next';
 
 const props = defineProps<{
   isOpen: boolean;
@@ -31,9 +31,11 @@ function handleConfirm() {
 <template>
   <div
     v-if="isOpen"
-    class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    class="fixed inset-0 z-[99999] flex items-center justify-center p-4 animate-in fade-in duration-200"
     @click="emit('close')"
   >
+    <div class="fixed inset-0 bg-black/75 dark:bg-black/85 pointer-events-none" />
+    
     <div
       class="relative w-full max-w-xl bg-surface border border-border/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] mx-auto animate-in zoom-in-95 duration-200"
       @click.stop

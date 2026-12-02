@@ -37,7 +37,7 @@ def get_brevo_api_key() -> Optional[str]:
 _CACHED_BREVO_VERIFIED_SENDER: Optional[str] = None
 
 
-def get_verified_sender_email() -> str:
+def get_verified_sender_email() -> str | None:
     # Brevo exige que o remetente seja um e-mail verificado e ativo na conta Brevo
     global _CACHED_BREVO_VERIFIED_SENDER
     if _CACHED_BREVO_VERIFIED_SENDER:
@@ -1536,10 +1536,11 @@ class NotificationSchedulerService:
         wa_sent = False
         if student_phone and allow_wa:
             wa_msg = (
-                f"Hello {first_name}! Don't break your streak.\n\n"
-                f"You are on a {streak_val}-day study streak with Teacher Tati. "
-                f"Practice 5 minutes today to keep your streak alive!\n\n"
-                f"Practice now: https://tati-ai.vercel.app/activities"
+                f"Hi, {first_name},\n\n"
+                f"I noticed you haven't practiced yet today. Is everything okay?\n\n"
+                f"You are currently on a *{streak_val}-day study streak* on Taty's Hub. "
+                f"Practice for just 5 minutes today to keep your streak alive!\n\n"
+                f"Practice now: https://tati-ai.vercel.app/"
             )
             wa_sent = WahaWhatsAppService.send_message(
                 phone_number=student_phone,

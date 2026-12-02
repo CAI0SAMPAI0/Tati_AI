@@ -2414,9 +2414,9 @@ class DashboardService:
 
         first_name = (u.name or u.username or "Student").strip().split()[0].capitalize()
         test_msg = (
-            f"👋 *Teacher Tatiana*\n\n"
+            f"*Teacher Tatiana*\n\n"
             f"Hello *{first_name}*! This is a test notification from Teacher Tati.\n\n"
-            f"Your WhatsApp notifications are connected and working! 🚀\n\n"
+            f"Your WhatsApp notifications are connected and working!\n\n"
             f"Practice now: https://tati-ai.vercel.app/chat"
         )
         sent = WahaWhatsAppService.send_message(
