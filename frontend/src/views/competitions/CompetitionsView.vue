@@ -1115,8 +1115,8 @@ onUnmounted(() => {
               >
                 {{
                   selectedCycle === 'current'
-                    ? `Official leaderboard in real-time Â· ${rankedParticipants.length} ${rankedParticipants.length === 1 ? 'participant listed' : 'participants listed'}`
-                    : `Consolidated official results Â· ${previousMonthLabel}`
+                    ? `Official leaderboard in real-time · ${rankedParticipants.length} ${rankedParticipants.length === 1 ? 'participant listed' : 'participants listed'}`
+                    : `Consolidated official results · ${previousMonthLabel}`
                 }}
               </div>
             </template>
