@@ -134,7 +134,7 @@ const prevYear = computed(() => (currentMonth.value === 1 ? currentYear.value - 
 const prevMonth = computed(() => (currentMonth.value === 1 ? 12 : currentMonth.value - 1));
 
 function formatCycleMonth(year: number, month: number): string {
-  return new Intl.DateTimeFormat('pt-BR', {
+  return new Intl.DateTimeFormat('en-US', {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
@@ -190,7 +190,7 @@ function markAvatarBroken(username: string) {
 }
 
 function formatPoints(value: number): string {
-  return Math.max(0, Math.round(value || 0)).toLocaleString('pt-BR');
+  return Math.max(0, Math.round(value || 0)).toLocaleString('en-US');
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -323,23 +323,38 @@ const userCefrLevel = computed(() => {
   return (CEFR_LEVELS as readonly string[]).includes(raw) ? raw : 'A1';
 });
 
+function formatOrdinal(rank: number): string {
+  const mod100 = rank % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${rank}th`;
+  switch (rank % 10) {
+    case 1:
+      return `${rank}st`;
+    case 2:
+      return `${rank}nd`;
+    case 3:
+      return `${rank}rd`;
+    default:
+      return `${rank}th`;
+  }
+}
+
 const myRankDisplay = computed(() => {
   if (myEntryInScope.value) {
-    return `${myEntryInScope.value.rank}º`;
+    return formatOrdinal(myEntryInScope.value.rank);
   }
   if (rankingMode.value === 'global' && positionInfo.value && positionInfo.value.position > 0 && myCyclePoints.value > 0) {
-    return `${positionInfo.value.position}º`;
+    return formatOrdinal(positionInfo.value.position);
   }
   return '-';
 });
 
 const myRankBadge = computed(() => {
-  if (isStaffAccount.value) return 'Equipe';
+  if (isStaffAccount.value) return 'Staff';
   const rank = myEntryInScope.value?.rank;
   if (rank === 1) return 'Top 1';
-  if (rank && rank <= 3) return 'Pódio';
+  if (rank && rank <= 3) return 'Podium';
   if (rank && rank <= 10) return 'Top 10';
-  return `Nível ${userCefrLevel.value}`;
+  return `Level ${userCefrLevel.value}`;
 });
 
 const myRankSubtitle = computed(() => {
@@ -583,7 +598,7 @@ onUnmounted(() => {
     >
       <!-- COLUNA PRINCIPAL (Scroll independente no desktop) -->
       <section
-        aria-label="Ranking de competições"
+        aria-label="Competitions leaderboard"
         class="min-w-0 py-6 md:py-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pr-2 space-y-7"
       >
         <!-- Cabeçalho da Página -->
@@ -691,7 +706,7 @@ onUnmounted(() => {
         <!-- Barra de Abas (Ciclo + Escopo Global / Por nível) -->
         <div>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div role="tablist" aria-label="Ciclo da competição" class="flex items-center gap-5 sm:gap-6">
+            <div role="tablist" aria-label="Competition cycle" class="flex items-center gap-5 sm:gap-6">
               <button
                 type="button"
                 role="tab"
@@ -726,7 +741,7 @@ onUnmounted(() => {
 
             <div
               role="group"
-              aria-label="Filtro de escopo"
+              aria-label="Scope filter"
               class="inline-flex rounded-xl border border-border dark:border-white/[0.08] bg-bg-secondary dark:bg-[#18161e] p-1"
             >
               <button
@@ -798,7 +813,7 @@ onUnmounted(() => {
               <span class="text-xs font-semibold text-text-muted dark:text-[#b5a9c1]">
                 Select the level to filter the ranking:
               </span>
-              <div role="group" aria-label="Níveis CEFR" class="flex flex-wrap gap-1.5">
+              <div role="group" aria-label="CEFR levels" class="flex flex-wrap gap-1.5">
                 <button
                   v-for="lvl in CEFR_LEVELS"
                   :key="lvl"
@@ -942,7 +957,7 @@ onUnmounted(() => {
                       v-if="isMe(p)"
                       class="mt-0.5 rounded-full bg-primary/15 dark:bg-[#c8a7f2]/15 px-2 py-0.5 text-[10px] font-bold text-primary dark:text-[#d6b9fa]"
                     >
-                      Você
+                      You
                     </span>
                     <p
                       class="mb-3.5 mt-1 text-xs sm:text-sm font-bold tabular-nums"
@@ -1075,7 +1090,7 @@ onUnmounted(() => {
                         v-if="isMe(s)"
                         class="shrink-0 rounded-full bg-primary/15 dark:bg-[#c8a7f2]/15 px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-primary dark:text-[#c8a7f2]"
                       >
-                        Você
+                        You
                       </span>
                     </div>
                   </div>
@@ -1115,7 +1130,7 @@ onUnmounted(() => {
 
       <!-- COLUNA LATERAL (Scroll independente no desktop / Empilhada lá embaixo e separada no celular) -->
       <aside
-        aria-label="Progresso do ciclo e regras de pontuação"
+        aria-label="Cycle progress and scoring rules"
         class="pr-0 lg:pr-4 mt-6 border-t border-border dark:border-white/[0.08] pt-7 pb-10 lg:mt-0 lg:border-t-0 lg:pt-8 lg:pb-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pl-1 lg:-ml-3 space-y-5"
       >
         <!-- Cabeçalho divisório visível apenas no mobile/tablet para deixar a seção bem separada lá embaixo -->
@@ -1290,7 +1305,7 @@ onUnmounted(() => {
 
             <button
               type="button"
-              aria-label="Fechar regras"
+              aria-label="Close rules"
               class="flex w-10 h-10 items-center justify-center rounded-xl text-text-muted hover:bg-surface-hover dark:hover:bg-white/10 hover:text-text transition-colors cursor-pointer"
               @click="isRulesOpen = false"
             >
