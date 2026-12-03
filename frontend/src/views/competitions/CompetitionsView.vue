@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChevronRight, RotateCcw, X } from 'lucide-vue-next';
@@ -116,7 +116,7 @@ function getBrazilCalendarNow(): BrazilCalendarNow {
       return { year, month, day };
     }
   } catch {
-    // Fallback para o relÃ³gio local se o navegador nÃ£o suportar timeZone
+    // Fallback para o relógio local se o navegador não suportar timeZone
   }
   const fallback = new Date();
   return {
@@ -224,7 +224,7 @@ function normalizeEntryList(raw: unknown): RankingEntry[] {
   return source.map(normalizeEntry).filter((item): item is RankingEntry => item !== null);
 }
 
-// Consolida todos os alunos ativos do ciclo combinando a ordem oficial do top15 com os demais nÃ­veis
+// Consolida todos os alunos ativos do ciclo combinando a ordem oficial do top15 com os demais níveis
 const allGlobalEntries = computed<RankingEntry[]>(() => {
   const seen = new Set<string>();
   const ordered: RankingEntry[] = [];
@@ -325,10 +325,10 @@ const userCefrLevel = computed(() => {
 
 const myRankDisplay = computed(() => {
   if (myEntryInScope.value) {
-    return `${myEntryInScope.value.rank}Âº`;
+    return `${myEntryInScope.value.rank}º`;
   }
   if (rankingMode.value === 'global' && positionInfo.value && positionInfo.value.position > 0 && myCyclePoints.value > 0) {
-    return `${positionInfo.value.position}Âº`;
+    return `${positionInfo.value.position}º`;
   }
   return '-';
 });
@@ -337,9 +337,9 @@ const myRankBadge = computed(() => {
   if (isStaffAccount.value) return 'Equipe';
   const rank = myEntryInScope.value?.rank;
   if (rank === 1) return 'Top 1';
-  if (rank && rank <= 3) return 'PÃ³dio';
+  if (rank && rank <= 3) return 'Pódio';
   if (rank && rank <= 10) return 'Top 10';
-  return `NÃ­vel ${userCefrLevel.value}`;
+  return `Nível ${userCefrLevel.value}`;
 });
 
 const myRankSubtitle = computed(() => {
@@ -583,10 +583,10 @@ onUnmounted(() => {
     >
       <!-- COLUNA PRINCIPAL (Scroll independente no desktop) -->
       <section
-        aria-label="Ranking de competiÃ§Ãµes"
+        aria-label="Ranking de competições"
         class="min-w-0 py-6 md:py-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pr-2 space-y-7"
       >
-        <!-- CabeÃ§alho da PÃ¡gina -->
+        <!-- Cabeçalho da Página -->
         <header class="flex flex-wrap items-end justify-between gap-4">
           <div>
             <div
@@ -610,9 +610,9 @@ onUnmounted(() => {
           </button>
         </header>
 
-        <!-- 3 Cards de EstatÃ­sticas Pessoais (Dados Reais da API) -->
+        <!-- 3 Cards de Estatísticas Pessoais (Dados Reais da API) -->
         <div class="grid gap-3.5 sm:grid-cols-3">
-          <!-- Card 1: Sua posiÃ§Ã£o -->
+          <!-- Card 1: Sua posição -->
           <div
             class="flex items-center gap-3.5 rounded-xl border border-border dark:border-white/[0.08] bg-surface dark:bg-[#19171f] px-4 py-4 sm:px-5 sm:py-4.5 shadow-sm"
           >
@@ -663,7 +663,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Card 3: Sua sequÃªncia -->
+          <!-- Card 3: Sua sequência -->
           <div
             class="flex items-center gap-3.5 rounded-xl border border-border dark:border-white/[0.08] bg-surface dark:bg-[#19171f] px-4 py-4 sm:px-5 sm:py-4.5 shadow-sm"
           >
@@ -688,10 +688,10 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Barra de Abas (Ciclo + Escopo Global / Por nÃ­vel) -->
+        <!-- Barra de Abas (Ciclo + Escopo Global / Por nível) -->
         <div>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div role="tablist" aria-label="Ciclo da competiÃ§Ã£o" class="flex items-center gap-5 sm:gap-6">
+            <div role="tablist" aria-label="Ciclo da competição" class="flex items-center gap-5 sm:gap-6">
               <button
                 type="button"
                 role="tab"
@@ -762,7 +762,7 @@ onUnmounted(() => {
           <div
             class="overflow-hidden rounded-2xl border border-border dark:border-[#ae8cd8]/15 bg-surface dark:bg-[#1a1721] shadow-sm"
           >
-            <!-- Barra Superior do Card (MÃªs + Status + Participantes) -->
+            <!-- Barra Superior do Card (Mês + Status + Participantes) -->
             <div
               class="flex flex-wrap items-center justify-between gap-3 border-b border-border dark:border-white/[0.06] px-4 sm:px-5 py-3.5"
             >
@@ -790,7 +790,7 @@ onUnmounted(() => {
               </span>
             </div>
 
-            <!-- Filtro de NÃ­vel CEFR (quando 'Por nÃ­vel' estÃ¡ ativo) -->
+            <!-- Filtro de Nível CEFR (quando 'Por nível' está ativo) -->
             <div
               v-if="rankingMode === 'level'"
               class="flex flex-wrap items-center justify-between gap-3 border-b border-border dark:border-white/[0.06] bg-bg-secondary/40 dark:bg-[#17141d]/70 px-4 sm:px-5 py-3"
@@ -798,7 +798,7 @@ onUnmounted(() => {
               <span class="text-xs font-semibold text-text-muted dark:text-[#b5a9c1]">
                 Select the level to filter the ranking:
               </span>
-              <div role="group" aria-label="NÃ­veis CEFR" class="flex flex-wrap gap-1.5">
+              <div role="group" aria-label="Níveis CEFR" class="flex flex-wrap gap-1.5">
                 <button
                   v-for="lvl in CEFR_LEVELS"
                   :key="lvl"
@@ -862,9 +862,9 @@ onUnmounted(() => {
               </p>
             </div>
 
-            <!-- ConteÃºdo: PÃ³dio + Tabela de ClassificaÃ§Ã£o Geral -->
+            <!-- Conteúdo: Pódio + Tabela de Classificação Geral -->
             <template v-else>
-              <!-- PÃ³dio Top 3 -->
+              <!-- Pódio Top 3 -->
               <div class="relative isolate px-3 pb-0 pt-8 sm:px-8">
                 <div
                   class="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_50%_55%,rgba(130,94,138,0.14),transparent_68%)] dark:bg-[radial-gradient(ellipse_at_50%_55%,#8662b026,transparent_65%)]"
@@ -942,7 +942,7 @@ onUnmounted(() => {
                       v-if="isMe(p)"
                       class="mt-0.5 rounded-full bg-primary/15 dark:bg-[#c8a7f2]/15 px-2 py-0.5 text-[10px] font-bold text-primary dark:text-[#d6b9fa]"
                     >
-                      VocÃª
+                      Você
                     </span>
                     <p
                       class="mb-3.5 mt-1 text-xs sm:text-sm font-bold tabular-nums"
@@ -982,7 +982,7 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <!-- Barra de Busca da ClassificaÃ§Ã£o Geral -->
+              <!-- Barra de Busca da Classificação Geral -->
               <div
                 class="flex flex-wrap items-center justify-between gap-3 border-y border-border dark:border-white/[0.07] bg-bg-secondary/60 dark:bg-[#17141d] px-4 sm:px-5 py-3.5"
               >
@@ -1011,7 +1011,7 @@ onUnmounted(() => {
                 </label>
               </div>
 
-              <!-- CabeÃ§alho das Colunas -->
+              <!-- Cabeçalho das Colunas -->
               <div
                 class="grid grid-cols-[34px_minmax(0,1fr)_48px_72px] sm:grid-cols-[44px_minmax(0,1fr)_64px_76px_88px] gap-2 px-4 sm:px-5 py-3 text-[11px] font-semibold uppercase tracking-wider text-text-muted dark:text-[#a89cb7]"
               >
@@ -1075,7 +1075,7 @@ onUnmounted(() => {
                         v-if="isMe(s)"
                         class="shrink-0 rounded-full bg-primary/15 dark:bg-[#c8a7f2]/15 px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-primary dark:text-[#c8a7f2]"
                       >
-                        VocÃª
+                        Você
                       </span>
                     </div>
                   </div>
@@ -1087,17 +1087,6 @@ onUnmounted(() => {
                       {{ s.level || 'A1' }}
                     </span>
                   </div>
-
-                  <!-- <div class="hidden sm:flex items-center justify-end gap-1 text-xs tabular-nums">
-                    <template v-if="(s.streak_count || 0) > 0">
-                      <StreakFlameIcon class="w-3.5 h-3.5 text-amber-500 dark:text-[#e4ac69]" />
-                      <span class="font-medium text-text-muted dark:text-[#d5c8e5]">
-                        {{ s.streak_count }}d
-                      </span>
-                    </template>
-                    <span v-else class="text-text-subtle dark:text-[#7f748d]"></span>
-                  </div> -->
-
                   <span class=" text-right text-xs sm:text-sm font-bold tabular-nums text-text">
                     {{ formatPoints(s.score) }}
                   </span>
@@ -1106,10 +1095,10 @@ onUnmounted(() => {
 
               <!-- Busca sem resultados -->
               <p v-else class="p-8 text-center text-sm text-text-muted dark:text-[#b9acc8]">
-                No participants found for â€œ{{ searchQuery }}â€.
+                No participants found for “{{ searchQuery }}”.
               </p>
 
-              <!-- RodapÃ© da Tabela -->
+              <!-- Rodapé da Tabela -->
               <div
                 class="border-t border-border dark:border-white/[0.06] px-4 sm:px-5 py-3.5 text-center text-xs text-text-muted dark:text-[#a99ab8]"
               >
@@ -1124,12 +1113,12 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <!-- COLUNA LATERAL (Scroll independente no desktop / Empilhada lÃ¡ embaixo e separada no celular) -->
+      <!-- COLUNA LATERAL (Scroll independente no desktop / Empilhada lá embaixo e separada no celular) -->
       <aside
-        aria-label="Progresso do ciclo e regras de pontuaÃ§Ã£o"
+        aria-label="Progresso do ciclo e regras de pontuação"
         class="pr-0 lg:pr-4 mt-6 border-t border-border dark:border-white/[0.08] pt-7 pb-10 lg:mt-0 lg:border-t-0 lg:pt-8 lg:pb-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pl-1 lg:-ml-3 space-y-5"
       >
-        <!-- CabeÃ§alho divisÃ³rio visÃ­vel apenas no mobile/tablet para deixar a seÃ§Ã£o bem separada lÃ¡ embaixo -->
+        <!-- Cabeçalho divisório visível apenas no mobile/tablet para deixar a seção bem separada lá embaixo -->
         <div class="flex items-center gap-2 lg:hidden">
           <span class="w-1.5 h-1.5 rounded-full bg-primary dark:bg-[#c4a1f0]"></span>
           <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-text-muted dark:text-[#b5a9c1]">
@@ -1137,7 +1126,7 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <!-- Card 1: O DESAFIO CONTINUA / CICLO CONCLUÍDO -->
+        <!-- Card 1: O DESAFIO CONTINUA / CICLO CONCLUÍDO -->
         <section
           class="relative overflow-hidden rounded-2xl border border-primary/25 dark:border-[#c4a0ee]/25 bg-gradient-to-br from-primary/15 via-primary/5 to-surface dark:from-[#30243d] dark:via-[#231b2e] dark:to-[#1c1824] p-5 shadow-sm"
         >
@@ -1266,7 +1255,7 @@ onUnmounted(() => {
           </button>
         </section>
 
-        <!-- CitaÃ§Ã£o Motivacional -->
+        <!-- Citação Motivacional -->
         <p class="px-3 pt-1 text-center text-xs leading-5 text-text-muted dark:text-[#a59aaf]">
           The best competitor is the one you were yesterday.<br />
           <span class="font-medium text-primary dark:text-[#c0a6dd]">Enjoy the journey.</span>
@@ -1274,7 +1263,7 @@ onUnmounted(() => {
       </aside>
     </div>
 
-    <!-- Modal AcessÃ­vel: Como Funciona -->
+    <!-- Modal Acessível: Como Funciona -->
     <Teleport to="body">
       <div
         v-if="isRulesOpen"
@@ -1330,7 +1319,7 @@ onUnmounted(() => {
             class="mt-4 rounded-xl border border-border dark:border-white/10 bg-bg-secondary/60 dark:bg-white/[0.05] p-3.5 text-xs sm:text-sm leading-6 text-text-muted dark:text-[#c9b2de]"
           >
             In <strong>By Level</strong>, you compete with students of the same CEFR level. The ranking is refreshed
-            on the 1st of each month (BrasÃ­lia time), and champions are immortalized in the
+            on the 1st of each month (Brasília time), and champions are immortalized in the
             <strong>Hall of Fame</strong>.
           </div>
 
