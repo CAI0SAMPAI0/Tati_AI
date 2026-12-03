@@ -74,7 +74,10 @@ function selectAccent(id: string) {
               class="w-full flex items-center justify-between px-3 py-2 text-xs text-left hover:bg-surface-hover transition-colors"
               :class="acc.id === accent ? 'text-primary font-bold bg-primary/5' : 'text-text font-medium'"
             >
-              <span>{{ acc.label }}</span>
+              <span class="flex items-center gap-2">
+                <span>{{ acc.flag }}</span>
+                <span>{{ acc.label }}</span>
+              </span>
               <span class="text-[0.68rem] text-text-subtle">{{ acc.shortLabel }}</span>
             </button>
           </div>

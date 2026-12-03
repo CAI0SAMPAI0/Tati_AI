@@ -133,19 +133,15 @@ def _resolve_postgres_url() -> str | None:
     pg_db = os.getenv("POSTGRES_DB", "tati_ai")
     quoted_pass = __import__("urllib.parse").parse.quote_plus(pg_pass)
 
-    # Quando 'db' não resolve na rede local (ex: rodando no Windows ou no docker-compose local sem serviço db),
-    # conecta automaticamente ao PostgreSQL de produção na VPS (216.22.31.110)
+    # Quando 'db' não resolve fora do Docker (ex: rodando manage.py runserver na máquina local),
+    # conecta ao PostgreSQL local isolado em 127.0.0.1 em vez do servidor de produção.
     if pg_host == "db":
         import socket
         try:
             socket.gethostbyname("db")
         except OSError:
-            vps_host = os.getenv("VPS_DB_HOST", "216.22.31.110")
-            try:
-                with socket.create_connection((vps_host, pg_port), timeout=2.0):
-                    return f"postgresql://{pg_user}:{quoted_pass}@{vps_host}:{pg_port}/{pg_db}"
-            except OSError:
-                return None
+            local_host = os.getenv("LOCAL_DB_HOST", "127.0.0.1")
+            return f"postgresql://{pg_user}:{quoted_pass}@{local_host}:{pg_port}/{pg_db}"
 
     return f"postgresql://{pg_user}:{quoted_pass}@{pg_host}:{pg_port}/{pg_db}"
 
@@ -155,8 +151,6 @@ DATABASE_URL = (
     _clean_db_url(os.getenv("DATABASE_URL"))
     or _clean_db_url(os.getenv("DATABASE_PUBLIC_URL"))
     or _RESOLVED_PG_URL
-    or _clean_db_url(os.getenv("SUPABASE_DB_URL"))
-    or _clean_db_url(os.getenv("WHATSAPP_SESSIONS_POSTGRESQL_URL"))
     or _clean_db_url(os.getenv("POSTGRES_URL"))
 )
 if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and _RESOLVED_PG_URL:
@@ -164,35 +158,21 @@ if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and _RESOL
 
 if DATABASE_URL:
     os.environ["DATABASE_URL"] = DATABASE_URL
-    # Para o Supabase Pooler (limite estrito de conexões simultâneas no plano e timeouts do Supavisor),
-    # manter conexões abertas (conn_max_age > 0) causa 'SSL SYSCALL error: EOF detected' e esgotamento do pool
-    # de clientes em menos de 1 minuto. Deve ser 0 para fechar a cada requisição limpa.
-    is_supabase = "supabase" in DATABASE_URL
-    IS_SERVERLESS = os.getenv("SERVERLESS", "false").lower() in ("true", "1", "yes")
-    conn_max_age = 0 if (is_supabase or IS_SERVERLESS) else int(os.getenv("DB_CONN_MAX_AGE", "60"))
-    conn_health_checks = False if (is_supabase or IS_SERVERLESS) else True
+    conn_max_age = int(os.getenv("DB_CONN_MAX_AGE", "60"))
+    conn_health_checks = True
 
     db_config = dj_database_url.parse(
         DATABASE_URL,
         conn_max_age=conn_max_age,
         conn_health_checks=conn_health_checks,
     )
-    if "pooler.supabase.com" in str(db_config.get("HOST", "")):
-        if str(db_config.get("PORT", "")) in ("5432", ""):
-            db_config["PORT"] = 6543
 
     db_options = db_config.setdefault("OPTIONS", {})
     db_options["connect_timeout"] = 10
-    if IS_SERVERLESS:
-        # Em modo SERVERLESS (Railway App-Sleeping), desativa TCP keepalives persistentes
-        # para garantir zero tráfego de rede outbound após cada request e permitir hibernação em 10 min.
-        db_options["keepalives"] = 0
-    else:
-        # Keepalives TCP para proxies do PostgreSQL (Railway tokaido.proxy.rlwy.net, Supabase, etc.)
-        db_options["keepalives"] = 1
-        db_options["keepalives_idle"] = 30
-        db_options["keepalives_interval"] = 10
-        db_options["keepalives_count"] = 5
+    db_options["keepalives"] = 1
+    db_options["keepalives_idle"] = 30
+    db_options["keepalives_interval"] = 10
+    db_options["keepalives_count"] = 5
     DATABASES = {"default": db_config}
 else:
     DATABASES = {
@@ -202,9 +182,8 @@ else:
         }
     }
 
-#    CACHE (UPSTASH REDIS / DJANGO CACHE BACKEND)                      
-UPSTASH_REDIS_URL = os.getenv("UPSTASH_REDIS_URL")
-REDIS_URL = os.getenv("REDIS_URL", UPSTASH_REDIS_URL)
+#    CACHE (REDIS / DJANGO CACHE BACKEND)                              
+REDIS_URL = os.getenv("REDIS_URL")
 
 # Valida rigorosamente se a URL do Redis é válida, tem hostname/port corretos e não contém
 # templates não resolvidos (ex: ${{REDISHOST}} ou resíduos como 'redis://}:}@}:}')
@@ -333,10 +312,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.activities.tasks.hermes_autonomous_cefr_review_task",
         "schedule": 1800.0,  # A cada 30 minutos Hermes audita e melhora materiais CEFR (respeitando edições manuais)
     },
-    "warmup-waha-17h50": {
-        "task": "apps.notifications.tasks.warmup_waha_session_task",
-        "schedule": crontab(hour=17, minute=50),  # 17:50 Horário de Brasília (aquece WAHA)
-    },
     "daily-streak-reminders-18h": {
         "task": "apps.notifications.tasks.send_daily_streak_reminders_task",
         "schedule": crontab(hour=18, minute=0),  # 18:00 Horário de Brasília
@@ -361,13 +336,12 @@ CELERY_BEAT_SCHEDULE = {
 
 # Django Channels e camada de WebSockets
 # Usa RedisChannelLayer automaticamente sempre que houver um Redis valido (multi-worker & Celery safe),
-# exceto no HF Spaces ou quando USE_REDIS_CHANNELS=false for definido explicitamente.
+# exceto quando USE_REDIS_CHANNELS=false for definido explicitamente.
 _USE_REDIS_CHANNELS_ENV = os.getenv("USE_REDIS_CHANNELS")
-_IS_HF_SPACE = bool(os.getenv("SPACE_ID"))
 if _USE_REDIS_CHANNELS_ENV is not None:
     _ENABLE_REDIS_CHANNELS = _USE_REDIS_CHANNELS_ENV.lower() in ("true", "1", "yes")
 else:
-    _ENABLE_REDIS_CHANNELS = IS_VALID_REDIS_URL and not _IS_HF_SPACE
+    _ENABLE_REDIS_CHANNELS = IS_VALID_REDIS_URL
 
 if _ENABLE_REDIS_CHANNELS and IS_VALID_REDIS_URL:
     CHANNEL_LAYERS = {
@@ -447,13 +421,11 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 CORS_EXPOSE_HEADERS = ["x-request-id", "content-disposition", "content-type"]
 
 
-# Origens permitidas dinâmicas para Railway, Hugging Face Spaces e Vercel (estritamente prefixadas)
+# Origens permitidas dinâmicas para Vercel e desenvolvimento local (estritamente prefixadas)
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https://tati-ai(-[a-z0-9\-]+)?\.vercel\.app$",
     r"^https://tati-hub(-[a-z0-9\-]+)?\.vercel\.app$",
     r"^https://tati-ai-git-[a-z0-9\-]+\.vercel\.app$",
-    r"^https://[a-z0-9\-]+\.up\.railway\.app$",
-    r"^https://caio007-tati-ai-backend\.hf\.space$",
     r"^http://localhost(:\d+)?$",
     r"^http://127\.0\.0\.1(:\d+)?$",
 ]
@@ -461,16 +433,9 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
 CSRF_TRUSTED_ORIGINS = [
     "https://tati-ai.vercel.app",
     "https://tati-hub.vercel.app",
-    "https://caio007-tati-ai-backend.hf.space",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
-
-_railway_domain = (os.getenv("RAILWAY_PUBLIC_DOMAIN") or os.getenv("RAILWAY_STATIC_URL") or "").strip().rstrip("/")
-if _railway_domain:
-    _clean_rw = _railway_domain if _railway_domain.startswith(("http://", "https://")) else f"https://{_railway_domain}"
-    if _clean_rw not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(_clean_rw)
 
 _domain_env = (os.getenv("DOMAIN") or "").strip().rstrip("/")
 if _domain_env:

@@ -996,7 +996,7 @@ onUnmounted(() => {
         <span
           class="text-[10px] font-black tracking-wider uppercase px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">{{
             currentAccentObj.shortLabel }}</span>
-        <span class="hidden sm:inline">{{ currentAccentObj.shortLabel }}</span>
+        <span class="hidden sm:inline">{{ currentAccentObj.label }}</span>
         <Globe :size="13" class="text-text-muted ml-0.5" />
       </button>
 

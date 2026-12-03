@@ -12,6 +12,7 @@ import {
   FileBox,
   Sparkles,
   Image as ImageIcon,
+  Film,
   Upload,
   CheckSquare,
   Square,
@@ -26,23 +27,22 @@ import {
   ChevronLeft,
   RotateCw,
   X,
-  ExternalLink,
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiDelete, apiUpload } from '@/api/client';
 import { LEVEL_FILTER_OPTIONS, normalizeLevel } from '@/constants/levels';
 import { useToast } from '@/composables/useToast';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { peekActivityCache, setActivityCache, removeActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
-import { getSemanticDistractors } from '@/utils/flashcardDistractors';
+import { resolveFlashcardMedia } from '@/utils/flashcardMedia';
 import { generateFlashcardImagesViaColab } from '@/utils/colabFlashcardImages';
 
 export interface Flashcard {
   front: string;
-  image_url?: string;
-  image_prompt?: string;
+  explanation?: string;
   back?: string;
-  options?: string[];
-  distractors?: [string, string, string];
+  image_url?: string;
+  video_url?: string;
+  image_prompt?: string;
 }
 
 export interface FlashcardDeck {
@@ -83,6 +83,7 @@ const isSaving = ref(false);
 const isGenerating = ref(false);
 const showAiGen = ref(false);
 const generatingColabCardMap = ref<Record<number, boolean>>({});
+const uploadingMediaMap = ref<Record<string, boolean>>({});
 const isGeneratingAllColabImages = ref(false);
 
 const formData = ref<{
@@ -139,71 +140,6 @@ async function loadDecks(silent = false) {
   }
 }
 
-function buildCardDistractors(
-  rawCard: any,
-  allRawCards: any[] = [],
-  deckTitle: string = ''
-): [string, string, string] {
-  const front = String(rawCard?.front || '').trim();
-  const rawList: string[] = Array.isArray(rawCard?.distractors)
-    ? rawCard.distractors
-    : Array.isArray(rawCard?.options)
-      ? rawCard.options
-      : [];
-
-  const cleaned = rawList
-    .map((o: any) => String(o || '').trim())
-    .filter((o: string) => Boolean(o) && o.toLowerCase() !== front.toLowerCase());
-
-  if (cleaned.length < 3 && front) {
-    const otherWords = allRawCards
-      .map((c: any) => String(c?.front || '').trim())
-      .filter((w: string) => Boolean(w) && w.toLowerCase() !== front.toLowerCase());
-    const generated = getSemanticDistractors(front, deckTitle, [...otherWords, ...cleaned]);
-    for (const g of generated) {
-      if (cleaned.length >= 3) break;
-      if (!cleaned.some((x) => x.toLowerCase() === g.toLowerCase())) {
-        cleaned.push(g);
-      }
-    }
-  }
-
-  return [cleaned[0] || '', cleaned[1] || '', cleaned[2] || ''];
-}
-
-function handleRegenerateCardDistractors(index: number) {
-  const card = formData.value.flashcards[index];
-  if (!card) return;
-  const front = (card.front || '').trim();
-  const currentDistractors = (card.distractors || []).filter(Boolean);
-  const otherWords = formData.value.flashcards
-    .map((c, idx) => (idx !== index ? (c.front || '').trim() : ''))
-    .filter(Boolean);
-  const fresh = getSemanticDistractors(
-    front || formData.value.title || 'Vocabulary',
-    formData.value.title || formData.value.ai_theme || '',
-    [...otherWords, ...currentDistractors]
-  );
-  card.distractors = [fresh[0] || '', fresh[1] || '', fresh[2] || ''];
-}
-
-function handleCardFrontBlur(index: number) {
-  const card = formData.value.flashcards[index];
-  if (!card) return;
-  const front = (card.front || '').trim();
-  if (!front) return;
-  const hasAllDistractors =
-    Array.isArray(card.distractors) &&
-    card.distractors.filter((d) => String(d || '').trim().length > 0).length === 3;
-  if (!hasAllDistractors) {
-    card.distractors = buildCardDistractors(
-      card,
-      formData.value.flashcards,
-      formData.value.title || formData.value.ai_theme || ''
-    );
-  }
-}
-
 function handleOpenNew() {
   editingDeck.value = null;
   activeStep.value = 1;
@@ -217,8 +153,8 @@ function handleOpenNew() {
     ai_theme: '',
     ai_with_images: true,
     flashcards: [
-      { front: '', image_url: '', distractors: ['', '', ''] },
-      { front: '', image_url: '', distractors: ['', '', ''] },
+      { front: '', explanation: '', image_url: '', video_url: '', image_prompt: '' },
+      { front: '', explanation: '', image_url: '', video_url: '', image_prompt: '' },
     ],
   };
   isModalOpen.value = true;
@@ -237,13 +173,17 @@ function handleOpenEdit(deck: FlashcardDeck) {
     levels: deck.levels || (deck.level ? [deck.level] : ['B1']),
     ai_theme: '',
     ai_with_images: true,
-    flashcards: rawCards.map((c: any) => ({
-      front: c.front || '',
-      image_url: c.image_url || '',
-      image_prompt: c.image_prompt || '',
-      distractors: buildCardDistractors(c, rawCards, deck.title || ''),
-      ...(c.back ? { back: c.back } : {}),
-    })),
+    flashcards: rawCards.map((c: any) => {
+      const resolved = resolveFlashcardMedia({ image_url: c.image_url, video_url: c.video_url });
+      return {
+        front: c.front || '',
+        explanation: c.explanation || c.back || '',
+        image_url: resolved.imageUrl || '',
+        video_url: c.video_url || resolved.video?.originalUrl || '',
+        image_prompt: c.image_prompt || '',
+        ...(c.back ? { back: c.back } : {}),
+      };
+    }),
   };
   isModalOpen.value = true;
 }
@@ -259,7 +199,13 @@ function handleToggleLevel(code: string) {
 }
 
 function handleAddCard() {
-  formData.value.flashcards.push({ front: '', image_url: '', image_prompt: '', distractors: ['', '', ''] });
+  formData.value.flashcards.push({
+    front: '',
+    explanation: '',
+    image_url: '',
+    video_url: '',
+    image_prompt: '',
+  });
 }
 
 async function handleGenerateCardImageColab(index: number) {
@@ -371,9 +317,10 @@ async function handleGenerateAI() {
     if (cards.length > 0) {
       formData.value.flashcards = cards.map((c: any) => ({
         front: c.front || '',
+        explanation: c.explanation || c.back || '',
         image_url: c.image_url || '',
+        video_url: c.video_url || '',
         image_prompt: c.image_prompt || '',
-        distractors: buildCardDistractors(c, cards, formData.value.ai_theme),
       }));
       if (!formData.value.title) {
         formData.value.title = `Vocabulary: ${formData.value.ai_theme}`;
@@ -390,20 +337,31 @@ async function handleGenerateAI() {
   }
 }
 
-async function handleUploadCardImage(index: number, event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
+async function handleUploadCardMedia(index: number, event: Event, kind: 'image' | 'video') {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
   if (!file) return;
 
+  const key = `${index}:${kind}`;
+  uploadingMediaMap.value[key] = true;
   const form = new FormData();
   form.append('file', file);
   try {
-    const res = await apiUpload<any>('/dashboard/flashcards/upload-image', form);
+    const res = await apiUpload<any>('/dashboard/flashcards/upload-media', form);
     if ((res as any)?.url) {
-      formData.value.flashcards[index].image_url = (res as any).url;
-      toast.success('Card image uploaded.');
+      if (kind === 'video') {
+        formData.value.flashcards[index].video_url = (res as any).url;
+        toast.success('Card video uploaded & cached.');
+      } else {
+        formData.value.flashcards[index].image_url = (res as any).url;
+        toast.success('Card image uploaded & cached.');
+      }
     }
-  } catch {
-    toast.error('Failed to upload image.');
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || `Failed to upload ${kind}.`);
+  } finally {
+    uploadingMediaMap.value[key] = false;
+    input.value = '';
   }
 }
 
@@ -418,19 +376,16 @@ async function handleSaveDeck() {
     .filter((c) => c.front.trim())
     .map((c) => {
       const front = c.front.trim();
-      const distractors = buildCardDistractors(
-        c,
-        formData.value.flashcards,
-        formData.value.title.trim()
-      )
-        .map((d) => d.trim())
-        .filter((d) => Boolean(d) && d.toLowerCase() !== front.toLowerCase());
-      const options = [front, ...distractors].slice(0, 4);
+      const explanation = (c.explanation || '').trim();
+      const image_url = (c.image_url || '').trim();
+      const video_url = (c.video_url || '').trim();
+      const image_prompt = (c.image_prompt || '').trim();
       return {
         front,
-        image_url: c.image_url?.trim() || '',
-        options,
-        ...(c.back ? { back: c.back } : {}),
+        ...(explanation ? { explanation, back: explanation } : {}),
+        image_url,
+        ...(video_url ? { video_url } : {}),
+        ...(image_prompt ? { image_prompt } : {}),
       };
     });
   if (validCards.length === 0) {
@@ -1055,60 +1010,36 @@ onUnmounted(() => {
                 </div>
 
                 <div class="space-y-3">
-                  <div>
-                    <label class="block text-[0.65rem] font-bold text-success uppercase mb-1">
-                      ✓ Correct Answer (Front — English Word / Phrase) *
-                    </label>
-                    <input
-                      v-model="card.front"
-                      type="text"
-                      placeholder="e.g. Departure Gate"
-                      @blur="handleCardFrontBlur(idx)"
-                      class="w-full px-3 py-2 rounded-xl bg-surface border border-success/40 text-xs text-text outline-none focus:border-success font-semibold"
-                    />
-                  </div>
-
-                  <!-- 3 Incorrect Options (Distractors) -->
-                  <div v-if="card.distractors" class="p-3 rounded-xl bg-surface/60 border border-border/80 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <label class="block text-[0.65rem] font-bold text-danger uppercase">
-                        ✕ Incorrect Answers (3 Quiz Distractors — Edit or Replace AI Choices)
+                  <!-- Front: Title & Description -->
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-[0.65rem] font-bold text-success uppercase mb-1">
+                        Front — Title / Word / Phrase *
                       </label>
-                      <button
-                        type="button"
-                        @click="handleRegenerateCardDistractors(idx)"
-                        class="text-[0.65rem] font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
-                        title="Generate 3 different incorrect options"
-                      >
-                        <RotateCw class="w-3 h-3" />
-                        <span>Swap AI Options</span>
-                      </button>
+                      <input
+                        v-model="card.front"
+                        type="text"
+                        placeholder="e.g. Departure Gate"
+                        class="w-full px-3 py-2 rounded-xl bg-surface border border-success/40 text-xs text-text outline-none focus:border-success font-semibold"
+                      />
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[0.65rem] font-bold text-text-muted uppercase mb-1">
+                        Front — Description / Hint (Optional)
+                      </label>
                       <input
-                        v-model="card.distractors[0]"
+                        v-model="card.explanation"
                         type="text"
-                        placeholder="Wrong answer 1"
-                        class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs text-text outline-none focus:border-primary"
-                      />
-                      <input
-                        v-model="card.distractors[1]"
-                        type="text"
-                        placeholder="Wrong answer 2"
-                        class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs text-text outline-none focus:border-primary"
-                      />
-                      <input
-                        v-model="card.distractors[2]"
-                        type="text"
-                        placeholder="Wrong answer 3"
-                        class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs text-text outline-none focus:border-primary"
+                        placeholder="e.g. Area where passengers board the plane"
+                        class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text outline-none focus:border-primary"
                       />
                     </div>
                   </div>
 
+                  <!-- Back: Image (URL, Upload or Colab GPU) -->
                   <div>
                     <label class="block text-[0.65rem] font-bold text-text-muted uppercase mb-1">
-                      Back (Image URL, Upload or Generate via Colab GPU)
+                      Back — Image (Link, File Upload or Colab GPU)
                     </label>
                     <div class="flex items-center gap-2">
                       <ImageIcon class="w-4 h-4 text-text-subtle shrink-0" />
@@ -1119,9 +1050,16 @@ onUnmounted(() => {
                         class="flex-1 px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text outline-none focus:border-primary"
                       />
                       <label class="px-3 py-2 rounded-xl border border-border bg-surface hover:bg-surface-hover text-text text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0">
-                        <Upload class="w-3.5 h-3.5" />
-                        <span>Upload</span>
-                        <input type="file" accept="image/*" class="hidden" @change="handleUploadCardImage(idx, $event)" />
+                        <RotateCw v-if="uploadingMediaMap[`${idx}:image`]" class="w-3.5 h-3.5 animate-spin" />
+                        <Upload v-else class="w-3.5 h-3.5" />
+                        <span>{{ uploadingMediaMap[`${idx}:image`] ? 'Uploading...' : 'Upload' }}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          class="hidden"
+                          :disabled="uploadingMediaMap[`${idx}:image`]"
+                          @change="handleUploadCardMedia(idx, $event, 'image')"
+                        />
                       </label>
                     </div>
                     <!-- Custom Colab GPU Prompt Row -->
@@ -1144,28 +1082,93 @@ onUnmounted(() => {
                       </button>
                     </div>
                   </div>
+
+                  <!-- Back: Video (YouTube / Vimeo / Drive / Direct Link or File Upload) -->
+                  <div>
+                    <label class="block text-[0.65rem] font-bold text-text-muted uppercase mb-1">
+                      Back — Video (YouTube, Vimeo, Drive, MP4/WebM Link or File Upload)
+                    </label>
+                    <div class="flex items-center gap-2">
+                      <Film class="w-4 h-4 text-text-subtle shrink-0" />
+                      <input
+                        v-model="card.video_url"
+                        type="text"
+                        placeholder="Video URL (YouTube, Vimeo, Google Drive or .mp4/.webm)"
+                        class="flex-1 px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text outline-none focus:border-primary"
+                      />
+                      <label class="px-3 py-2 rounded-xl border border-border bg-surface hover:bg-surface-hover text-text text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0">
+                        <RotateCw v-if="uploadingMediaMap[`${idx}:video`]" class="w-3.5 h-3.5 animate-spin" />
+                        <Upload v-else class="w-3.5 h-3.5" />
+                        <span>{{ uploadingMediaMap[`${idx}:video`] ? 'Uploading...' : 'Upload Video' }}</span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.webm,.mov,.m4v,.ogg"
+                          class="hidden"
+                          :disabled="uploadingMediaMap[`${idx}:video`]"
+                          @change="handleUploadCardMedia(idx, $event, 'video')"
+                        />
+                      </label>
+                    </div>
+                  </div>
                 </div>
 
-                <!-- Image Preview Thumbnail -->
+                <!-- Media Previews (Image & Video) -->
                 <div
-                  v-if="card.image_url"
-                  class="relative group mt-2 w-28 h-20 rounded-xl overflow-hidden border border-border bg-bg-secondary/40 flex items-center justify-center shrink-0 shadow-xs"
+                  v-if="card.image_url || card.video_url"
+                  class="flex flex-wrap items-start gap-3 mt-2"
                 >
-                  <img
-                    :src="card.image_url"
-                    alt="Card preview"
-                    class="w-full h-full object-cover"
-                    @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
-                    referrerpolicy="no-referrer"
-                  />
-                  <button
-                    type="button"
-                    @click="card.image_url = ''"
-                    title="Remove image"
-                    class="absolute top-1 right-1 p-1 rounded-md bg-black/60 text-white hover:bg-danger transition-colors cursor-pointer"
+                  <!-- Image Preview -->
+                  <div
+                    v-if="card.image_url"
+                    class="relative group w-32 h-22 rounded-xl overflow-hidden border border-border bg-bg-secondary/40 flex items-center justify-center shrink-0 shadow-xs"
                   >
-                    <X class="w-3 h-3" />
-                  </button>
+                    <img
+                      :src="card.image_url"
+                      alt="Card image preview"
+                      class="w-full h-full object-cover"
+                      @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
+                      referrerpolicy="no-referrer"
+                    />
+                    <button
+                      type="button"
+                      @click="card.image_url = ''"
+                      title="Remove image"
+                      class="absolute top-1 right-1 p-1 rounded-md bg-black/60 text-white hover:bg-danger transition-colors cursor-pointer"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <!-- Video Preview -->
+                  <div
+                    v-if="card.video_url"
+                    class="relative group w-48 h-28 rounded-xl overflow-hidden border border-border bg-black flex items-center justify-center shrink-0 shadow-xs"
+                  >
+                    <iframe
+                      v-if="resolveFlashcardMedia(card).video?.kind === 'embed'"
+                      :src="(resolveFlashcardMedia(card).video as any).embedUrl"
+                      class="w-full h-full"
+                      frameborder="0"
+                      allowfullscreen
+                    />
+                    <video
+                      v-else
+                      :src="card.video_url"
+                      controls
+                      muted
+                      playsinline
+                      preload="metadata"
+                      class="w-full h-full object-contain"
+                    />
+                    <button
+                      type="button"
+                      @click="card.video_url = ''"
+                      title="Remove video"
+                      class="absolute top-1 right-1 p-1 rounded-md bg-black/70 text-white hover:bg-danger transition-colors cursor-pointer z-10"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

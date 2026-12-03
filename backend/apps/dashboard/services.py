@@ -607,6 +607,7 @@ class DashboardService:
                     {
                         "front": c.front,
                         "back": c.back or "",
+                        "explanation": c.explanation or "",
                         "options": c.options or [],
                         "image_url": c.image_url or "",
                     }
@@ -741,6 +742,8 @@ class DashboardService:
                         front = str(item.get("front") or "").strip()
                         if not front:
                             continue
+                        image_url_val = str(item.get("image_url") or "").strip()
+                        video_url_val = str(item.get("video_url") or "").strip()
                         new_cards.append(
                             Flashcard(
                                 id=uuid.uuid4(),
@@ -749,7 +752,7 @@ class DashboardService:
                                 front=front,
                                 back=str(item.get("back") or "").strip(),
                                 explanation=str(item.get("explanation") or "").strip(),
-                                image_url=str(item.get("image_url") or "").strip(),
+                                image_url=image_url_val or video_url_val,
                                 options=item.get("options") if isinstance(item.get("options"), list) else [],
                                 is_published=now_published,
                             )

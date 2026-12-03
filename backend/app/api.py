@@ -102,22 +102,6 @@ async def root_status(request):
     }
 
 
-@api.get("/gradio_api/info", tags=["System"])
-async def gradio_api_info(request):
-    """
-    Responde à sondagem do iframe da Hugging Face Spaces evitando erros 404 nos logs.
-    """
-    return {"named_endpoints": {}, "unnamed_endpoints": {}}
-
-
-@api.api_operation(["GET", "POST"], "/api/predict", tags=["System"])
-async def gradio_predict_stub(request):
-    """
-    Responde à sondagem de inferência do Hugging Face Spaces/Gradio evitando erros 404 nos logs.
-    """
-    return {"data": []}
-
-
 @api.get("/health", tags=["System"])
 async def health_check(request):
     """

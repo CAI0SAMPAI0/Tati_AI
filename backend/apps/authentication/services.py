@@ -241,7 +241,9 @@ class AuthService:
             # Auto-promove para programador se configurado em SUPERADMIN_EMAILS
             superadmins = getattr(settings, "SUPERADMIN_EMAILS", [])
             programmers = getattr(settings, "PROGRAMMER_USERNAMES", [])
-            if user.email.lower() in superadmins or user.username.lower() in programmers:
+            user_email = (user.email or "").strip().lower()
+            user_username = (user.username or "").strip().lower()
+            if (user_email and user_email in superadmins) or (user_username and user_username in programmers):
                 if user.role != UserRole.PROGRAMADOR:
                     user.role = UserRole.PROGRAMADOR
                     user.save(update_fields=["role"])

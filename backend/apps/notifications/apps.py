@@ -13,17 +13,11 @@ class NotificationsConfig(AppConfig):
         if any(ignored in cmd for ignored in ["migrate", "makemigrations", "collectstatic", "test", "compilemessages"]):
             return
 
-        # Permite desativar em ambientes que devem dormir (como instâncias serverless na Railway, HF Spaces ou dev)
+        # Agendamentos periódicos são executados pelo Celery Beat na VPS 24h.
+        # Só ativa o runner em thread caso ENABLE_NOTIFICATION_SCHEDULER=true seja definido explicitamente.
         import os
-        is_serverless = os.getenv("SERVERLESS", "false").lower() in ("true", "1", "yes")
-        is_hf_space = bool(os.getenv("SPACE_ID") or os.getenv("HF_SPACE"))
-        enable_scheduler = os.getenv(
-            "ENABLE_NOTIFICATION_SCHEDULER",
-            "false" if (is_serverless or is_hf_space) else "true",
-        ).lower() in ("true", "1", "yes")
-        if is_serverless or is_hf_space or not enable_scheduler:
-            import logging
-            logging.getLogger(__name__).info("[NotificationsConfig] Modo Serverless / HF Space / ENABLE_NOTIFICATION_SCHEDULER=false detectado. Runner em background não será iniciado.")
+        enable_scheduler = os.getenv("ENABLE_NOTIFICATION_SCHEDULER", "false").lower() in ("true", "1", "yes")
+        if not enable_scheduler:
             return
 
         try:

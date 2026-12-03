@@ -6,16 +6,17 @@ import {
   ArrowRight,
   Volume2,
   RotateCcw,
+  RotateCw,
   Sparkles,
   Trophy,
   Clock,
   CheckCircle2,
   ImageOff,
+  Image as ImageIcon,
+  Film,
   ChevronDown,
   Check,
-  X,
-  HelpCircle,
-  AlertTriangle,
+  ExternalLink,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
 import { ACCENTS, getStoredAccent } from '@/constants/accents';
@@ -27,14 +28,18 @@ import {
   setActivityCache,
   TTL_30_DAYS_MS,
 } from '@/utils/activityCache';
-import { getSemanticDistractors } from '@/utils/flashcardDistractors';
+import {
+  resolveFlashcardMedia,
+  getCachedMediaUrl,
+  preloadFlashcardMedia,
+} from '@/utils/flashcardMedia';
 
 interface Flashcard {
   id?: string;
   front: string;
   back?: string;
-  options?: string[];
   image_url?: string;
+  video_url?: string;
   explanation?: string;
 }
 
@@ -45,10 +50,6 @@ interface Deck {
   level?: string;
   flashcards: any[];
 }
-
-type CardStatus = 'correct' | 'wrong' | 'unknown' | null;
-
-const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
 const route = useRoute();
 const router = useRouter();
@@ -64,8 +65,16 @@ const backUrl = computed(() => {
   if (typeof fromParam === 'string' && fromParam.startsWith('/')) {
     return fromParam;
   }
-  const historyBack = typeof window !== 'undefined' ? (window.history.state?.back as string | undefined) : undefined;
-  if (historyBack && typeof historyBack === 'string' && historyBack.startsWith('/') && !historyBack.startsWith('/flashcards')) {
+  const historyBack =
+    typeof window !== 'undefined'
+      ? (window.history.state?.back as string | undefined)
+      : undefined;
+  if (
+    historyBack &&
+    typeof historyBack === 'string' &&
+    historyBack.startsWith('/') &&
+    !historyBack.startsWith('/flashcards')
+  ) {
     return historyBack;
   }
   return '/activities';
@@ -79,6 +88,112 @@ const backButtonLabel = computed(() => {
 
 function handleBack() {
   router.push(backUrl.value);
+}
+
+const deck = ref<Deck | null>(null);
+const isLoading = ref(true);
+const queue = ref<Flashcard[]>([]);
+const initialCards = ref<Flashcard[]>([]);
+const currentIndex = ref(0);
+const isFlipped = ref(false);
+const finished = ref(false);
+const imageError = ref(false);
+const videoError = ref(false);
+const activeMediaTab = ref<'image' | 'video'>('image');
+
+const cachedImageSrc = ref<string>('');
+const cachedVideoSrc = ref<string>('');
+const videoElementRef = ref<HTMLVideoElement | null>(null);
+
+const firstTryCorrect = ref<Set<string>>(new Set());
+const retriedCards = ref<Set<string>>(new Set());
+const retrySessionCount = ref(0);
+
+const isCompleted = ref(false);
+const isReverting = ref(false);
+const lastXpEarned = ref(0);
+
+const selectedAccent = ref(accent.value || getStoredAccent());
+const isAccentMenuOpen = ref(false);
+const accentMenuRef = ref<HTMLElement | null>(null);
+const isPlayingAudio = ref(false);
+const activeAudio = ref<HTMLAudioElement | null>(null);
+
+const currentAccentObj = computed(
+  () => ACCENTS.find((a) => a.id === selectedAccent.value) || ACCENTS[0]
+);
+
+const currentCard = computed(() => queue.value[currentIndex.value]);
+const resolvedMedia = computed(() => resolveFlashcardMedia(currentCard.value));
+const hasBothMedia = computed(
+  () => Boolean(resolvedMedia.value.imageUrl && resolvedMedia.value.video)
+);
+const cardDescription = computed(() => {
+  const c = currentCard.value;
+  if (!c) return '';
+  const desc = (c.explanation || c.back || '').trim();
+  if (!desc || desc.toLowerCase() === c.front.trim().toLowerCase()) return '';
+  return desc;
+});
+
+const isReviewCard = computed(() => currentIndex.value >= initialCards.value.length);
+const totalInQueue = computed(() => queue.value.length);
+const remainingInQueue = computed(() =>
+  Math.max(0, queue.value.length - currentIndex.value - 1)
+);
+const progressPct = computed(() => {
+  if (totalInQueue.value === 0) return 0;
+  return Math.min(100, Math.round(((currentIndex.value + 1) / totalInQueue.value) * 100));
+});
+const correctPercentage = computed(() => {
+  if (!initialCards.value.length) return 0;
+  return Math.round((firstTryCorrect.value.size / initialCards.value.length) * 100);
+});
+
+function selectAccentOption(accentId: string) {
+  selectedAccent.value = accentId;
+  setAccent(accentId);
+  isAccentMenuOpen.value = false;
+}
+
+function handleDocumentClick(e: MouseEvent) {
+  if (
+    isAccentMenuOpen.value &&
+    accentMenuRef.value &&
+    !accentMenuRef.value.contains(e.target as Node)
+  ) {
+    isAccentMenuOpen.value = false;
+  }
+}
+
+function capitalize(str: string): string {
+  if (!str) return '';
+  const trimmed = str.trim();
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function normalizeCard(raw: any): Flashcard {
+  const frontRaw = String(raw?.front ?? raw?.word ?? raw?.term ?? raw?.question ?? '').trim();
+  const front = capitalize(frontRaw);
+  const backRaw = String(raw?.back ?? raw?.definition ?? raw?.meaning ?? raw?.answer ?? '').trim();
+  const explanationRaw = String(raw?.explanation ?? raw?.description ?? '').trim();
+
+  const rawImage = raw?.image_url ?? raw?.imageUrl ?? raw?.image;
+  const imageUrl =
+    typeof rawImage === 'string' && rawImage.trim() ? rawImage.trim() : undefined;
+
+  const rawVideo = raw?.video_url ?? raw?.videoUrl ?? raw?.video;
+  const videoUrl =
+    typeof rawVideo === 'string' && rawVideo.trim() ? rawVideo.trim() : undefined;
+
+  return {
+    id: raw?.id ? String(raw.id) : undefined,
+    front,
+    back: backRaw && backRaw.toLowerCase() !== front.toLowerCase() ? backRaw : undefined,
+    explanation: explanationRaw || undefined,
+    image_url: imageUrl,
+    video_url: videoUrl,
+  };
 }
 
 function saveProgress() {
@@ -117,8 +232,6 @@ function restoreProgress(freshCards?: Flashcard[], showToast = true): boolean {
       typeof state.currentIndex === 'number' &&
       state.currentIndex < state.queue.length
     ) {
-      // Merge fresh card fields (especially newly generated Colab image_url / options / explanation)
-      // so background-generated images are never masked by stale localStorage progress snapshots
       const freshByFront = new Map<string, Flashcard>();
       for (const fc of freshCards || []) {
         if (fc?.front) {
@@ -132,7 +245,7 @@ function restoreProgress(freshCards?: Flashcard[], showToast = true): boolean {
         return {
           ...card,
           image_url: fresh.image_url || card.image_url,
-          options: fresh.options?.length ? fresh.options : card.options,
+          video_url: fresh.video_url || card.video_url,
           explanation: fresh.explanation ?? card.explanation,
           back: fresh.back ?? card.back,
         };
@@ -148,16 +261,19 @@ function restoreProgress(freshCards?: Flashcard[], showToast = true): boolean {
         initialCards.value = state.initialCards.map(refreshCard);
       }
       currentIndex.value = state.currentIndex;
-      firstTryCorrect.value = new Set(Array.isArray(state.firstTryCorrect) ? state.firstTryCorrect : []);
-      retriedCards.value = new Set(Array.isArray(state.retriedCards) ? state.retriedCards : []);
+      firstTryCorrect.value = new Set(
+        Array.isArray(state.firstTryCorrect) ? state.firstTryCorrect : []
+      );
+      retriedCards.value = new Set(
+        Array.isArray(state.retriedCards) ? state.retriedCards : []
+      );
       retrySessionCount.value = state.retrySessionCount || 0;
 
       const nextFront = currentCard.value?.front?.trim().toLowerCase() || '';
-      // Avoid resetting/re-shuffling the currently displayed card during silent background revalidation
       if (!(wasSameIndex && prevFront && prevFront === nextFront && !showToast)) {
         setupCurrentCard();
       } else {
-        imageError.value = false;
+        hydrateCurrentMedia();
       }
 
       if (showToast && state.currentIndex > 0) {
@@ -169,112 +285,65 @@ function restoreProgress(freshCards?: Flashcard[], showToast = true): boolean {
   return false;
 }
 
-const deck = ref<Deck | null>(null);
-const isLoading = ref(true);
-const queue = ref<Flashcard[]>([]);
-const initialCards = ref<Flashcard[]>([]);
-const currentIndex = ref(0);
-const selectedOption = ref<string | null>(null);
-const revealed = ref(false);
-const cardStatus = ref<CardStatus>(null);
-const shuffledOptions = ref<string[]>([]);
-const finished = ref(false);
-const imageError = ref(false);
-
-const firstTryCorrect = ref<Set<string>>(new Set());
-const retriedCards = ref<Set<string>>(new Set());
-const retrySessionCount = ref(0);
-
-const isCompleted = ref(false);
-const isReverting = ref(false);
-const lastXpEarned = ref(0);
-
-const selectedAccent = ref(accent.value || getStoredAccent());
-const isAccentMenuOpen = ref(false);
-const accentMenuRef = ref<HTMLElement | null>(null);
-const isPlayingAudio = ref(false);
-const activeAudio = ref<HTMLAudioElement | null>(null);
-
-const currentAccentObj = computed(
-  () => ACCENTS.find((a) => a.id === selectedAccent.value) || ACCENTS[0]
-);
-
-function selectAccentOption(accentId: string) {
-  selectedAccent.value = accentId;
-  setAccent(accentId);
-  isAccentMenuOpen.value = false;
+function pauseActiveVideo() {
+  try {
+    if (videoElementRef.value && !videoElementRef.value.paused) {
+      videoElementRef.value.pause();
+    }
+  } catch {}
 }
 
-function handleDocumentClick(e: MouseEvent) {
-  if (
-    isAccentMenuOpen.value &&
-    accentMenuRef.value &&
-    !accentMenuRef.value.contains(e.target as Node)
-  ) {
-    isAccentMenuOpen.value = false;
-  }
-}
+let mediaHydrationToken = 0;
 
-function capitalize(str: string): string {
-  if (!str) return '';
-  const trimmed = str.trim();
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
+async function hydrateCurrentMedia() {
+  const token = ++mediaHydrationToken;
+  const media = resolvedMedia.value;
 
-function normalizeCard(raw: any, allRawCards: any[] = []): Flashcard {
-  const frontRaw = String(raw?.front ?? raw?.word ?? raw?.term ?? raw?.question ?? '').trim();
-  const front = capitalize(frontRaw);
-  let back = String(raw?.back ?? raw?.definition ?? raw?.meaning ?? raw?.answer ?? '').trim();
+  imageError.value = false;
+  videoError.value = false;
+  cachedImageSrc.value = media.imageUrl || '';
+  cachedVideoSrc.value = media.video?.kind === 'video' ? media.video.src : '';
 
-  // If back is identical to front or contains the target word, NEVER use it as a clue (prevents spoiling the answer!)
-  if (
-    !back ||
-    back.toLowerCase() === front.toLowerCase() ||
-    (front.length >= 3 && back.toLowerCase().includes(front.toLowerCase()))
-  ) {
-    back = '';
+  if (media.video && !media.imageUrl) {
+    activeMediaTab.value = 'video';
+  } else if (media.imageUrl && !media.video) {
+    activeMediaTab.value = 'image';
+  } else if (media.video && media.imageUrl) {
+    activeMediaTab.value = 'video';
   }
 
-  let options: string[] = [];
-  if (Array.isArray(raw?.options) && raw.options.length > 0) {
-    options = raw.options.map((o: any) => capitalize(String(o).trim())).filter(Boolean);
+  // Pré-carrega os próximos 2 cards do baralho no Cache API + memória
+  const upcoming = queue.value.slice(currentIndex.value + 1, currentIndex.value + 3);
+  if (upcoming.length > 0) {
+    preloadFlashcardMedia(upcoming);
   }
 
-  if (front && !options.some((o) => o.toLowerCase() === front.toLowerCase())) {
-    options.unshift(front);
-  }
-
-  if (options.length < 4) {
-    // Coleta todas as palavras dos outros cards do deck para estritamente exclui-las
-    // evitando que as respostas dos outros cards fiquem se repetindo e entregando o gabarito
-    const otherDeckWords = allRawCards
-      .map((c: any) => String(c?.front ?? c?.word ?? c?.term ?? '').trim())
-      .filter((w: string) => Boolean(w) && w.toLowerCase() !== front.toLowerCase());
-
-    const deckTopic = deck.value?.title || deck.value?.description || '';
-    const distractors = getSemanticDistractors(front, deckTopic, otherDeckWords);
-
-    for (const d of distractors) {
-      if (!options.some((o) => o.toLowerCase() === d.toLowerCase())) {
-        options.push(d);
-      }
-      if (options.length >= 4) break;
+  if (media.imageUrl) {
+    const resolvedImg = await getCachedMediaUrl(media.imageUrl);
+    if (token === mediaHydrationToken) {
+      cachedImageSrc.value = resolvedImg;
     }
   }
 
-  const finalOptions = Array.from(new Set(options.map((o) => capitalize(o)))).slice(0, 4);
-  const rawImage = raw?.image_url ?? raw?.imageUrl ?? raw?.image;
-  const imageUrl = typeof rawImage === 'string' && rawImage.trim() ? rawImage.trim() : undefined;
-
-  return {
-    id: raw?.id ? String(raw.id) : undefined,
-    front,
-    back: back || undefined,
-    options: finalOptions,
-    image_url: imageUrl,
-    explanation: raw?.explanation ?? raw?.description ?? undefined,
-  };
+  if (media.video?.kind === 'video') {
+    const resolvedVid = await getCachedMediaUrl(media.video.src);
+    if (token === mediaHydrationToken) {
+      cachedVideoSrc.value = resolvedVid;
+    }
+  }
 }
+
+function setupCurrentCard() {
+  pauseActiveVideo();
+  isFlipped.value = false;
+  hydrateCurrentMedia();
+}
+
+watch(isFlipped, (flipped) => {
+  if (!flipped) {
+    pauseActiveVideo();
+  }
+});
 
 function checkCompletionFromSubmissions(subs: any[]) {
   const targetUrl = `/flashcards/${deckId.value}`;
@@ -295,13 +364,12 @@ function checkCompletionFromSubmissions(subs: any[]) {
 async function loadDeck() {
   if (!deckId.value) return;
 
-  // 1. Verificação instantânea no cache local em memória (latência zero)
   let resumedFromCache = false;
   const cachedDeck = peekActivityCache<Deck>(deckCacheKey.value);
   if (cachedDeck) {
     deck.value = cachedDeck;
     const raw = Array.isArray(cachedDeck?.flashcards) ? cachedDeck.flashcards : [];
-    const normalized = raw.map((c, _, arr) => normalizeCard(c, arr)).filter((c) => c.front);
+    const normalized = raw.map((c) => normalizeCard(c)).filter((c) => c.front);
     initialCards.value = normalized;
     queue.value = [...normalized];
     isLoading.value = false;
@@ -323,11 +391,10 @@ async function loadDeck() {
     setActivityCache(deckCacheKey.value, deckData, TTL_30_DAYS_MS);
 
     const raw = Array.isArray(deckData?.flashcards) ? deckData.flashcards : [];
-    const normalized = raw.map((c, _, arr) => normalizeCard(c, arr)).filter((c) => c.front);
+    const normalized = raw.map((c) => normalizeCard(c)).filter((c) => c.front);
 
     initialCards.value = normalized;
 
-    // Retoma progresso se já havia uma rodada salva (sem duplicar toast se já exibido no cache)
     const hasProgress = restoreProgress(normalized, !resumedFromCache);
     if (!hasProgress) {
       queue.value = [...normalized];
@@ -348,137 +415,40 @@ async function loadDeck() {
   }
 }
 
-function setupCurrentCard() {
+function handleFlip() {
   if (!currentCard.value) return;
-  imageError.value = false;
-  let opts = [...(currentCard.value.options || [currentCard.value.front])].map((o) => capitalize(o));
-
-  if (opts.length < 4) {
-    const otherDeckWords = initialCards.value
-      .map((c) => c.front)
-      .filter((w) => w.toLowerCase() !== currentCard.value!.front.toLowerCase());
-    const deckTopic = deck.value?.title || deck.value?.description || '';
-    const distractors = getSemanticDistractors(currentCard.value.front, deckTopic, otherDeckWords);
-
-    for (const d of distractors) {
-      if (!opts.some((o) => o.toLowerCase() === d.toLowerCase())) {
-        opts.push(d);
-      }
-      if (opts.length >= 4) break;
-    }
-  }
-
-  for (let i = opts.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [opts[i], opts[j]] = [opts[j], opts[i]];
-  }
-  shuffledOptions.value = opts;
-  selectedOption.value = null;
-  revealed.value = false;
-  cardStatus.value = null;
+  isFlipped.value = !isFlipped.value;
 }
 
-const currentCard = computed(() => queue.value[currentIndex.value]);
-const isReviewCard = computed(() => currentIndex.value >= initialCards.value.length);
-const totalInQueue = computed(() => queue.value.length);
-const remainingInQueue = computed(() => Math.max(0, queue.value.length - currentIndex.value - 1));
-const progressPct = computed(() => {
-  if (totalInQueue.value === 0) return 0;
-  return Math.min(100, Math.round(((currentIndex.value + 1) / totalInQueue.value) * 100));
-});
+function handleRate(knewIt: boolean) {
+  if (!currentCard.value) return;
+  const card = currentCard.value;
 
-const correctPercentage = computed(() => {
-  if (!initialCards.value.length) return 0;
-  return Math.round((firstTryCorrect.value.size / initialCards.value.length) * 100);
-});
-
-function playFeedbackSound(isCorrect: boolean) {
-  try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (isCorrect) {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.3);
-    } else {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      osc.frequency.setValueAtTime(196, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.35);
-    }
-  } catch {
-    // Ignore audio context autoplay restrictions
-  }
-}
-
-function handleSelectOption(chosen: string) {
-  if (revealed.value || !currentCard.value) return;
-
-  selectedOption.value = chosen;
-  revealed.value = true;
-
-  const isMatch = chosen.trim().toLowerCase() === currentCard.value.front.trim().toLowerCase();
-
-  if (isMatch) {
-    cardStatus.value = 'correct';
-    playFeedbackSound(true);
-    if (!retriedCards.value.has(currentCard.value.front)) {
-      firstTryCorrect.value.add(currentCard.value.front);
+  if (knewIt) {
+    if (!retriedCards.value.has(card.front)) {
+      firstTryCorrect.value.add(card.front);
     }
     apiPost('/activities/flashcards/progress', {
       deck_id: deckId.value,
-      card_front: currentCard.value.front,
+      card_front: card.front,
       status: 'correct',
     }).catch(() => {});
   } else {
-    cardStatus.value = 'wrong';
-    playFeedbackSound(false);
-    retriedCards.value.add(currentCard.value.front);
+    retriedCards.value.add(card.front);
     retrySessionCount.value++;
-    queue.value.push(currentCard.value);
+    queue.value.push(card);
     apiPost('/activities/flashcards/progress', {
       deck_id: deckId.value,
-      card_front: currentCard.value.front,
+      card_front: card.front,
       status: 'wrong',
     }).catch(() => {});
   }
-  saveProgress();
-}
 
-function handleSkip() {
-  if (revealed.value || !currentCard.value) return;
-
-  selectedOption.value = null;
-  cardStatus.value = 'unknown';
-  revealed.value = true;
-  playFeedbackSound(false);
-
-  retriedCards.value.add(currentCard.value.front);
-  retrySessionCount.value++;
-  queue.value.push(currentCard.value);
-
-  apiPost('/activities/flashcards/progress', {
-    deck_id: deckId.value,
-    card_front: currentCard.value.front,
-    status: 'skipped',
-  }).catch(() => {});
-  saveProgress();
+  handleNext();
 }
 
 function handleNext() {
+  pauseActiveVideo();
   if (currentIndex.value + 1 < queue.value.length) {
     currentIndex.value++;
     setupCurrentCard();
@@ -489,6 +459,7 @@ function handleNext() {
 }
 
 async function finishDeck() {
+  pauseActiveVideo();
   finished.value = true;
   clearSavedProgress();
   const total = initialCards.value.length;
@@ -643,27 +614,22 @@ function handleKeydown(e: KeyboardEvent) {
   const activeTag = (document.activeElement?.tagName || '').toLowerCase();
   if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
 
-  // Options 1, 2, 3, 4
-  if (!revealed.value) {
-    if (['1', '2', '3', '4'].includes(e.key)) {
-      const idx = parseInt(e.key, 10) - 1;
-      if (shuffledOptions.value[idx]) {
-        e.preventDefault();
-        handleSelectOption(shuffledOptions.value[idx]);
-      }
-    } else if (e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      handleSkip();
+  if (e.key === ' ') {
+    e.preventDefault();
+    handleFlip();
+  } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    if (!isFlipped.value) {
+      handleFlip();
+    } else {
+      handleRate(true);
     }
-  } else {
-    // Avança ao pressionar Enter ou Barra de espaço
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      handleNext();
-    } else if (e.key.toLowerCase() === 'l' && currentCard.value) {
-      e.preventDefault();
-      handlePlayAudio(currentCard.value.front);
-    }
+  } else if (e.key.toLowerCase() === 'r' && isFlipped.value) {
+    e.preventDefault();
+    handleRate(false);
+  } else if (e.key.toLowerCase() === 'l' && currentCard.value) {
+    e.preventDefault();
+    handlePlayAudio(currentCard.value.front);
   }
 }
 
@@ -674,6 +640,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  pauseActiveVideo();
   document.removeEventListener('click', handleDocumentClick);
   window.removeEventListener('keydown', handleKeydown);
   if (activeAudio.value) {
@@ -725,12 +692,17 @@ onUnmounted(() => {
 
         <div>
           <h2 class="text-2xl font-bold text-text mb-1">All Flashcards Mastered!</h2>
-          <p class="text-text-muted text-sm">{{ deck.title }} · {{ initialCards.length }} cards completed</p>
+          <p class="text-text-muted text-sm">
+            {{ deck.title }} · {{ initialCards.length }} cards completed
+          </p>
           <div class="flex items-center justify-center gap-4 mt-3">
             <span class="px-3 py-1 rounded-xl bg-primary/10 text-primary font-bold text-xs">
               Score: {{ correctPercentage }}% First Try
             </span>
-            <span v-if="retrySessionCount > 0" class="px-3 py-1 rounded-xl bg-amber-500/10 text-amber-500 font-bold text-xs">
+            <span
+              v-if="retrySessionCount > 0"
+              class="px-3 py-1 rounded-xl bg-amber-500/10 text-amber-500 font-bold text-xs"
+            >
               {{ retrySessionCount }} Review Attempts
             </span>
           </div>
@@ -746,7 +718,6 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <!-- Action Buttons -->
         <div class="flex flex-col gap-3 pt-2">
           <div class="flex flex-col sm:flex-row gap-3">
             <Button variant="secondary" class="flex-1" @click="handleRestart">
@@ -772,9 +743,9 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Active Flashcard Playing Session -->
+    <!-- Active Flashcard Flip Session -->
     <main v-else class="flex-1 flex flex-col items-center p-4 md:p-8 animate-fade-in">
-      <!-- Top Bar: Back, Completion Status & Progress -->
+      <!-- Top Bar -->
       <div class="w-full max-w-2xl mb-6 space-y-3">
         <div class="flex items-center justify-between gap-3 flex-wrap">
           <button
@@ -811,7 +782,10 @@ onUnmounted(() => {
             ></div>
           </div>
           <span class="text-xs text-text-muted font-bold shrink-0 flex items-center gap-1.5">
-            <span v-if="isReviewCard" class="text-amber-500 font-extrabold flex items-center gap-0.5">
+            <span
+              v-if="isReviewCard"
+              class="text-amber-500 font-extrabold flex items-center gap-0.5"
+            >
               🔁 Review
             </span>
             <span>Card {{ currentIndex + 1 }} of {{ totalInQueue }}</span>
@@ -819,7 +793,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Flashcard Surface & 4 Options -->
+      <!-- Deck Header + 3D Flip Card -->
       <div class="w-full max-w-2xl space-y-5">
         <div class="text-center">
           <span
@@ -830,141 +804,237 @@ onUnmounted(() => {
           <h1 class="text-xl md:text-2xl font-black text-text mt-2">{{ deck.title }}</h1>
         </div>
 
-        <!-- Contêiner de enunciado e contexto pedagógico -->
-        <div class="bg-surface border-2 border-border rounded-3xl shadow-xl overflow-hidden">
-          <!-- Ilustração e cabeçalho da questão sem revelar a resposta -->
-          <div class="p-6 md:p-8 text-center space-y-4 bg-gradient-to-b from-primary/5 to-transparent border-b border-border/50">
-            <!-- Quando o card possui imagem, ela serve de pista visual -->
-            <div v-if="currentCard?.image_url && !imageError" class="space-y-3">
-              <span class="text-xs uppercase font-black text-primary tracking-widest block">
-                Look at the image
-              </span>
-              <p class="text-xs text-text-muted font-medium">
-                Choose the word or phrase that matches this image:
-              </p>
-              <div class="flex justify-center pt-1">
-                <img
-                  :src="currentCard.image_url"
-                  alt="Context illustration"
-                  @error="imageError = true"
-                  class="max-h-56 md:max-h-64 max-w-full rounded-2xl object-contain border border-border/80 shadow-md bg-bg/50 select-none"
-                 referrerpolicy="no-referrer" />
-              </div>
-            </div>
+        <!-- 3D Flip Scene -->
+        <div class="flip-scene w-full">
+          <div
+            class="flip-card w-full"
+            :class="{ 'is-flipped': isFlipped }"
+            @click="handleFlip"
+            role="button"
+            tabindex="0"
+            :aria-label="isFlipped ? 'Flip back to front' : 'Flip card to see media'"
+          >
+            <!-- FRONT FACE: Title & Description -->
+            <div
+              class="flip-face flip-face-front bg-surface border-2 border-border hover:border-primary/40 rounded-3xl shadow-xl p-8 md:p-10 min-h-[360px] md:min-h-[400px] flex flex-col justify-between transition-colors cursor-pointer select-none"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[0.68rem] uppercase font-black text-primary tracking-widest">
+                  Front · Word / Expression
+                </span>
 
-            <!-- If card has NO image, but has a definition/translation (that does not reveal the answer) -->
-            <div v-else-if="currentCard?.back" class="space-y-2 py-4">
-              <span class="text-xs uppercase font-black text-primary tracking-widest block">
-                Definition / Meaning
-              </span>
-              <h2 class="text-xl md:text-2xl font-bold text-text leading-tight max-w-xl mx-auto">
-                {{ currentCard.back }}
-              </h2>
-              <p class="text-xs text-text-muted font-medium">
-                Choose the correct English term:
-              </p>
-            </div>
-
-            <!-- Fallback if no image and no distinct definition -->
-            <div v-else class="flex flex-col items-center justify-center py-6 text-text-muted gap-2">
-              <span class="text-xs uppercase font-black text-primary tracking-widest block">
-                Challenge
-              </span>
-              <p class="text-sm font-semibold text-text">Choose the correct English term</p>
-            </div>
-          </div>
-
-          <!-- 4 Multiple Choice Options (A, B, C, D) -->
-          <div class="p-5 md:p-6 space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                v-for="(opt, idx) in shuffledOptions"
-                :key="`${opt}-${idx}`"
-                type="button"
-                @click="handleSelectOption(opt)"
-                :disabled="revealed"
-                class="p-4 rounded-2xl font-bold text-sm md:text-base border-2 text-left transition-all flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default"
-                :class="
-                  revealed
-                    ? opt.trim().toLowerCase() === currentCard?.front.trim().toLowerCase()
-                      ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400 shadow-sm'
-                      : selectedOption === opt
-                      ? 'bg-rose-500/15 border-rose-500 text-rose-400'
-                      : 'bg-bg/40 border-border/40 text-text-muted opacity-40'
-                    : 'bg-bg hover:bg-surface-hover border-border text-text hover:border-primary/50'
-                "
-              >
-                <div class="flex items-center gap-3 min-w-0">
+                <div class="flex items-center gap-1.5">
                   <span
-                    class="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black shrink-0 border transition-colors"
-                    :class="
-                      revealed && opt.trim().toLowerCase() === currentCard?.front.trim().toLowerCase()
-                        ? 'bg-emerald-500 text-white border-emerald-400'
-                        : revealed && selectedOption === opt
-                        ? 'bg-rose-500 text-white border-rose-400'
-                        : 'bg-surface text-text-muted border-border'
-                    "
+                    v-if="resolvedMedia.imageUrl"
+                    class="px-2.5 py-1 rounded-full text-[0.65rem] font-bold bg-primary/10 text-primary border border-primary/20 flex items-center gap-1"
                   >
-                    {{ OPTION_LETTERS[idx] || idx + 1 }}
+                    <ImageIcon class="w-3 h-3" /> Image
                   </span>
-                  <span class="truncate">{{ opt }}</span>
+                  <span
+                    v-if="resolvedMedia.video"
+                    class="px-2.5 py-1 rounded-full text-[0.65rem] font-bold bg-violet-500/10 text-violet-400 border border-violet-500/20 flex items-center gap-1"
+                  >
+                    <Film class="w-3 h-3" /> Video
+                  </span>
                 </div>
-
-                <Check
-                  v-if="revealed && opt.trim().toLowerCase() === currentCard?.front.trim().toLowerCase()"
-                  class="w-4 h-4 text-emerald-400 shrink-0"
-                />
-                <X
-                  v-else-if="revealed && selectedOption === opt"
-                  class="w-4 h-4 text-rose-400 shrink-0"
-                />
-              </button>
-            </div>
-
-            <!-- Bottom Actions: Skip (Before Reveal) -->
-            <div v-if="!revealed" class="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                @click="handleSkip"
-                class="px-4 py-2.5 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text-muted transition-all flex items-center gap-2 cursor-pointer"
-              >
-                <HelpCircle class="w-3.5 h-3.5" /> Skip this card
-              </button>
-              <span class="text-xs text-text-muted font-medium">
-                {{ remainingInQueue }} card{{ remainingInQueue === 1 ? '' : 's' }} remaining
-              </span>
-            </div>
-
-            <!-- Revealed Feedback Banner & Proceed Controls -->
-            <div v-else class="space-y-4 pt-2">
-              <!-- Re-queue Alert for Mistakes -->
-              <div
-                v-if="cardStatus !== 'correct'"
-                class="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 flex items-center gap-3"
-              >
-                <AlertTriangle class="w-4 h-4 text-amber-400 shrink-0" />
-                <p class="text-xs text-amber-300 font-semibold leading-relaxed">
-                  {{
-                    cardStatus === 'wrong'
-                      ? "Incorrect answer! This card will return for you to review before finishing."
-                      : "Card skipped! It will return before the end of the activity for you to try again."
-                  }}
-                </p>
               </div>
 
-              <!-- Correct English Term Banner with TTS & 10 Accents -->
+              <div class="my-auto py-8 text-center space-y-4">
+                <h2 class="text-3xl md:text-4xl font-black text-text tracking-tight leading-tight">
+                  {{ currentCard?.front }}
+                </h2>
+                <p
+                  v-if="cardDescription"
+                  class="text-sm md:text-base text-text-muted font-medium max-w-lg mx-auto leading-relaxed"
+                >
+                  {{ cardDescription }}
+                </p>
+
+                <div class="pt-2 flex justify-center">
+                  <button
+                    type="button"
+                    @click.stop="currentCard && handlePlayAudio(currentCard.front)"
+                    :disabled="isPlayingAudio || !currentCard"
+                    class="px-4 py-2 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Volume2 class="w-3.5 h-3.5" :class="{ 'animate-pulse': isPlayingAudio }" />
+                    <span>{{ isPlayingAudio ? 'Playing...' : 'Listen' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between pt-4 border-t border-border/50 text-xs text-text-muted">
+                <span class="inline-flex items-center gap-1.5 font-semibold text-primary">
+                  <RotateCw class="w-3.5 h-3.5" />
+                  <span>
+                    Click or press <kbd class="px-1.5 py-0.5 rounded bg-bg border border-border text-[0.65rem]">Space</kbd>
+                    to flip
+                  </span>
+                </span>
+                <span class="font-medium">
+                  {{ remainingInQueue }} card{{ remainingInQueue === 1 ? '' : 's' }} left
+                </span>
+              </div>
+            </div>
+
+            <!-- BACK FACE: Image and/or Video -->
+            <div
+              class="flip-face flip-face-back bg-surface border-2 border-primary/40 rounded-3xl shadow-xl p-6 md:p-8 min-h-[360px] md:min-h-[400px] flex flex-col justify-between gap-5"
+            >
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[0.68rem] uppercase font-black text-primary tracking-widest">
+                  Back · Visual Context
+                </span>
+
+                <div class="flex items-center gap-2" @click.stop>
+                  <!-- Toggle between Video & Image when card has both -->
+                  <div
+                    v-if="hasBothMedia"
+                    class="inline-flex rounded-xl bg-bg border border-border p-0.5 text-xs font-bold"
+                  >
+                    <button
+                      type="button"
+                      @click="activeMediaTab = 'video'"
+                      class="px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                      :class="
+                        activeMediaTab === 'video'
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'text-text-muted hover:text-text'
+                      "
+                    >
+                      <Film class="w-3 h-3" /> Video
+                    </button>
+                    <button
+                      type="button"
+                      @click="activeMediaTab = 'image'"
+                      class="px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                      :class="
+                        activeMediaTab === 'image'
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'text-text-muted hover:text-text'
+                      "
+                    >
+                      <ImageIcon class="w-3 h-3" /> Image
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    @click="handleFlip"
+                    class="px-2.5 py-1 rounded-xl bg-bg hover:bg-surface-hover border border-border text-[0.7rem] font-bold text-text-muted hover:text-text inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw class="w-3 h-3" /> Front
+                  </button>
+                </div>
+              </div>
+
+              <!-- Media Display Area (stop propagation so video controls don't flip the card) -->
               <div
-                class="bg-primary/10 border border-primary/25 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                class="flex-1 flex flex-col items-center justify-center w-full"
+                @click.stop
+              >
+                <!-- VIDEO VIEW -->
+                <template
+                  v-if="
+                    resolvedMedia.video &&
+                    (!hasBothMedia || activeMediaTab === 'video')
+                  "
+                >
+                  <!-- Embedded Video (YouTube / Vimeo / Google Drive) -->
+                  <div
+                    v-if="resolvedMedia.video.kind === 'embed'"
+                    class="w-full aspect-video rounded-2xl overflow-hidden border border-border shadow-md bg-black"
+                  >
+                    <iframe
+                      v-if="isFlipped"
+                      :src="resolvedMedia.video.embedUrl"
+                      class="w-full h-full"
+                      frameborder="0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowfullscreen
+                    />
+                  </div>
+
+                  <!-- Direct Video File (Cached via Cache API / Range Streaming) -->
+                  <div
+                    v-else-if="!videoError"
+                    class="w-full flex flex-col items-center"
+                  >
+                    <video
+                      ref="videoElementRef"
+                      :key="cachedVideoSrc"
+                      :src="cachedVideoSrc"
+                      controls
+                      playsinline
+                      preload="metadata"
+                      @error="videoError = true"
+                      class="max-h-72 md:max-h-80 w-full rounded-2xl border border-border shadow-md bg-black object-contain"
+                    />
+                  </div>
+
+                  <!-- Video Error Fallback -->
+                  <div
+                    v-else
+                    class="flex flex-col items-center justify-center gap-2 py-10 text-text-muted text-center"
+                  >
+                    <Film class="w-8 h-8 opacity-40" />
+                    <p class="text-xs font-semibold">Unable to play video inline.</p>
+                    <a
+                      :href="resolvedMedia.video.originalUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                    >
+                      Open video link <ExternalLink class="w-3 h-3" />
+                    </a>
+                  </div>
+                </template>
+
+                <!-- IMAGE VIEW -->
+                <template
+                  v-else-if="
+                    resolvedMedia.imageUrl &&
+                    (!hasBothMedia || activeMediaTab === 'image')
+                  "
+                >
+                  <img
+                    v-if="!imageError"
+                    :src="cachedImageSrc || resolvedMedia.imageUrl"
+                    :alt="currentCard?.front || 'Flashcard illustration'"
+                    @error="imageError = true"
+                    class="max-h-72 md:max-h-80 max-w-full rounded-2xl object-contain border border-border/80 shadow-md bg-bg/50 select-none"
+                    referrerpolicy="no-referrer"
+                  />
+                  <div
+                    v-else
+                    class="flex flex-col items-center justify-center gap-2 py-10 text-text-muted"
+                  >
+                    <ImageOff class="w-8 h-8 opacity-40" />
+                    <p class="text-xs font-semibold">Image unavailable</p>
+                  </div>
+                </template>
+
+                <!-- NO MEDIA FALLBACK -->
+                <div
+                  v-else
+                  class="flex flex-col items-center justify-center gap-2 py-10 text-text-muted text-center"
+                >
+                  <ImageOff class="w-8 h-8 opacity-40" />
+                  <p class="text-xs font-semibold">No image or video attached to this card yet.</p>
+                </div>
+              </div>
+
+              <!-- Term & Pronunciation Bar -->
+              <div
+                class="bg-primary/10 border border-primary/25 rounded-2xl p-3.5 md:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                @click.stop
               >
                 <div class="min-w-0 flex-1">
-                  <span class="text-[0.68rem] text-primary font-black uppercase tracking-wider block">
-                    Correct English Term
-                  </span>
-                  <span class="text-xl md:text-2xl font-extrabold text-text mt-0.5 block truncate">
+                  <span class="text-lg md:text-xl font-extrabold text-text block truncate">
                     {{ currentCard?.front }}
                   </span>
-                  <p v-if="currentCard?.explanation" class="text-xs text-text-muted mt-1.5 italic">
-                    "{{ currentCard.explanation }}"
+                  <p v-if="cardDescription" class="text-xs text-text-muted mt-0.5">
+                    {{ cardDescription }}
                   </p>
                 </div>
 
@@ -985,12 +1055,13 @@ onUnmounted(() => {
                       />
                     </button>
 
-                    <!-- Accents Dropdown Popover -->
                     <div
                       v-if="isAccentMenuOpen"
                       class="absolute right-0 bottom-full mb-2 w-64 bg-surface border border-border rounded-2xl shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-bottom-2 duration-150"
                     >
-                      <div class="px-2.5 py-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-text-muted border-b border-border/50 mb-1">
+                      <div
+                        class="px-2.5 py-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-text-muted border-b border-border/50 mb-1"
+                      >
                         Pronunciation Accent ({{ ACCENTS.length }})
                       </div>
                       <div class="max-h-60 overflow-y-auto space-y-0.5 custom-scrollbar">
@@ -1010,7 +1081,10 @@ onUnmounted(() => {
                             <span class="text-sm leading-none">{{ acc.flag }}</span>
                             <span>{{ acc.label }}</span>
                           </span>
-                          <Check v-if="acc.id === selectedAccent" class="w-3.5 h-3.5 text-primary shrink-0" />
+                          <Check
+                            v-if="acc.id === selectedAccent"
+                            class="w-3.5 h-3.5 text-primary shrink-0"
+                          />
                         </button>
                       </div>
                     </div>
@@ -1019,7 +1093,7 @@ onUnmounted(() => {
                   <!-- Listen Button -->
                   <button
                     type="button"
-                    @click="currentCard && handlePlayAudio(currentCard.front)"
+                    @click.stop="currentCard && handlePlayAudio(currentCard.front)"
                     :disabled="isPlayingAudio || !currentCard"
                     class="px-4 py-2 rounded-xl bg-primary text-white hover:bg-primary-hover active:scale-95 transition-all shadow-glow flex items-center justify-center gap-1.5 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
                   >
@@ -1028,18 +1102,40 @@ onUnmounted(() => {
                   </button>
                 </div>
               </div>
-
-              <!-- Proceed Next Button -->
-              <button
-                type="button"
-                @click="handleNext"
-                class="w-full py-4 rounded-2xl font-bold text-base bg-primary text-white hover:bg-primary-hover transition-all shadow-glow flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <span>{{ currentIndex === queue.length - 1 ? 'Finish Deck' : 'Next Card' }}</span>
-                <ArrowRight class="w-4 h-4" />
-              </button>
             </div>
           </div>
+        </div>
+
+        <!-- Action Controls Below Card -->
+        <div v-if="!isFlipped" class="flex justify-center">
+          <button
+            type="button"
+            @click="handleFlip"
+            class="w-full sm:w-auto px-8 py-3.5 rounded-2xl font-bold text-sm bg-primary text-white hover:bg-primary-hover transition-all shadow-glow inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <RotateCw class="w-4 h-4" />
+            <span>Flip Card</span>
+          </button>
+        </div>
+
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            @click="handleRate(false)"
+            class="py-3.5 px-5 rounded-2xl font-bold text-sm bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <RotateCcw class="w-4 h-4" />
+            <span>Review Again (R)</span>
+          </button>
+
+          <button
+            type="button"
+            @click="handleRate(true)"
+            class="py-3.5 px-5 rounded-2xl font-bold text-sm bg-primary text-white hover:bg-primary-hover transition-all shadow-glow flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>{{ currentIndex === queue.length - 1 ? 'Got It · Finish Deck' : 'Got It · Next Card' }}</span>
+            <ArrowRight class="w-4 h-4" />
+          </button>
         </div>
       </div>
     </main>
@@ -1047,6 +1143,44 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.flip-scene {
+  perspective: 1400px;
+}
+
+.flip-card {
+  position: relative;
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.4, 0.2, 0.2, 1);
+}
+
+.flip-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-face-front {
+  pointer-events: auto;
+}
+
+.flip-card.is-flipped .flip-face-front {
+  pointer-events: none;
+}
+
+.flip-face-back {
+  transform: rotateY(180deg);
+  pointer-events: none;
+}
+
+.flip-card.is-flipped .flip-face-back {
+  pointer-events: auto;
+}
+
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
 }

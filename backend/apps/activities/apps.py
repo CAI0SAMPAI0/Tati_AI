@@ -7,12 +7,8 @@ class ActivitiesConfig(AppConfig):
     verbose_name = "Atividades e Conteúdos Pedagógicos"
 
     def ready(self):
-        import os
         import sys
         if any(cmd in sys.argv for cmd in ["makemigrations", "migrate", "test"]):
-            return
-        # Em modo SERVERLESS (Railway App-Sleeping), evita threads de banco no boot que mantêm conexões abertas
-        if os.getenv("SERVERLESS", "false").lower() in ("true", "1", "yes"):
             return
 
         def _sanitize_legacy_levels():

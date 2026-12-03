@@ -785,16 +785,24 @@ class FlashcardAIGenerateInput(BaseModel):
 
 
 @dashboard_router.post("/flashcards/upload-image", auth=auth_required)
-def upload_dashboard_flashcard_image(request: HttpRequest, file: UploadedFile = File(...)):
+@dashboard_router.post("/flashcards/upload-media", auth=auth_required)
+def upload_dashboard_flashcard_media(request: HttpRequest, file: UploadedFile = File(...)):
     """
-    Faz upload de imagem de flashcard para o Cloudinary a partir do painel administrativo.
+    Faz upload de imagem ou vídeo de flashcard (Cloudinary ou disco local com cache).
     """
     require_staff_user(request)
-    from apps.activities.assets_service import CloudinaryService
+    from apps.activities.assets_service import FlashcardMediaService
 
     content = file.read()
-    url = CloudinaryService.upload_file(content, file.name)
-    return {"url": url}
+    try:
+        return FlashcardMediaService.save_media(
+            content,
+            filename=file.name or "media",
+            content_type=getattr(file, "content_type", "") or "",
+            request=request,
+        )
+    except ValueError as err:
+        raise HttpError(400, str(err))
 
 
 @dashboard_router.post("/flashcards/generate-ai", auth=auth_required)

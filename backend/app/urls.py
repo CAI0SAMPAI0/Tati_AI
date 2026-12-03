@@ -12,6 +12,12 @@ from apps.notifications.realtime_sse import (
 
 
 import json
+import mimetypes
+import os
+import re
+from pathlib import Path
+from django.http import FileResponse, Http404, StreamingHttpResponse
+from django.utils.http import http_date
 
 
 def favicon_view(request):
@@ -27,11 +33,79 @@ def robots_txt_view(request):
     )
 
 
+def _serve_cached_media_with_range(request, full_path: Path):
+    """Serve imagens e vídeos de flashcards com suporte a HTTP Range (206) e cache imutável."""
+    if not full_path.is_file():
+        raise Http404("Arquivo de mídia não encontrado.")
+
+    stat_res = full_path.stat()
+    file_size = stat_res.st_size
+    etag = f'"{int(stat_res.st_mtime)}-{file_size}"'
+    content_type, _ = mimetypes.guess_type(str(full_path))
+    content_type = content_type or "application/octet-stream"
+
+    cache_headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "ETag": etag,
+        "Last-Modified": http_date(stat_res.st_mtime),
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+    }
+
+    if request.META.get("HTTP_IF_NONE_MATCH") == etag:
+        resp = HttpResponse(status=304)
+        for k, v in cache_headers.items():
+            resp[k] = v
+        return resp
+
+    range_header = (request.META.get("HTTP_RANGE") or "").strip()
+    range_match = re.match(r"^bytes=(\d+)-(\d*)$", range_header)
+    if range_match:
+        start = int(range_match.group(1))
+        end = int(range_match.group(2)) if range_match.group(2) else file_size - 1
+        end = min(end, file_size - 1)
+        if start >= file_size or start > end:
+            resp = HttpResponse(status=416)
+            resp["Content-Range"] = f"bytes */{file_size}"
+            return resp
+
+        length = end - start + 1
+
+        def _file_iterator(path_obj: Path, offset: int, remaining: int, chunk_size: int = 65536):
+            with open(path_obj, "rb") as fh:
+                fh.seek(offset)
+                left = remaining
+                while left > 0:
+                    chunk = fh.read(min(chunk_size, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                    yield chunk
+
+        resp = StreamingHttpResponse(
+            _file_iterator(full_path, start, length),
+            status=206,
+            content_type=content_type,
+        )
+        resp["Content-Length"] = str(length)
+        resp["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        for k, v in cache_headers.items():
+            resp[k] = v
+        return resp
+
+    resp = FileResponse(open(full_path, "rb"), content_type=content_type)
+    resp["Content-Length"] = str(file_size)
+    for k, v in cache_headers.items():
+        resp[k] = v
+    return resp
+
+
 def protected_media_serve(request, path, document_root=None, show_indexes=False):
     """
     Protege arquivos sensíveis da pasta media.
     Arquivos em 'hub_pages/' e documentos protegidos NUNCA podem ser servidos diretamente
     sem passar pelo pipeline de autorização e marca d'água em /activities/hub/.
+    Imagens e vídeos de flashcards são servidos com suporte a Range e cache longo.
     """
     normalized_path = path.lstrip("/").replace("\\", "/")
     if normalized_path.startswith("hub_pages/") or normalized_path.startswith("secure_docs/"):
@@ -40,6 +114,16 @@ def protected_media_serve(request, path, document_root=None, show_indexes=False)
             status=403,
             content_type="application/json; charset=utf-8",
         )
+
+    if document_root and (
+        normalized_path.startswith("flashcard_media/")
+        or normalized_path.startswith("flashcard_images/")
+    ):
+        base_dir = Path(document_root).resolve()
+        candidate = (base_dir / normalized_path).resolve()
+        if str(candidate).startswith(str(base_dir) + os.sep):
+            return _serve_cached_media_with_range(request, candidate)
+
     return serve(request, path, document_root=document_root, show_indexes=show_indexes)
 
 

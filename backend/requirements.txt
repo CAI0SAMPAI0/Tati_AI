@@ -26,9 +26,8 @@ django-celery-results>=2.5.1
 django-celery-beat>=2.6.0
 redis>=5.0.3
 
-# Caching & Upstash
+# Caching (Redis)
 django-redis>=5.4.0
-upstash-redis>=1.0.0
 
 # Security & Auth
 python-jose[cryptography]>=3.3.0

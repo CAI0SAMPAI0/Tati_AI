@@ -467,17 +467,17 @@ class SecureDocumentService:
                 "id", content_id
             ).execute()
             try:
-                from app.shared.services.upstash import upstash_service
+                from app.shared.services.redis_service import redis_service
 
-                if upstash_service._ensure_connected() and upstash_service._redis:
-                    upstash_service._redis.delete("catalog:public_list")
-                    upstash_service._redis.delete("hub:active_contents")
+                if redis_service._ensure_connected() and redis_service._redis:
+                    redis_service._redis.delete("catalog:public_list")
+                    redis_service._redis.delete("hub:active_contents")
                     logging.info(
-                        f"[Upstash] Caches do catálogo invalidados pós-status: {status}"
+                        f"[Redis] Caches do catálogo invalidados pós-status: {status}"
                     )
             except Exception as cache_err:
                 logging.info(
-                    f"[Upstash] Erro ao invalidar cache pós-status: {cache_err}"
+                    f"[Redis] Erro ao invalidar cache pós-status: {cache_err}"
                 )
         except Exception as e:
             logging.info(f"[SecureDoc] Erro ao atualizar status: {e}")
@@ -657,17 +657,17 @@ class SecureDocumentService:
         ).execute()
 
         try:
-            from app.shared.services.upstash import upstash_service
+            from app.shared.services.redis_service import redis_service
 
-            if upstash_service._ensure_connected() and upstash_service._redis:
-                upstash_service._redis.delete("catalog:public_list")
-                upstash_service._redis.delete("hub:active_contents")
+            if redis_service._ensure_connected() and redis_service._redis:
+                redis_service._redis.delete("catalog:public_list")
+                redis_service._redis.delete("hub:active_contents")
                 logging.info(
-                    "[Upstash] Caches do catálogo invalidados pós-processamento completo"
+                    "[Redis] Caches do catálogo invalidados pós-processamento completo"
                 )
         except Exception as cache_err:
             logging.info(
-                f"[Upstash] Erro ao invalidar cache pós-processamento completo: {cache_err}"
+                f"[Redis] Erro ao invalidar cache pós-processamento completo: {cache_err}"
             )
 
         return {

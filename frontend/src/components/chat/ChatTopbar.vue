@@ -171,7 +171,7 @@ onUnmounted(() => {
             >
               <div class="flex items-center gap-2 truncate">
                 <span>{{ acc.flag }}</span>
-                <span class="truncate">{{ acc.label.replace(/^.*?\s/, '') }}</span>
+                <span class="truncate">{{ acc.label }}</span>
               </div>
               <Check v-if="acc.id === accent" class="w-3.5 h-3.5 text-primary shrink-0" />
             </button>

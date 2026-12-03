@@ -36,8 +36,7 @@ class WahaService:
         api_url = cls._get_api_url()
         headers = cls._get_headers()
         try:
-            # Timeout estendido (35s) para permitir cold start quando o container estiver em sleep serverless
-            with httpx.Client(timeout=35.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 # 1. Verifica status atual da sessão no WAHA
                 status_res = client.get(f"{api_url}/api/sessions/{session_name}", headers=headers)
                 current_status = None
@@ -89,8 +88,7 @@ class WahaService:
         api_url = cls._get_api_url()
         headers = cls._get_headers()
         try:
-            # Timeout estendido (35s) para permitir cold start quando o container estiver em sleep serverless
-            with httpx.Client(timeout=35.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 st_res = client.get(f"{api_url}/api/sessions/{session_name}", headers=headers)
                 if st_res.status_code == 200 and st_res.json().get("status") == "FAILED":
                     client.post(f"{api_url}/api/sessions/{session_name}/logout", headers=headers)
@@ -117,8 +115,7 @@ class WahaService:
     def stop_session(cls, session_name: str = "default") -> dict[str, Any]:
         url = f"{cls._get_api_url()}/api/sessions/{session_name}/stop"
         try:
-            # Timeout estendido (35s) para permitir cold start quando o container estiver em sleep serverless
-            with httpx.Client(timeout=35.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 res = client.post(url, headers=cls._get_headers())
                 return {"success": True, "status": "STOPPED"}
         except Exception as e:
@@ -168,8 +165,7 @@ class WahaService:
         if not api_url or "localhost" in api_url:
             return False
         try:
-            # Timeout estendido (35s) para permitir cold start quando o container estiver em sleep serverless
-            with httpx.Client(timeout=35.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 res = client.get(f"{api_url}/api/sessions", headers=cls._get_headers())
                 logger.info(f"[WAHA KeepAlive] Render WAHA ping response: {res.status_code}")
                 return res.status_code == 200

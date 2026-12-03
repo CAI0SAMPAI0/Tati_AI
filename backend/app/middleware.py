@@ -66,7 +66,6 @@ class PerformanceMiddleware:
             "/api/healthz",
             "/ping",
             "/api/ping",
-            "/gradio_api/info",
         ):
             return
         slow_threshold = float(os.getenv("PERF_SLOW_THRESHOLD_MS", "800"))
@@ -334,7 +333,6 @@ class StructuredLoggingMiddleware:
                 "/api/healthz",
                 "/ping",
                 "/api/ping",
-                "/gradio_api/info",
             ):
                 return
 

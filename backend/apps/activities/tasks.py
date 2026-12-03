@@ -72,11 +72,11 @@ def _load_pages_into_cache(content_id: str, local_dir: str, pages: list[str]) ->
 
 def _invalidate_catalog_cache() -> None:
     try:
-        from app.shared.services.upstash import upstash_service
+        from app.shared.services.redis_service import redis_service
 
-        if upstash_service._ensure_connected() and upstash_service._redis:
-            upstash_service._redis.delete("catalog:public_list")
-            upstash_service._redis.delete("hub:active_contents")
+        if redis_service._ensure_connected() and redis_service._redis:
+            redis_service._redis.delete("catalog:public_list")
+            redis_service._redis.delete("hub:active_contents")
     except Exception:
         pass
 

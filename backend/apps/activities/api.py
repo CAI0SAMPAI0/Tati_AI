@@ -1130,16 +1130,24 @@ flashcard_assets_router = Router(tags=["Flashcard Assets"])
 
 
 @flashcard_assets_router.post("/upload-image", auth=auth_required)
+@flashcard_assets_router.post("/upload-media", auth=auth_required)
 def upload_flashcard_image(request: HttpRequest, file: UploadedFile = File(...)):
     """
-    Faz upload de imagem para o Cloudinary para os flashcards.
+    Faz upload de imagem ou vídeo para os flashcards (Cloudinary ou disco local com cache).
     """
     require_teacher(request.auth)
-    from .assets_service import CloudinaryService
+    from .assets_service import FlashcardMediaService
 
     content = file.read()
-    url = CloudinaryService.upload_file(content, file.name)
-    return {"url": url}
+    try:
+        return FlashcardMediaService.save_media(
+            content,
+            filename=file.name or "media",
+            content_type=getattr(file, "content_type", "") or "",
+            request=request,
+        )
+    except ValueError as err:
+        raise HttpError(400, str(err))
 
 
 class UploadImageUrlPayload(Schema):

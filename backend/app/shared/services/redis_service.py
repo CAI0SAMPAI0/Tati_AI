@@ -5,10 +5,10 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
-class UpstashService:
+class RedisService:
     """
-    Serviço centralizado para conexão e operações no Redis / Upstash.
-    Fornece cliente direto compatível e integração com o cache do Django.
+    Serviço centralizado para conexão e operações no Redis local (Docker / VPS).
+    Fornece cliente direto via redis-py com fallback para django.core.cache.
     """
 
     def __init__(self):
@@ -19,10 +19,9 @@ class UpstashService:
         if self._connected and self._redis is not None:
             return True
 
-        redis_url = os.getenv("UPSTASH_REDIS_URL") or os.getenv("REDIS_URL")
+        redis_url = os.getenv("REDIS_URL")
         if redis_url and isinstance(redis_url, str) and redis_url.strip():
             clean_url = redis_url.strip()
-            # Valida que a URL não contém placeholders de template
             if not ("{" in clean_url or "}" in clean_url or "$" in clean_url):
                 try:
                     import redis
@@ -31,15 +30,23 @@ class UpstashService:
                     self._connected = True
                     return True
                 except Exception as err:
-                    logger.debug(f"[UpstashService] Falha ao conectar via redis-py: {err}")
+                    logger.debug(f"[RedisService] Falha ao conectar via redis-py: {err}")
 
-        # Fallback: tenta usar django.core.cache se disponível
         try:
             from django.core.cache import cache
 
             class _CacheRedisAdapter:
                 def __init__(self, cache_backend):
                     self._cache = cache_backend
+
+                def get(self, key):
+                    return self._cache.get(key)
+
+                def set(self, key, value, ex=None):
+                    return self._cache.set(key, value, timeout=ex)
+
+                def setex(self, key, ttl, value):
+                    return self._cache.set(key, value, timeout=ttl)
 
                 def delete(self, *keys):
                     for k in keys:
@@ -58,4 +65,4 @@ class UpstashService:
         return False
 
 
-upstash_service = UpstashService()
+redis_service = RedisService()

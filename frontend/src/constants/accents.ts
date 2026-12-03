@@ -7,16 +7,16 @@ export interface AccentOption {
 }
 
 export const ACCENTS: AccentOption[] = [
-  { id: 'en-US', label: '🇺🇸 American', shortLabel: 'US', desc: 'United States (Jenny)', flag: '🇺🇸' },
-  { id: 'en-GB', label: '🇬🇧 British', shortLabel: 'UK', desc: 'United Kingdom (Sonia)', flag: '🇬🇧' },
-  { id: 'en-AU', label: '🇦🇺 Australian', shortLabel: 'AU', desc: 'Australia (Natasha)', flag: '🇦🇺' },
-  { id: 'en-CA', label: '🇨🇦 Canadian', shortLabel: 'CA', desc: 'Canada (Clara)', flag: '🇨🇦' },
-  { id: 'en-IE', label: '🇮🇪 Irish', shortLabel: 'IE', desc: 'Ireland (Emily)', flag: '🇮🇪' },
-  { id: 'en-IN', label: '🇮🇳 Indian', shortLabel: 'IN', desc: 'India (Neerja)', flag: '🇮🇳' },
-  { id: 'en-ZA', label: '🇿🇦 South African', shortLabel: 'ZA', desc: 'South Africa (Leah)', flag: '🇿🇦' },
-  { id: 'en-NZ', label: '🇳🇿 New Zealand', shortLabel: 'NZ', desc: 'New Zealand (Molly)', flag: '🇳🇿' },
-  { id: 'en-CN', label: '🇨🇳 Chinese Accent', shortLabel: 'CN', desc: 'Chinese English (Xiaoxiao)', flag: '🇨🇳' },
-  { id: 'en-KR', label: '🇰🇷 Korean Accent', shortLabel: 'KR', desc: 'Korean English (SunHi)', flag: '🇰🇷' },
+  { id: 'en-US', label: 'American', shortLabel: 'US', desc: 'United States (Jenny)', flag: '🇺🇸' },
+  { id: 'en-GB', label: 'British', shortLabel: 'UK', desc: 'United Kingdom (Sonia)', flag: '🇬🇧' },
+  { id: 'en-AU', label: 'Australian', shortLabel: 'AU', desc: 'Australia (Natasha)', flag: '🇦🇺' },
+  { id: 'en-CA', label: 'Canadian', shortLabel: 'CA', desc: 'Canada (Clara)', flag: '🇨🇦' },
+  { id: 'en-IE', label: 'Irish', shortLabel: 'IE', desc: 'Ireland (Emily)', flag: '🇮🇪' },
+  { id: 'en-IN', label: 'Indian', shortLabel: 'IN', desc: 'India (Neerja)', flag: '🇮🇳' },
+  { id: 'en-ZA', label: 'South African', shortLabel: 'ZA', desc: 'South Africa (Leah)', flag: '🇿🇦' },
+  { id: 'en-NZ', label: 'New Zealand', shortLabel: 'NZ', desc: 'New Zealand (Molly)', flag: '🇳🇿' },
+  { id: 'en-CN', label: 'Chinese Accent', shortLabel: 'CN', desc: 'Chinese English (Xiaoxiao)', flag: '🇨🇳' },
+  { id: 'en-KR', label: 'Korean Accent', shortLabel: 'KR', desc: 'Korean English (SunHi)', flag: '🇰🇷' },
 ];
 
 export const DEFAULT_ACCENT = 'en-US';

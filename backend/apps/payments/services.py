@@ -20,7 +20,6 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN") or os.getenv("MERCADOPAGO_ACCESS_TOKEN", "")
-FORWARD_WEBHOOK_URL = "" if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") else os.getenv("FORWARD_WEBHOOK_URL", "")
 
 SUBSCRIPTION_PLANS = {
     "monthly": 49.90,
@@ -277,20 +276,7 @@ class MercadoPagoService:
 
     @classmethod
     def process_webhook(cls, payload: dict) -> dict:
-        # 1. Encaminha para Railway / Hugging Face se configurado
-        if FORWARD_WEBHOOK_URL:
-            try:
-                with httpx.Client(timeout=4.0) as client:
-                    client.post(FORWARD_WEBHOOK_URL, json=payload)
-                    logger.info(
-                        f"[MercadoPago] Webhook encaminhado com sucesso para: {FORWARD_WEBHOOK_URL}"
-                    )
-            except Exception as fwd_err:
-                logger.warning(
-                    f"[MercadoPago] Falha ao encaminhar webhook para {FORWARD_WEBHOOK_URL}: {fwd_err}"
-                )
-
-        # 2. Processa notificação
+        # Processa notificação do Mercado Pago
         payment_id = payload.get("data", {}).get("id") or payload.get("id")
         if not payment_id and payload.get("resource"):
             payment_id = str(payload.get("resource", "")).split("/")[-1]

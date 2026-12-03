@@ -1,12 +1,31 @@
-version: '3.8'
-
 services:
+  db:
+    image: pgvector/pgvector:pg18
+    container_name: tati_ai_db_dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tati_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-tati_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tati_dev_password}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tati_user} -d ${POSTGRES_DB:-tati_ai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   redis:
     image: redis:7-alpine
     container_name: tati_ai_redis
     restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis_dev_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -43,6 +62,7 @@ services:
       start_period: 30s
 
   backend:
+    image: tati_ai-backend:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -67,7 +87,11 @@ services:
       - DJANGO_SETTINGS_MODULE=app.settings.development
       - DEBUG=True
       - PYTHONDONTWRITEBYTECODE=1
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - USE_LOCAL_DB=true
       - REDIS_URL=redis://redis:6379/0
+      - USE_REDIS_CACHE=true
       - USE_REDIS_CHANNELS=true
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
@@ -75,6 +99,8 @@ services:
       - HERMES_API_URL=http://hermes:8642
       - HERMES_HOME_DIR=/hermes_home
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
     ports:
@@ -111,6 +137,7 @@ services:
       - PORT=3000
       - VITE_API_BASE_URL=http://localhost:8000
       - VITE_WS_BASE_URL=ws://localhost:8000
+      - VITE_DEV_PROXY_TARGET=http://backend:8000
       - NODE_ENV=development
     ports:
       - '3000:3000'
@@ -120,9 +147,7 @@ services:
       - /app/.vite
 
   celery_worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: tati_ai-backend:latest
     container_name: tati_ai_celery_worker
     restart: unless-stopped
     command:
@@ -140,7 +165,11 @@ services:
     environment:
       - DJANGO_SETTINGS_MODULE=app.settings.development
       - PYTHONDONTWRITEBYTECODE=1
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - USE_LOCAL_DB=true
       - REDIS_URL=redis://redis:6379/0
+      - USE_REDIS_CACHE=true
       - USE_REDIS_CHANNELS=true
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
@@ -150,15 +179,15 @@ services:
       - ./backend:/app
       - hermes_data:/hermes_home
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
       backend:
         condition: service_healthy
 
   celery_beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: tati_ai-backend:latest
     container_name: tati_ai_celery_beat
     restart: unless-stopped
     command: ["celery", "-A", "app", "beat", "-l", "info"]
@@ -168,19 +197,27 @@ services:
       - .env
     environment:
       - DJANGO_SETTINGS_MODULE=app.settings.development
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - USE_LOCAL_DB=true
       - REDIS_URL=redis://redis:6379/0
+      - USE_REDIS_CACHE=true
       - USE_REDIS_CHANNELS=true
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     volumes:
       - ./backend:/app
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
       backend:
         condition: service_healthy
 
 volumes:
+  postgres_dev_data:
+  redis_dev_data:
   hermes_data:
 
 

@@ -15,7 +15,7 @@ class AICache:
     - Cache de respostas de LLM para queries idempotentes (ex: dicionário, explicações de gramática).
     - Cache de vetores de embeddings (evita recomputar vetor para a mesma string).
     - Cache de retrieval semântico para perguntas frequentes de alunos.
-    - Suporta Redis / Upstash com fallback resiliente para memória local (LRU com TTL).
+    - Suporta Redis com fallback resiliente para memória local (LRU com TTL).
     """
 
     _MEMORY_STORE: Dict[str, Dict[str, Any]] = {}
@@ -47,9 +47,9 @@ class AICache:
         if time.monotonic() < cls._REDIS_COOLDOWN_UNTIL:
             return None
         try:
-            from app.shared.services.upstash import upstash_service
-            if upstash_service._ensure_connected() and upstash_service._redis:
-                return upstash_service._redis
+            from app.shared.services.redis_service import redis_service
+            if redis_service._ensure_connected() and redis_service._redis:
+                return redis_service._redis
         except Exception:
             pass
         # Evita repetir timeout TCP em cada chunk caso Redis esteja offline
