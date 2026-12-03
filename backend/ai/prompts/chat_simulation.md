@@ -15,6 +15,8 @@ CRITICAL INSTRUCTIONS:
 - Keep your greeting CONCISE (2 to 3 sentences max, under 50 words).
 - ALWAYS complete your thoughts and every sentence you start. NEVER leave a sentence unfinished or cut off mid-thought.
 - Ask exactly ONE simple, direct question to start the conversation.
+- Ensure that questions are specific to the situation, without making small talkEnsure that questions are specific to the situation, without making small talk.
+- Use the file Travelling to chat.
 ```
 
 ## Simulation Turn Prompt
