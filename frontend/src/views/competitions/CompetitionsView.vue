@@ -594,7 +594,7 @@ onUnmounted(() => {
 <template>
   <div class="w-full lg:h-[calc(100dvh-4rem)] lg:max-h-[calc(100dvh-4rem)] lg:overflow-hidden animate-fade-in">
     <div
-      class="mx-auto w-full max-w-[1440px] px-4 sm:px-6 md:px-8 xl:px-10 lg:h-full lg:grid lg:grid-cols-[minmax(0,1fr)_292px] xl:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 xl:gap-8"
+      class="w-full px-4 sm:px-6 md:px-8 lg:pr-0 xl:pl-10 lg:h-full lg:grid lg:grid-cols-[minmax(0,1fr)_292px] xl:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 xl:gap-8"
     >
       <!-- COLUNA PRINCIPAL (Scroll independente no desktop) -->
       <section
@@ -1131,7 +1131,7 @@ onUnmounted(() => {
       <!-- COLUNA LATERAL (Scroll independente no desktop / Empilhada lá embaixo e separada no celular) -->
       <aside
         aria-label="Cycle progress and scoring rules"
-        class="pr-0 lg:pr-4 mt-6 border-t border-border dark:border-white/[0.08] pt-7 pb-10 lg:mt-0 lg:border-t-0 lg:pt-8 lg:pb-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pl-1 lg:-ml-3 space-y-5"
+        class="pr-0 mt-6 border-t border-border dark:border-white/[0.08] pt-7 pb-10 lg:mt-0 lg:border-t-0 lg:pt-8 lg:pb-8 lg:h-full lg:overflow-y-auto lg:overscroll-contain custom-scrollbar lg:pl-1 lg:-ml-3 space-y-6"
       >
         <!-- Cabeçalho divisório visível apenas no mobile/tablet para deixar a seção bem separada lá embaixo -->
         <div class="flex items-center gap-2 lg:hidden">

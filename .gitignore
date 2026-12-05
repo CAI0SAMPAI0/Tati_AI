@@ -206,6 +206,7 @@ test_playwright_e2e.js
 test_word_tooltip.js
 
 docker-compose1.yml
+docker-compose.prod-tunnel.yml
 
 test-results/
 playwright-report/
