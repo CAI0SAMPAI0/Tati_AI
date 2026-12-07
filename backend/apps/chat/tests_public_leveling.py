@@ -16,9 +16,9 @@ class PublicCefrLevelingApiTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    @patch("apps.chat.audio_service.AudioService.text_to_speech", return_value="ZmFrZS1tcDM=")
+    @patch("apps.chat.services.audio.AudioService.text_to_speech", return_value="ZmFrZS1tcDM=")
     @patch(
-        "apps.chat.leveling_service.LevelingService._evaluate_answer",
+        "apps.chat.leveling.service.LevelingService._evaluate_answer",
         return_value={
             "is_correct": True,
             "mistakes": [],
@@ -50,7 +50,7 @@ class PublicCefrLevelingApiTests(TestCase):
         fake_webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 200
         fake_b64 = base64.b64encode(fake_webm).decode("ascii")
         with patch(
-            "apps.chat.audio_service.AudioService.transcribe_audio_async",
+            "apps.chat.services.audio.AudioService.transcribe_audio_async",
             new=AsyncMock(return_value="My name is Maria and I live in Brazil."),
         ):
             stt_resp = self.client.post(

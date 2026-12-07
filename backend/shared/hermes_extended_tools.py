@@ -316,7 +316,7 @@ class HermesExtendedToolExecutor:
         topic_query: str = "",
         status_filter: str = "all",
     ) -> List[Dict[str, Any]]:
-        from apps.activities.grammar_data import CATALOG as GRAMMAR_CATALOG
+        from apps.activities.services.grammar import CATALOG as GRAMMAR_CATALOG
         from apps.activities.models import (
             CEFRReference,
             Flashcard,
@@ -913,10 +913,10 @@ class HermesExtendedToolExecutor:
             TrimestralExam,
             UserVocabulary,
         )
-        from apps.chat.memory_service import StudentMemoryService
+        from apps.chat.services.memory import StudentMemoryService
         from apps.chat.models import Message
         from apps.dashboard.services import DashboardService
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
         from apps.users.models import UserError
 
         raw_id = str(
@@ -1454,7 +1454,7 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _search_rag(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.dashboard.rag_materials_service import RagMaterialsService
+        from apps.dashboard.rag import RagMaterialsService
 
         query = str(payload.get("query") or payload.get("search") or "").strip()
         top_k = max(1, min(int(payload.get("top_k") or 6), 15))
@@ -1492,7 +1492,7 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _create_rag_material(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.dashboard.rag_materials_service import RagMaterialsService
+        from apps.dashboard.rag import RagMaterialsService
 
         title = str(payload.get("title") or "").strip()
         content = str(payload.get("content") or payload.get("text_content") or payload.get("markdown") or "").strip()
@@ -1525,7 +1525,7 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _get_student_trail(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
 
         student = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
         if not student:
@@ -1542,7 +1542,7 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _toggle_student_trail_lock(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
 
         student = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
         if not student:
@@ -1959,8 +1959,18 @@ class HermesExtendedToolExecutor:
         transport = str(payload.get("transport") or ("stdio" if payload.get("command") else "http")).strip().lower()
         if transport in ("http", "sse") and not str(payload.get("url") or "").strip():
             return {"ok": False, "action": "tati_manage_mcp", "error": "MCP 'url' is required for http/sse transport."}
-        if transport == "stdio" and not str(payload.get("command") or "").strip():
-            return {"ok": False, "action": "tati_manage_mcp", "error": "MCP 'command' is required for stdio transport."}
+        if transport == "stdio":
+            cmd_str = str(payload.get("command") or "").strip()
+            raw_args = payload.get("args") or []
+            args_list = raw_args if isinstance(raw_args, list) else str(raw_args).split()
+            if not cmd_str:
+                return {"ok": False, "action": "tati_manage_mcp", "error": "MCP 'command' is required for stdio transport."}
+            if not StaffIntegrationsService.is_safe_stdio_command(cmd_str, args_list):
+                return {
+                    "ok": False,
+                    "action": "tati_manage_mcp",
+                    "error": "Blocked stdio command/args: only allowlisted MCP runners (npx, uvx) without shell/eval flags are permitted.",
+                }
 
         target_agents = StaffIntegrationsService._normalize_target_agents(
             payload.get("target_agents") or payload.get("agents"),
@@ -2087,8 +2097,11 @@ class HermesExtendedToolExecutor:
             }
 
         url = str(plugin.get("endpoint_url") or "").strip()
-        if not url.startswith(("http://", "https://")):
-            return {"ok": False, "action": "tati_run_plugin", "error": "Plugin endpoint_url must start with http:// or https://."}
+        from shared.url_safety import validate_outbound_url
+
+        is_safe, reason_or_url = validate_outbound_url(url)
+        if not is_safe:
+            return {"ok": False, "action": "tati_run_plugin", "error": f"Blocked unsafe plugin endpoint_url: {reason_or_url}"}
 
         method = str(plugin.get("method") or "POST").upper()
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -2099,7 +2112,7 @@ class HermesExtendedToolExecutor:
         query_params = payload.get("query_params") if isinstance(payload.get("query_params"), dict) else None
 
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with httpx.Client(timeout=30.0, follow_redirects=False) as client:
                 req_kwargs: Dict[str, Any] = {"headers": headers}
                 if query_params:
                     req_kwargs["params"] = query_params
@@ -2147,12 +2160,18 @@ class HermesExtendedToolExecutor:
         if not base_url:
             return {"ok": False, "error": "Instinct API / MCP URL is not configured yet."}
 
+        from shared.url_safety import validate_outbound_url
+
+        is_safe, reason_or_url = validate_outbound_url(base_url)
+        if not is_safe:
+            return {"ok": False, "error": f"Blocked unsafe Instinct URL: {reason_or_url}"}
+
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with httpx.Client(timeout=10.0, follow_redirects=False) as client:
                 if protocol == "mcp_http" or base_url.endswith("/mcp"):
                     res = client.post(
                         base_url,
@@ -2236,12 +2255,18 @@ class HermesExtendedToolExecutor:
         if not task_prompt and not tool_name:
             return {"ok": False, "action": "instinct_delegate", "error": "Provide 'task' (or 'tool') for Instinct."}
 
+        from shared.url_safety import validate_outbound_url
+
+        is_safe, reason_or_url = validate_outbound_url(base_url)
+        if not is_safe:
+            return {"ok": False, "action": "instinct_delegate", "error": f"Blocked unsafe Instinct URL: {reason_or_url}"}
+
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
         try:
-            with httpx.Client(timeout=90.0) as client:
+            with httpx.Client(timeout=90.0, follow_redirects=False) as client:
                 # 1. MCP HTTP JSON-RPC mode
                 if protocol == "mcp_http" or base_url.endswith("/mcp"):
                     rpc_body = (

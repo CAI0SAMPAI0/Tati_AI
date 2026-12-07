@@ -1350,7 +1350,7 @@ class HermesTatiToolExecutor:
           - Saves locked/draft (is_unlocked_for_student=False) by default for teacher review
         """
         from django.contrib.auth import get_user_model
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
 
         User = get_user_model()
 
@@ -1558,7 +1558,7 @@ class HermesTatiToolExecutor:
     @classmethod
     def _get_student_context(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
         from django.contrib.auth import get_user_model
-        from apps.chat.memory_service import StudentMemoryService
+        from apps.chat.services.memory import StudentMemoryService
 
         User = get_user_model()
         username = str(payload.get("username") or "").strip()
@@ -1580,7 +1580,7 @@ class HermesTatiToolExecutor:
 
     @classmethod
     def _generate_student_exam(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.activities.admin_exam_review import AdminExamReviewService
+        from apps.activities.exams.admin_review import AdminExamReviewService
 
         username = str(payload.get("username") or "").strip()
         if not username:
@@ -1588,7 +1588,6 @@ class HermesTatiToolExecutor:
         try:
             res = AdminExamReviewService.generate_student_exam(
                 username=username,
-                reviewer=getattr(staff_user, "username", "hermes"),
             )
             return {
                 "ok": True,

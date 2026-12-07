@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import { X } from 'lucide-vue-next';
+import { X, Crown } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
-import { canAccessExams } from '@/utils';
+import { canAccessExams, canAccessPlans } from '@/utils';
 import ActivitiesBookIcon from '@/components/icons/ActivitiesBookIcon.vue';
 import ExamIcon from '@/components/icons/ExamIcon.vue';
 import HistoryClockIcon from '@/components/icons/HistoryClockIcon.vue';
@@ -26,6 +26,7 @@ const route = useRoute();
 const { user } = useAuth();
 
 const showExams = computed(() => canAccessExams(user.value));
+const showPlans = computed(() => canAccessPlans(user.value));
 
 function handleItemClick() {
   if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -42,9 +43,11 @@ const navItems = computed(() => [
   { path: '/goals', icon: GoalsTargetIcon, label: 'Goals' },
   { path: '/achievements', icon: AchievementMedalIcon, label: 'Achievements' },
   { path: '/competitions', icon: CompetitionTrophyIcon, label: 'Competitions' },
+  ...(showPlans.value ? [{ path: '/profile?tab=plans', icon: Crown, label: 'Plans' }] : []),
 ]);
 
 function isItemActive(path: string) {
+  if (path === '/profile?tab=plans') return route.path === '/profile' && route.query.tab === 'plans';
   if (path === '/activities') return route.path === '/activities';
   return route.path.startsWith(path);
 }

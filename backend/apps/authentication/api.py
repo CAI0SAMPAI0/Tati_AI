@@ -8,7 +8,7 @@ from django.http import HttpRequest
 from django.utils import timezone as django_timezone
 from .models import User
 from ninja.errors import HttpError
-from .otp_service import TwoFactorService
+from .services.otp import TwoFactorService
 
 logger = logging.getLogger(__name__)
 
@@ -288,11 +288,15 @@ def google_oauth_callback(
             status=400,
         )
 
-    # 1. Verifica se esta sessão/state já foi processada com sucesso anteriormente
-    cached_state = cache.get(f"google_oauth_state_{state}")
-    if not cached_state and "__" in state:
-        unique_id = state.split("__")[0]
-        cached_state = cache.get(f"google_oauth_state_{unique_id}")
+    # 1. Valida que o state foi emitido por este servidor (bloqueia CSRF / state fixation)
+    unique_id = state.split("__")[0] if "__" in state else state
+    issued_origin = cache.get(f"google_oauth_origin_{state}") or cache.get(f"google_oauth_origin_{unique_id}")
+    cached_state = cache.get(f"google_oauth_state_{state}") or cache.get(f"google_oauth_state_{unique_id}")
+    if issued_origin is None and cached_state is None:
+        return HttpResponse(
+            "<h3>Estado OAuth inválido ou expirado. Inicie o login novamente.</h3>",
+            status=400,
+        )
 
     if cached_state and cached_state.get("ready") and cached_state.get("jwt"):
         jwt_token = cached_state["jwt"]
@@ -355,6 +359,21 @@ def google_oauth_callback(
                 is_hub_only=False,
                 access_token=access_token_str,
             )
+            if isinstance(token_res, dict) and token_res.get("requires_2fa"):
+                import json as _json
+                from shared.app_config import get_frontend_url
+
+                fallback_front = get_frontend_url()
+                ch_token = token_res.get("challenge_token", "")
+                cache.set(
+                    f"google_oauth_state_{state}",
+                    {"ready": True, "requires_2fa": True, **token_res},
+                    timeout=300,
+                )
+                return HttpResponse(
+                    f"<script>window.location.replace({_json.dumps(f'{fallback_front}/login?challenge_token={ch_token}')});</script>",
+                    content_type="text/html",
+                )
             user_dict = (
                 token_res.user.dict()
                 if hasattr(token_res.user, "dict")
@@ -375,32 +394,12 @@ def google_oauth_callback(
             if "__" in state:
                 cache.set(f"google_oauth_state_{state.split('__')[0]}", cache_data, timeout=600)
 
-    import base64
+    import html as html_lib
     import json
     from urllib.parse import quote
+    from shared.app_config import get_frontend_url
 
-    origin_meta = cache.get(f"google_oauth_origin_{state}")
-    if not origin_meta and "__" in state:
-        unique_id = state.split("__")[0]
-        origin_meta = cache.get(f"google_oauth_origin_{unique_id}")
-
-    # Fallback: decodifica metadados encapsulados no próprio state do OAuth2
-    if not origin_meta and "__" in state:
-        try:
-            b64_part = state.split("__", 1)[1]
-            padding = len(b64_part) % 4
-            if padding:
-                b64_part += "=" * (4 - padding)
-            decoded = json.loads(base64.urlsafe_b64decode(b64_part.encode()).decode())
-            if isinstance(decoded, dict):
-                origin_meta = {
-                    "origin": decoded.get("o", ""),
-                    "access": decoded.get("a", ""),
-                }
-        except Exception:
-            pass
-
-    origin_meta = origin_meta or {}
+    origin_meta = issued_origin or {}
     raw_origin = origin_meta.get("origin")
     frontend_origin = raw_origin if _is_allowed_frontend_origin(raw_origin) else ""
     is_hub = (
@@ -410,15 +409,8 @@ def google_oauth_callback(
     )
 
     if not frontend_origin:
-        frontend_origin = (
-            getattr(settings, "FRONTEND_URL", "")
-            or os.getenv("FRONTEND_URL", "")
-            or "https://tati-ai.vercel.app"
-        )
+        frontend_origin = get_frontend_url()
 
-    # Objeto de usuário enxuto e seguro para transferência via URL / bridge
-    # NUNCA incluir campos pesados como profile (leveling_history, logs, áudio) na URL
-    # para evitar erro HTTP 414 URI_TOO_LONG nos proxies/CDNs (Vercel Edge, Cloudflare).
     safe_user = {
         "id": str(user_dict.get("id") or user_dict.get("username") or ""),
         "username": str(user_dict.get("username") or ""),
@@ -437,14 +429,22 @@ def google_oauth_callback(
 
     username_val = safe_user["username"]
 
-    # Prepara valores serializados para injeção segura no JavaScript (evita quebra por aspas/newlines)
-    jwt_token_js = json.dumps(jwt_token)
-    refresh_token_js = json.dumps(refresh_token_val)
-    safe_user_json_js = json.dumps(safe_user_json)
-    safe_user_obj_js = safe_user_json
-    username_val_js = json.dumps(username_val)
-    redirect_target_js = json.dumps(redirect_target)
-    frontend_origin_js = json.dumps(frontend_origin)
+    def _js_safe(value) -> str:
+        return (
+            json.dumps(value)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        )
+
+    jwt_token_js = _js_safe(jwt_token)
+    refresh_token_js = _js_safe(refresh_token_val)
+    safe_user_json_js = _js_safe(safe_user_json)
+    safe_user_obj_js = _js_safe(safe_user)
+    username_val_js = _js_safe(username_val)
+    redirect_target_js = _js_safe(redirect_target)
+    redirect_target_attr = html_lib.escape(redirect_target, quote=True)
+    frontend_origin_js = _js_safe(frontend_origin)
 
     html = f"""
     <!DOCTYPE html>
@@ -500,7 +500,7 @@ def google_oauth_callback(
         <div class="spinner"></div>
         <h2 style="margin: 0 0 8px 0;">Autenticado com sucesso!</h2>
         <p style="color: #9ca3af; margin: 0 0 12px 0;">Redirecionando para o aplicativo...</p>
-        <a class="btn" href="{redirect_target}">Entrar Agora</a>
+        <a class="btn" href="{redirect_target_attr}">Entrar Agora</a>
         <script>
             // 1. Salva credenciais imediatamente no localStorage e cookie
             try {{
@@ -544,13 +544,19 @@ def google_oauth_callback(
 @auth_router.get("/google/poll/{state}")
 def poll_google_login(request: HttpRequest, state: str):
     """
-    Polling para o app mobile verificar se o login social do Google foi concluído.
+    Polling de uso único para o app mobile verificar se o login social do Google foi concluído.
+    Consome (deleta) o token do cache imediatamente na primeira leitura bem-sucedida.
     """
     from django.core.cache import cache
 
-    data = cache.get(f"google_oauth_state_{state}")
+    cache_key = f"google_oauth_state_{state}"
+    data = cache.get(cache_key)
     if not data:
         return {"ready": False}
+    if data.get("ready"):
+        cache.delete(cache_key)
+        if "__" in state:
+            cache.delete(f"google_oauth_state_{state.split('__')[0]}")
     return data
 
 
@@ -567,6 +573,7 @@ from pydantic import BaseModel
 
 class PasswordResetProfileInput(BaseModel):
     new_password: str
+    current_password: Optional[str] = None
 
 
 @auth_router.post("/forgot-password")
@@ -590,16 +597,36 @@ def reset_password(request: HttpRequest, payload: ResetPasswordInput):
 def reset_password_profile(request: HttpRequest, payload: PasswordResetProfileInput):
     """
     Atualiza a senha do usuário logado diretamente na página de perfil.
+    Exige current_password para contas que já possuem senha cadastrada e revoga tokens anteriores.
     """
+    from .security import verify_password
+
     user: User = request.auth
     if not payload.new_password or len(payload.new_password) < 6:
         raise HttpError(400, "A senha deve conter no mínimo 6 caracteres.")
-    user.set_password(payload.new_password)
-    user.save()
+
+    full_user = User.objects.filter(username=user.username).first() or user
+    has_existing_password = bool(
+        full_user.password
+        and full_user.password != "google_authenticated"
+        and full_user.has_usable_password()
+    )
+    if has_existing_password:
+        if not payload.current_password or not verify_password(payload.current_password, full_user.password):
+            raise HttpError(400, "Senha atual inválida ou não informada.")
+
+    prof = full_user.profile if isinstance(full_user.profile, dict) else {}
+    prof["token_version"] = int(prof.get("token_version") or 0) + 1
+    full_user.profile = prof
+    full_user.set_password(payload.new_password)
+    full_user.save(update_fields=["password", "profile"])
+    token_res = AuthService.build_token_response(full_user)
     return {
         "ok": True,
         "message": "Senha atualizada com sucesso.",
         "detail": "Senha alterada.",
+        "access_token": token_res.access_token,
+        "refresh_token": token_res.refresh_token,
     }
 
 
@@ -635,31 +662,35 @@ def get_profile(request: HttpRequest):
 def user_presence_offline(request: HttpRequest):
     """
     Recebe beacon rapido do navegador ao fechar aba/navegador (navigator.sendBeacon)
-    garantindo que o status fique offline instantaneamente (0ms) mesmo ao fechar a janela.
+    exigindo JWT válido (header Authorization ou campo token no payload) para impedir DoS de presença.
     """
     try:
         import json
+        from .security import decode_token
+
         body = json.loads(request.body.decode("utf-8")) if request.body else {}
-        username = body.get("username")
-        if username:
-            from apps.notifications.presence import PresenceService
-            PresenceService.force_offline(username)
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        token = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else str(body.get("token") or "").strip()
+        )
+        payload = decode_token(token) if token else None
+        if payload and payload.get("type") != "refresh" and payload.get("token_type") != "hub_page_view":
+            username = payload.get("sub")
+            if username:
+                from apps.notifications.realtime.presence import PresenceService
+
+                PresenceService.force_offline(username)
     except Exception as e:
         logger.debug(f"[PresenceBeacon] Erro: {e}")
     return {"ok": True}
 
 
-@profile_router.post("/heartbeat", auth=auth_required)
-@auth_router.post("/heartbeat", auth=auth_required)
-def user_heartbeat(request: HttpRequest):
-    """
-    Heartbeat leve enviado periodicamente pelo frontend enquanto o aluno
-    está ativo para manter o status 'Online' no dashboard em tempo real.
-    """
-    user: User = request.auth
+def _record_user_heartbeat(user: User) -> dict:
     now = django_timezone.now()
     try:
-        from apps.notifications.presence import PresenceService
+        from apps.notifications.realtime.presence import PresenceService
 
         PresenceService.mark_http_active(user.username)
     except Exception as e:
@@ -669,6 +700,18 @@ def user_heartbeat(request: HttpRequest):
     except Exception as e:
         logger.debug(f"[Heartbeat] Erro ao atualizar presença no DB: {e}")
     return {"ok": True, "active": True, "timestamp": now.isoformat()}
+
+
+@profile_router.post("/heartbeat", auth=auth_required, operation_id="profile_heartbeat_post")
+def profile_heartbeat(request: HttpRequest):
+    """Heartbeat periódico no router de perfil para manter status Online."""
+    return _record_user_heartbeat(request.auth)
+
+
+@auth_router.post("/heartbeat", auth=auth_required, operation_id="auth_heartbeat_post")
+def user_heartbeat(request: HttpRequest):
+    """Heartbeat periódico no router de autenticação para manter status Online."""
+    return _record_user_heartbeat(request.auth)
 
 
 @profile_router.put("", response=UserOut, auth=auth_required)
@@ -681,13 +724,17 @@ def update_profile(request: HttpRequest, payload: ProfileUpdateInput):
     """
     user: User = request.auth
     update_data = payload.dict(exclude_unset=True)
-    profile_dict = user.profile if isinstance(user.profile, dict) else {}
+    profile_dict = dict(user.profile) if isinstance(user.profile, dict) else {}
+    fields_to_save: set[str] = {"profile", "updated_at"}
+    prev_phone = user.phone
 
     # Campos que residem dentro do JSON de perfil
     for subfield in [
         "responsible_email",
         "whatsapp_number",
         "allow_whatsapp_notifications",
+        "allow_email_notifications",
+        "email_notification_categories",
         "occupation",
         "focus",
         "preferred_accent",
@@ -721,16 +768,68 @@ def update_profile(request: HttpRequest, payload: ProfileUpdateInput):
     elif profile_dict.get("whatsapp_number") and not user.phone:
         user.phone = profile_dict["whatsapp_number"]
 
+    _SAFE_PROFILE_DICT_KEYS = {
+        "responsible_email",
+        "whatsapp_number",
+        "allow_whatsapp_notifications",
+        "allow_email_notifications",
+        "email_notification_categories",
+        "occupation",
+        "focus",
+        "preferred_accent",
+        "accent",
+        "autoplay_chat_audio",
+        "audio_speed",
+        "translation_mode",
+        "word_tooltip",
+        "send_with_enter",
+        "notification_preferences",
+        "nickname",
+        "native_language",
+        "theme",
+        "bio",
+    }
     if "profile" in update_data and isinstance(update_data["profile"], dict):
-        profile_dict.update(update_data["profile"])
+        for k, v in update_data["profile"].items():
+            if k in _SAFE_PROFILE_DICT_KEYS:
+                profile_dict[k] = v
+
+    if (
+        profile_dict.get("allow_email_notifications")
+        or profile_dict.get("allow_whatsapp_notifications")
+        or any(bool(v) for v in (profile_dict.get("email_notification_categories") or {}).values())
+    ):
+        profile_dict["notifications_disabled"] = False
 
     user.profile = profile_dict
 
-    # Campos diretos no modelo
+    if user.phone != prev_phone:
+        fields_to_save.add("phone")
+
+    # Validação de e-mail (unicidade + formato + bloqueio de escalação para SUPERADMIN_EMAILS)
+    if "email" in update_data and update_data["email"] is not None:
+        new_email = str(update_data["email"]).strip().lower()
+        if new_email and ("@" not in new_email or "." not in new_email.split("@")[-1]):
+            raise HttpError(400, "E-mail inválido.")
+        if new_email and new_email != (user.email or "").strip().lower():
+            from django.conf import settings as _dj_settings
+
+            if new_email in getattr(_dj_settings, "SUPERADMIN_EMAILS", []) and not user.is_superuser:
+                raise HttpError(403, "Este e-mail não pode ser atribuído ao perfil.")
+            if User.objects.filter(email__iexact=new_email).exclude(username=user.username).exists():
+                raise HttpError(409, "Este e-mail já está em uso por outra conta.")
+            user.email = new_email
+            fields_to_save.add("email")
+            if isinstance(profile_dict.get("two_factor"), dict):
+                tf_cfg = dict(profile_dict["two_factor"])
+                tf_cfg["email"] = new_email
+                profile_dict["two_factor"] = tf_cfg
+                user.profile = profile_dict
+
+    # Campos diretos/propriedades no modelo (exceto email, já tratado acima)
     for field in [
         "name",
         "nickname",
-        "email",
         "level",
         "avatar_url",
         "native_language",
@@ -740,8 +839,12 @@ def update_profile(request: HttpRequest, payload: ProfileUpdateInput):
         if field in update_data and update_data[field] is not None:
             if hasattr(user, field):
                 setattr(user, field, update_data[field])
+                if field in ("name", "level", "phone"):
+                    fields_to_save.add(field)
+                elif field == "timezone":
+                    fields_to_save.add("streak_data")
 
-    user.save()
+    user.save(update_fields=[f for f in fields_to_save if hasattr(user, f)])
     return AuthService._build_user_out(user)
 
 
@@ -749,16 +852,27 @@ def update_profile(request: HttpRequest, payload: ProfileUpdateInput):
 @profile_router.post("/avatar/", auth=auth_required)
 def upload_avatar(request: HttpRequest, file: UploadedFile = File(...)):
     """
-    Salva foto de perfil enviada pelo aluno e retorna a URL/DataURI da imagem.
+    Salva foto de perfil enviada pelo aluno com validação de tamanho (<= 2MB) e tipo raster seguro.
     """
     import base64
-    content = file.read()
-    mime = file.content_type or "image/jpeg"
+
+    allowed_mimes = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+    mime = (file.content_type or "").lower().split(";")[0].strip()
+    if mime not in allowed_mimes:
+        raise HttpError(400, "Formato de imagem inválido. Envie JPG, PNG, WEBP ou GIF.")
+
+    max_bytes = 2 * 1024 * 1024
+    content = file.read(max_bytes + 1)
+    if not content:
+        raise HttpError(400, "Arquivo vazio.")
+    if len(content) > max_bytes:
+        raise HttpError(413, "A foto de perfil deve ter no máximo 2 MB.")
+
     b64 = base64.b64encode(content).decode("utf-8")
     data_uri = f"data:{mime};base64,{b64}"
     user: User = request.auth
     user.avatar_url = data_uri
-    user.save()
+    user.save(update_fields=["profile", "updated_at"])
     return {"avatar_url": user.avatar_url}
 
 
@@ -774,8 +888,9 @@ def delete_own_account(request: HttpRequest):
     return DashboardService.delete_student(user.username)
 
 def _client_ip(request: HttpRequest) -> str:
-    xff = request.META.get("HTTP_X_FORWARDED_FOR")
-    return xff.split(",")[0].strip() if xff else request.META.get("REMOTE_ADDR", "")
+    from shared.app_config import get_trusted_client_ip
+
+    return get_trusted_client_ip(request)
 
 
 @auth_router.get("/2fa/status", auth=auth_required)

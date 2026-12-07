@@ -26,7 +26,7 @@ import {
   ExternalLink,
   Award,
 } from 'lucide-vue-next';
-import { apiGet, apiPost } from '@/api/client';
+import { apiGet, apiPost, apiPut } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
@@ -99,6 +99,39 @@ interface CatalogItem {
 }
 
 const toast = useToast();
+
+const trailRequiresPayment = ref(false);
+const isTogglingTrailPolicy = ref(false);
+
+async function loadTrailAccessPolicy() {
+  try {
+    const res = await apiGet<{ require_payment?: boolean }>('/dashboard/trails/access-policy');
+    trailRequiresPayment.value = Boolean(res?.require_payment);
+  } catch {
+    // Keep default free mode if unable to load
+  }
+}
+
+async function handleToggleTrailAccessPolicy() {
+  if (isTogglingTrailPolicy.value) return;
+  isTogglingTrailPolicy.value = true;
+  const nextValue = !trailRequiresPayment.value;
+  try {
+    const res = await apiPut<{ require_payment: boolean }>('/dashboard/trails/access-policy', {
+      require_payment: nextValue,
+    });
+    trailRequiresPayment.value = Boolean(res?.require_payment);
+    toast.success(
+      trailRequiresPayment.value
+        ? 'Trilha de Aprendizagem agora exige assinatura ativa.'
+        : 'Trilha de Aprendizagem liberada gratuitamente para os alunos.'
+    );
+  } catch (err: any) {
+    toast.error(err?.data?.detail || 'Erro ao atualizar política de acesso da trilha.');
+  } finally {
+    isTogglingTrailPolicy.value = false;
+  }
+}
 
 const students = ref<any[]>([]);
 const selectedUsername = ref<string>('');
@@ -354,6 +387,7 @@ function handleExamWsUpdate(event?: any) {
 }
 
 onMounted(() => {
+  loadTrailAccessPolicy();
   loadStudents();
   window.addEventListener('learning-trail-step-updated', handleLearningTrailUpdate);
   window.addEventListener('learning-trail-updated', handleFullTrailUpdate);
@@ -1020,6 +1054,24 @@ async function handleExecuteClone() {
 
       <!-- Action Toolbar -->
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          :disabled="isTogglingTrailPolicy"
+          @click="handleToggleTrailAccessPolicy"
+          :class="[
+            'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50',
+            trailRequiresPayment
+              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25'
+              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20',
+          ]"
+          title="Alternar entre acesso gratuito (atual) ou exclusivo para assinantes"
+        >
+          <Loader2 v-if="isTogglingTrailPolicy" class="w-3.5 h-3.5 animate-spin" />
+          <Lock v-else-if="trailRequiresPayment" class="w-3.5 h-3.5" />
+          <Unlock v-else class="w-3.5 h-3.5" />
+          <span>{{ trailRequiresPayment ? 'Trilha: Só Assinantes' : 'Trilha: Gratuita' }}</span>
+        </button>
+
         <button
           type="button"
           @click="openCloneModal('from_student')"

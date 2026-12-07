@@ -1,4 +1,7 @@
+import logging
 from typing import List, Optional
+
+logger = logging.getLogger(__name__)
 from ninja import Router
 from django.http import HttpRequest as DjangoHttpRequest
 from ninja.errors import HttpError
@@ -29,6 +32,7 @@ from .services import (
     WeeklyPlanService,
 )
 from apps.activities.services import VocabularyService
+from apps.notifications.services.eligibility import normalize_email_notification_categories
 
 
 class HttpRequest(DjangoHttpRequest):
@@ -53,19 +57,22 @@ def get_access_control(request: HttpRequest):
 @users_router.get("/permissions/subscription", auth=auth_required)
 def get_subscription_permissions(request: HttpRequest):
     """
-    Retorna detalhes de validade da assinatura do aluno.
+    Retorna detalhes de validade da assinatura do aluno respeitando expires_at real.
     """
+    from apps.payments.services import MercadoPagoService
+
     user = request.auth
-    is_active = bool(
-        user.is_premium_active
-        or user.is_exempt
-        or user.role in ["admin", "teacher", "staff", "programador", "professor"]
+    is_active, active_sub = MercadoPagoService.has_active_subscription(user)
+    valid_until = (
+        active_sub.expires_at.isoformat()
+        if (active_sub and active_sub.expires_at)
+        else None
     )
     return {
         "is_subscribed": is_active,
         "is_active": is_active,
-        "plan": "pro" if is_active else "free",
-        "valid_until": "2099-12-31T23:59:59Z" if is_active else None,
+        "plan": (active_sub.plan_type if active_sub else "pro") if is_active else "free",
+        "valid_until": valid_until,
         "status": "active" if is_active else "inactive",
     }
 
@@ -162,14 +169,12 @@ def delete_goal(request: HttpRequest, goal_id: str):
 # Vocabulário e dicionário pessoal 
 
 
-@users_router.get("/vocabulary", auth=auth_optional)
+@users_router.get("/vocabulary", auth=auth_required)
 def get_vocabulary(request: HttpRequest):
     """
-    Retorna a lista completa de palavras do vocabulário do aluno.
+    Retorna a lista completa de palavras do vocabulário do aluno autenticado.
     """
-    user = request.auth if isinstance(request.auth, User) else None
-    username = user.username if user else "aluno"
-    return VocabularyService.list_vocabulary(username)
+    return VocabularyService.list_vocabulary(request.auth.username)
 
 
 class AddVocabularyInput(BaseModel):
@@ -178,16 +183,14 @@ class AddVocabularyInput(BaseModel):
     example: Optional[str] = ""
 
 
-@users_router.post("/vocabulary/add", auth=auth_optional)
-@users_router.post("/vocabulary", auth=auth_optional)
+@users_router.post("/vocabulary/add", auth=auth_required)
+@users_router.post("/vocabulary", auth=auth_required)
 def add_vocabulary_word(request: HttpRequest, payload: AddVocabularyInput):
     """
-    Adiciona uma nova palavra ao vocabulário do aluno.
+    Adiciona uma nova palavra ao vocabulário do aluno autenticado.
     """
-    user = request.auth if isinstance(request.auth, User) else None
-    username = user.username if user else "aluno"
     return VocabularyService.add_word(
-        username=username,
+        username=request.auth.username,
         word=payload.word,
         definition=payload.definition or "",
         example=payload.example or "",
@@ -202,14 +205,12 @@ def lookup_dictionary_word(request: HttpRequest, word: str):
     return VocabularyService.lookup_dictionary(word)
 
 
-@users_router.get("/vocabulary/due", auth=auth_optional)
+@users_router.get("/vocabulary/due", auth=auth_required)
 def get_due_vocabulary(request: HttpRequest):
     """
-    Retorna palavras com revisão pendente hoje.
+    Retorna palavras com revisão pendente hoje para o aluno autenticado.
     """
-    user = request.auth if isinstance(request.auth, User) else None
-    username = user.username if user else "aluno"
-    return VocabularyService.list_vocabulary(username)
+    return VocabularyService.list_vocabulary(request.auth.username)
 
 
 # Plano semanal pedagógico de estudos 
@@ -262,20 +263,47 @@ def get_weekly_plan_progress(request: HttpRequest):
 def get_student_trail(request: HttpRequest):
     """
     Returns the student's custom Learning Trail with phases, live step statuses, and Phase Exam state.
-    Access is unlocked individually per student by Teacher Tatiana from the Admin Dashboard.
+    Access is unlocked individually per student by Teacher Tatiana from the Admin Dashboard,
+    and respects Tatiana's paid-gating policy when enabled.
     """
     from django.core.cache import cache
-    from .learning_trails import LearningTrailService
+    from shared.integrations_service import StaffIntegrationsService
+    from shared.app_config import is_staff_user
+    from apps.payments.services import MercadoPagoService
+    from .services.learning_trails import LearningTrailService
 
     user = request.auth
     # Refresh user weekly_plan to make sure unlock state is always up-to-date
     fresh_user = User.objects.filter(username=user.username).first() or user
+    policy = StaffIntegrationsService.get_learning_trail_access_policy()
+    require_payment = bool(policy.get("require_payment", False))
+
+    if require_payment and not is_staff_user(fresh_user) and not getattr(fresh_user, "is_special_access", False):
+        has_sub, _ = MercadoPagoService.has_active_subscription(fresh_user)
+        if not has_sub:
+            return {
+                "is_in_testing": True,
+                "is_unlocked_for_student": False,
+                "is_paywall_locked": True,
+                "requires_subscription": True,
+                "require_payment_policy": True,
+                "has_trail_access": False,
+                "title": "Learning Trail",
+                "level": getattr(fresh_user, "level", "A1") or "A1",
+                "teacher_notes": "A Trilha de Aprendizagem personalizada é exclusiva para assinantes ativos. Escolha seu plano no Perfil para desbloquear!",
+                "phases": [],
+            }
+
     is_unlocked = LearningTrailService.is_trail_unlocked_for_student(fresh_user)
 
     if not is_unlocked:
         return {
             "is_in_testing": True,
             "is_unlocked_for_student": False,
+            "is_paywall_locked": False,
+            "requires_subscription": False,
+            "require_payment_policy": require_payment,
+            "has_trail_access": False,
             "title": "Learning Trail",
             "level": getattr(fresh_user, "level", "A1") or "A1",
             "teacher_notes": "Your custom Learning Trail is being prepared by Teacher Tatiana and will be unlocked soon!",
@@ -285,9 +313,15 @@ def get_student_trail(request: HttpRequest):
     cache_key = f"user_trail_{str(fresh_user.username).strip().lower()}"
     cached = cache.get(cache_key)
     if cached is not None and cached.get("is_unlocked_for_student", True):
+        cached["require_payment_policy"] = require_payment
+        cached["is_paywall_locked"] = False
+        cached["requires_subscription"] = False
         return cached
 
     trail = LearningTrailService.get_student_trail(fresh_user)
+    trail["require_payment_policy"] = require_payment
+    trail["is_paywall_locked"] = False
+    trail["requires_subscription"] = False
     cache.set(cache_key, trail, 300)
     return trail
 
@@ -306,8 +340,25 @@ def toggle_trail_step(request: HttpRequest, payload: StepToggleInput):
     Updates a trail step's live status ('pending', 'doing', or 'completed') by the student
     and broadcasts real-time updates via WebSocket to the teacher dashboard.
     """
-    from .learning_trails import LearningTrailService
+    from .services.learning_trails import LearningTrailService
+    from shared.integrations_service import StaffIntegrationsService
+    from shared.app_config import is_staff_user
+    from apps.payments.services import MercadoPagoService
     from django.core.cache import cache
+
+    fresh_user = User.objects.filter(username=request.auth.username).first() or request.auth
+    policy = StaffIntegrationsService.get_learning_trail_access_policy()
+    if (
+        policy.get("require_payment", False)
+        and not is_staff_user(fresh_user)
+        and not getattr(fresh_user, "is_special_access", False)
+    ):
+        has_sub, _ = MercadoPagoService.has_active_subscription(fresh_user)
+        if not has_sub:
+            raise HttpError(
+                402,
+                "A Trilha de Aprendizagem exige assinatura ativa no momento. Acesse seu Perfil > Planos para liberar.",
+            )
 
     try:
         res = LearningTrailService.toggle_step(
@@ -322,6 +373,7 @@ def toggle_trail_step(request: HttpRequest, payload: StepToggleInput):
         raise HttpError(400, str(e))
 
     cache.delete(f"user_trail_{request.auth.username}")
+    cache.delete(f"user_trail_{str(request.auth.username).strip().lower()}")
     cache.delete(f"user_goals_{request.auth.username}")
     return res
 
@@ -379,13 +431,12 @@ def get_study_time(request: HttpRequest):
     }
 
 
-@users_router.get("/progress/fluency-evolution", auth=auth_optional)
+@users_router.get("/progress/fluency-evolution", auth=auth_required)
 def get_fluency_evolution(request: HttpRequest):
     """
     Retorna a evolução de fluência do aluno (pronúncia e nível CEFR).
     """
-    user = request.auth if isinstance(request.auth, User) else None
-    return ProgressReportService.get_fluency_evolution(user)
+    return ProgressReportService.get_fluency_evolution(request.auth)
 
 
 @users_router.get("/progress/ranking/by-level", auth=auth_optional)
@@ -443,24 +494,34 @@ def get_ranking_winners(request: HttpRequest):
     return MonthlyCompetitionService.get_past_winners()
 
 
-@users_router.get("/progress/report/download", auth=auth_optional)
-@users_router.get("/report/download", auth=auth_optional)
+@users_router.get("/progress/report/download", auth=auth_required)
+@users_router.get("/report/download", auth=auth_required)
 def download_progress_report(request: HttpRequest, lang: str = "pt-BR"):
     """
-    Gera e retorna o PDF do relatório de evolução pedagógica para download.
+    Gera e retorna o PDF do relatório de evolução pedagógica para download (limpando arquivo temporário).
     """
-    from django.http import FileResponse
-    from .progress_report import ProgressReportGenerator
+    import io
     import os
+    from django.http import FileResponse
+    from .services.progress_report import ProgressReportGenerator
 
-    username = request.auth.username if isinstance(request.auth, User) else "aluno"
+    username = request.auth.username
     pdf_path = ProgressReportGenerator.generate_student_report(username, lang=lang)
 
     if not os.path.exists(pdf_path):
         raise HttpError(500, "Erro ao gerar arquivo PDF do relatório.")
 
+    try:
+        with open(pdf_path, "rb") as f:
+            pdf_bytes = f.read()
+    finally:
+        try:
+            os.remove(pdf_path)
+        except OSError:
+            pass
+
     return FileResponse(
-        open(pdf_path, "rb"),
+        io.BytesIO(pdf_bytes),
         content_type="application/pdf",
         filename=f"TatiAI_Report_{username}.pdf",
     )
@@ -474,7 +535,7 @@ def send_progress_report_email(request: HttpRequest):
     """
     import base64
     import os
-    from .progress_report import ProgressReportGenerator
+    from .services.progress_report import ProgressReportGenerator
     from apps.notifications.services import BrevoEmailService
 
     user = request.auth
@@ -487,9 +548,17 @@ def send_progress_report_email(request: HttpRequest):
         if not os.path.exists(pdf_path):
             raise HttpError(500, "Failed to generate PDF report file.")
 
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
+        try:
+            with open(pdf_path, "rb") as f:
+                pdf_bytes = f.read()
+        finally:
+            try:
+                os.remove(pdf_path)
+            except OSError:
+                pass
         b64_pdf = base64.b64encode(pdf_bytes).decode("utf-8")
+
+        from shared.app_config import get_frontend_url
 
         first_name = (user.name or user.username or "Student").strip().split()[0].capitalize()
         subject = "Your Learning Evolution Report - Teacher Tatiana Duarte"
@@ -501,7 +570,7 @@ def send_progress_report_email(request: HttpRequest):
                 "Attached to this email, you will find your detailed PDF report with your weekly and monthly completed activities, learning insights, and consistency metrics.",
                 "Consistency is key to reaching fluency. Keep up the great practice!"
             ],
-            action_url="https://tati-ai.vercel.app/progress",
+            action_url=get_frontend_url("/progress"),
             action_label="View Your Progress on Tati AI",
             title_header="Teacher Tatiana Duarte",
             subtitle_header="Your Personal AI English Tutor",
@@ -562,24 +631,30 @@ def get_notification_preferences(request: HttpRequest):
     custom_prefs = profile.get("notification_preferences") or {}
 
     streaks = custom_prefs.get("streaks") or {
-        "email": profile.get("allow_email_notifications", True),
-        "push": profile.get("streak_alerts", True),
+        "email": profile.get("allow_email_notifications", False),
+        "push": profile.get("streak_alerts", False),
     }
     challenges = custom_prefs.get("challenges") or {
-        "email": profile.get("allow_email_notifications", True),
-        "push": True,
+        "email": profile.get("allow_email_notifications", False),
+        "push": False,
     }
     cefr = custom_prefs.get("cefr") or {
-        "email": profile.get("allow_email_notifications", True),
-        "push": True,
+        "email": profile.get("allow_email_notifications", False),
+        "push": False,
     }
 
     return {
         "whatsapp_enabled": profile.get("allow_whatsapp_notifications", False),
         "allow_whatsapp_notifications": profile.get("allow_whatsapp_notifications", False),
-        "email_enabled": profile.get("allow_email_notifications", True),
-        "daily_reminder": profile.get("daily_reminder", True),
-        "streak_alerts": profile.get("streak_alerts", True),
+        "email_enabled": profile.get("allow_email_notifications", False),
+        "allow_email_notifications": profile.get("allow_email_notifications", False),
+        "notifications_disabled": bool(profile.get("notifications_disabled", False)),
+        "email_notification_categories": normalize_email_notification_categories(
+            profile.get("email_notification_categories"),
+            default_enabled=bool(profile.get("allow_email_notifications", False)),
+        ),
+        "daily_reminder": profile.get("daily_reminder", False),
+        "streak_alerts": profile.get("streak_alerts", False),
         "whatsapp_number": profile.get("whatsapp_number", "") or getattr(user, "phone", "") or "",
         "autoplay_chat_audio": profile.get("autoplay_chat_audio", False),
         "streaks": streaks,
@@ -596,6 +671,8 @@ class NotificationPreferencesInput(BaseModel):
     whatsapp_number: Optional[str] = None
     allow_whatsapp_notifications: Optional[bool] = None
     allow_email_notifications: Optional[bool] = None
+    email_notification_categories: Optional[dict] = None
+    notifications_disabled: Optional[bool] = None
     streaks: Optional[dict] = None
     challenges: Optional[dict] = None
     cefr: Optional[dict] = None
@@ -624,6 +701,32 @@ def update_notification_preferences(
         profile["allow_email_notifications"] = data["email_enabled"]
     if "allow_email_notifications" in data:
         profile["allow_email_notifications"] = data["allow_email_notifications"]
+    if "email_notification_categories" in data and isinstance(
+        data["email_notification_categories"], dict
+    ):
+        merged_cats = normalize_email_notification_categories(
+            profile.get("email_notification_categories"),
+            default_enabled=bool(profile.get("allow_email_notifications", False)),
+        )
+        for cat_key in merged_cats:
+            if cat_key in data["email_notification_categories"]:
+                merged_cats[cat_key] = bool(data["email_notification_categories"][cat_key])
+        profile["email_notification_categories"] = merged_cats
+    if "notifications_disabled" in data:
+        profile["notifications_disabled"] = bool(data["notifications_disabled"])
+    elif any(
+        [
+            bool(profile.get("allow_email_notifications", False)),
+            bool(profile.get("allow_whatsapp_notifications", False)),
+            bool(profile.get("daily_reminder", False)),
+            bool(profile.get("streak_alerts", False)),
+            any(
+                bool(v)
+                for v in (profile.get("email_notification_categories") or {}).values()
+            ),
+        ]
+    ):
+        profile["notifications_disabled"] = False
 
     if "daily_reminder" in data:
         profile["daily_reminder"] = data["daily_reminder"]

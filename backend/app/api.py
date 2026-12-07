@@ -76,13 +76,13 @@ api = AppNinjaAPI(
 
 @api.exception_handler(Exception)
 def global_exception_handler(request, exc):
+    from django.conf import settings
+
     logger.exception(f"Erro não tratado: {exc}")
     return JsonResponse(
         {
             "detail": "Internal Server Error",
-            "error": str(exc)
-            if os.getenv("DEBUG", "False").lower() in ("true", "1")
-            else "Erro interno no servidor.",
+            "error": str(exc) if getattr(settings, "DEBUG", False) else "Erro interno no servidor.",
             "path": request.path,
         },
         status=500,
@@ -122,17 +122,20 @@ async def health_check(request):
                     _health_cache_state["db_status"] = "ok"
                     _health_cache_state["db_msg"] = "Database connection verified successfully"
                 except Exception as e:
+                    logger.error(f"[Health] Database ping failed: {e}")
                     _health_cache_state["db_status"] = "error"
-                    _health_cache_state["db_msg"] = f"TEST_FAILED: {e}"
+                    _health_cache_state["db_msg"] = "Database connection check failed"
                 _health_cache_state["checked_at"] = time.monotonic()
 
-    return {
-        "status": "ok",
+    is_ok = _health_cache_state["db_status"] == "ok"
+    payload = {
+        "status": "ok" if is_ok else "error",
         "database": _health_cache_state["db_status"],
         "service": "Teacher Tati API (Django-Ninja)",
         "version": "2.2.0",
         "db_check": _health_cache_state["db_msg"],
     }
+    return JsonResponse(payload, status=200 if is_ok else 503)
 
 
 @api.get("/metrics", tags=["System"])
@@ -147,10 +150,27 @@ async def metrics(request):
 def metrics_prometheus(request):
     """
     Endpoint Prometheus text exposition (latência/tokens de IA, Colab CLI e último backup).
-    Consumido pelo Prometheus interno da VPS para painéis no Grafana.
+    Protegido por token Bearer/header METRICS_TOKEN ou acesso restrito a loopback/rede interna.
     """
+    import hmac
+    import ipaddress
     from django.http import HttpResponse
     from shared.ai_metrics import render_prometheus_metrics
+
+    expected_token = (os.getenv("METRICS_TOKEN") or "").strip()
+    if expected_token:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        provided = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else (request.headers.get("X-Metrics-Token") or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected_token):
+            return HttpResponse("Unauthorized", status=401)
+    else:
+        remote_ip = (request.META.get("REMOTE_ADDR") or "").strip()
+        try:
+            ip_obj = ipaddress.ip_address(remote_ip)
+            if not (ip_obj.is_loopback or ip_obj.is_private):
+                return HttpResponse("Forbidden", status=403)
+        except ValueError:
+            return HttpResponse("Forbidden", status=403)
 
     return HttpResponse(
         render_prometheus_metrics(),
@@ -163,16 +183,15 @@ async def app_version(request):
     """
     Retorna a versão mínima do app móvel e URL de download do APK.
     """
-    download_url = os.getenv(
-        "APP_DOWNLOAD_URL", "https://tati-ai.vercel.app/downloads/tati-ai.apk"
-    )
+    from shared.app_config import get_app_download_url
+
     return {
         "android": os.getenv("APP_VERSION_ANDROID", "1.0.0"),
-        "download_url": download_url,
+        "download_url": get_app_download_url(),
     }
 
 
-from apps.authentication.security import auth_optional
+from apps.authentication.security import auth_optional, auth_required
 from apps.authentication.api import auth_router, profile_router
 from apps.users.api import users_router, avatar_router
 from apps.activities.api import (
@@ -187,7 +206,7 @@ from apps.activities.api import (
     exams_router,
 )
 from apps.chat.api import chat_router
-from apps.chat.simulation_api import simulation_router
+from apps.chat.api.simulations import simulation_router
 from apps.payments.api import payments_router
 from apps.notifications.api import notifications_router
 from apps.dashboard.api import dashboard_router
@@ -214,8 +233,8 @@ api.add_router("/cefr/images", cefr_images_router)
 tasks_router = Router(tags=["Async Tasks"])
 
 
-@tasks_router.get("/status/{task_id}", auth=auth_optional)
-@tasks_router.get("/{task_id}", auth=auth_optional)
+@tasks_router.get("/status/{task_id}", auth=auth_required)
+@tasks_router.get("/{task_id}", auth=auth_required)
 def get_task_status(request: HttpRequest, task_id: str):
     return {"status": "success", "success": True, "task_id": task_id}
 

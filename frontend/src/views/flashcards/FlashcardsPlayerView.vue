@@ -744,7 +744,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Active Flashcard Flip Session -->
-    <main v-else class="flex-1 flex flex-col items-center p-4 md:p-8 animate-fade-in">
+    <main v-else class="flex-1 flex flex-col items-center p-4 md:p-8 tati-page-enter">
       <!-- Top Bar -->
       <div class="w-full max-w-2xl mb-6 space-y-3">
         <div class="flex items-center justify-between gap-3 flex-wrap">

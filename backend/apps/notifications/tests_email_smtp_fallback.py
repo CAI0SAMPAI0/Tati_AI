@@ -159,7 +159,7 @@ class EmailSmtpAndFallbackTests(TestCase):
             self.assertIn(token, std_html)
 
         # 2. Relatório CEFR Leveling segue o mesmo padrão do card 2FA
-        from apps.chat.leveling_service import LevelingService
+        from apps.chat.leveling import LevelingService
 
         cefr_html = LevelingService.build_email_html(
             student_name="Caio Sampaio",

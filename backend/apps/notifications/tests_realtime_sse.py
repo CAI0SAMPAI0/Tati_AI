@@ -45,7 +45,7 @@ class RealtimeSseStreamTests(TestCase):
         async def _run():
             ac = AsyncClient()
             with patch(
-                "apps.notifications.realtime_sse.aget_user_auth_by_username",
+                "apps.notifications.realtime.sse.aget_user_auth_by_username",
                 new=AsyncMock(return_value=self.user),
             ):
                 resp = await ac.get(

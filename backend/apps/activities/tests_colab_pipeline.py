@@ -163,12 +163,12 @@ class ColabRunnerTests(SimpleTestCase):
                 f.write(b"x" * 1024)
 
             with patch("shared.colab_runner.ColabRunner.is_available", return_value=True):
-                with patch("apps.activities.tasks._count_pdf_pages_fast", return_value=5):
+                with patch("apps.activities.tasks.hub_sync._count_pdf_pages_fast", return_value=5):
                     use_colab, pages, _ = _should_offload_hub_to_colab(small_pdf, ".pdf")
                     self.assertFalse(use_colab)
                     self.assertEqual(pages, 5)
 
-                with patch("apps.activities.tasks._count_pdf_pages_fast", return_value=42):
+                with patch("apps.activities.tasks.hub_sync._count_pdf_pages_fast", return_value=42):
                     use_colab, pages, _ = _should_offload_hub_to_colab(small_pdf, ".pdf")
                     self.assertTrue(use_colab)
                     self.assertEqual(pages, 42)
@@ -200,7 +200,7 @@ class ColabRunnerTests(SimpleTestCase):
     def test_watermark_fast_cache_returns_valid_webp(self):
         import io
         from PIL import Image
-        from apps.activities.secure_document_service import (
+        from apps.activities.services.secure_documents import (
             apply_watermark,
             apply_watermark_cached,
             _WM_MASK_CACHE,

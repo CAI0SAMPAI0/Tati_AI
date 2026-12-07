@@ -1,6 +1,6 @@
 import logging
 from django.core.management.base import BaseCommand
-from apps.activities.generator import CEFRGeneratorService
+from apps.activities.services.cefr_generator import CEFRGeneratorService
 
 logger = logging.getLogger(__name__)
 

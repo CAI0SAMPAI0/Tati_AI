@@ -98,6 +98,8 @@ class ProfileUpdateInput(BaseModel):
     responsible_email: Optional[str] = None
     whatsapp_number: Optional[str] = None
     allow_whatsapp_notifications: Optional[bool] = None
+    allow_email_notifications: Optional[bool] = None
+    email_notification_categories: Optional[dict] = None
     preferred_accent: Optional[str] = None
     accent: Optional[str] = None
     autoplay_chat_audio: Optional[bool] = None

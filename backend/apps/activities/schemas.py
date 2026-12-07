@@ -1,3 +1,4 @@
+from ninja import Schema
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
@@ -235,3 +236,122 @@ class CheckoutInput(BaseModel):
     email: Optional[str] = ""
     cpf: Optional[str] = ""
     billingType: Optional[str] = "PIX"
+
+
+# Schemas de entrada/admin movidos de api.py
+
+
+class StudentFeedbackInput(BaseModel):
+    area: str = "general"
+    activity_id: Optional[str] = ""
+    activity_title: Optional[str] = ""
+    rating: int = 5
+    comment: str
+    cefr_level: Optional[str] = "A1"
+    student_name: Optional[str] = ""
+
+
+class DeveloperBugReportInput(BaseModel):
+    title: str
+    description: str
+    image_urls: Optional[List[str]] = []
+    page_url: Optional[str] = ""
+    user_agent: Optional[str] = ""
+
+
+class UploadImageUrlPayload(Schema):
+    url: str
+
+
+class GenerateAiImagePayload(Schema):
+    prompt: Optional[str] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    topic: Optional[str] = None
+    explanation: Optional[str] = None
+    card_id: Optional[str] = None
+
+
+class ColabCustomImageItem(Schema):
+    key: Optional[str] = None
+    prompt: Optional[str] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    topic: Optional[str] = None
+    card_id: Optional[str] = None
+
+
+class ColabCustomImagePayload(Schema):
+    prompt: Optional[str] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    topic: Optional[str] = None
+    card_id: Optional[str] = None
+    module_id: Optional[str] = None
+    items: Optional[List[ColabCustomImageItem]] = None
+
+
+class AdminPremiumIn(Schema):
+    title: Optional[str] = None
+    description: Optional[str] = ""
+    price: Optional[float] = 0.0
+    price_students: Optional[float] = 0.0
+    price_buyers: Optional[float] = 0.0
+    type: Optional[str] = "pdf"
+    category: Optional[str] = "other"
+    content_source: Optional[str] = ""
+    thumbnail_url: Optional[str] = None
+    emoji: Optional[str] = "✨"
+    is_active: Optional[bool] = True
+
+
+class CEFRScheduleSchema(BaseModel):
+    active: Optional[bool] = True
+    weekdays: Optional[List[str]] = ["wed"]
+    execution_time: Optional[str] = "06:00"
+    weekly_frequency: Optional[int] = 1
+    materials_per_execution: Optional[int] = 5
+    selected_types: Optional[List[str]] = ["flashcards", "simulations"]
+    reference_ids: Optional[List[str]] = []
+    topic_plan: Optional[List[Dict[str, Any]]] = []
+
+
+class CEFRFlashcardGroupSaveSchema(BaseModel):
+    old_level: str
+    old_topic: str
+    new_level: str
+    new_topic: str
+    flashcards: Optional[List[Dict[str, Any]]] = None
+    cards: Optional[List[Dict[str, Any]]] = None
+    is_published: Optional[bool] = None
+    old_is_published: Optional[bool] = None
+
+
+class CEFRSingleFlashcardUpdateSchema(BaseModel):
+    is_published: Optional[bool] = None
+    front: Optional[str] = None
+    back: Optional[str] = None
+    image_url: Optional[str] = None
+    topic: Optional[str] = None
+    level: Optional[str] = None
+    explanation: Optional[str] = None
+    options: Optional[List[str]] = None
+
+
+class CEFRReferenceUpdateSchema(BaseModel):
+    cefr_level: Optional[str] = None
+    filename: Optional[str] = None
+
+
+class ColabReindexEmbeddingsPayload(Schema):
+    only_missing: bool = False
+    reference_id: Optional[str] = None
+
+
+class ColabFlashcardImagesPayload(Schema):
+    card_ids: Optional[List[str]] = None
+    groups: Optional[List[Dict[str, Any]]] = None
+    level: Optional[str] = None
+    topic: Optional[str] = None
+    overwrite: bool = True
+

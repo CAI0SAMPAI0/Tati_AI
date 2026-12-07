@@ -3,8 +3,8 @@ import urllib.parse
 from django.utils import timezone
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from apps.authentication.security import decode_token
-from apps.notifications.presence import PresenceService
-from apps.notifications.websocket import (
+from apps.notifications.realtime.presence import PresenceService
+from apps.notifications.realtime.websocket import (
     ALL_USERS_GROUP,
     TEACHERS_GROUP,
     get_user_group,

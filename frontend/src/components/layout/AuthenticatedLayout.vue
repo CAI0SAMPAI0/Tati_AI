@@ -78,7 +78,14 @@ const isStandaloneLayout = computed(() => {
           <MainHeader @toggle-menu="isSidebarOpen = !isSidebarOpen" />
 
           <main class="flex-1 overflow-y-auto relative bg-bg custom-scrollbar flex flex-col">
-            <router-view />
+            <div
+              class="pointer-events-none absolute inset-x-0 top-0 h-56 opacity-40"
+              style="background: radial-gradient(ellipse 80% 100% at 50% 0%, var(--primary-dim) 0%, transparent 75%);"
+              aria-hidden="true"
+            />
+            <div :key="route.path" class="relative flex-1 flex flex-col tati-page-enter">
+              <router-view />
+            </div>
           </main>
         </div>
       </div>

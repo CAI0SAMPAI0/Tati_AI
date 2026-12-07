@@ -51,7 +51,7 @@ const CONTACT_EMAIL = 'tatyhubsystem@gmail.com';
     </header>
 
     <!-- Main Content -->
-    <main class="max-w-4xl mx-auto px-6 py-12 space-y-10 animate-fade-in text-xs sm:text-sm leading-relaxed text-text-muted">
+    <main class="max-w-4xl mx-auto px-6 py-12 space-y-10 tati-page-enter text-xs sm:text-sm leading-relaxed text-text-muted">
       <!-- Top Title -->
       <div class="space-y-3 text-center sm:text-left">
         <div class="inline-flex items-center gap-2 px-3 py-1 bg-primary/10 rounded-full text-primary text-xs font-bold uppercase tracking-widest">

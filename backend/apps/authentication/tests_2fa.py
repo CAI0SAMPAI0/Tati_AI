@@ -5,7 +5,7 @@ from django.test import TestCase
 from ninja.errors import HttpError
 
 from apps.authentication.models import User, UserRole
-from apps.authentication.otp_service import TwoFactorService
+from apps.authentication.services.otp import TwoFactorService
 from apps.authentication.schemas import LoginInput
 from apps.authentication.security import hash_password
 from apps.authentication.services import AuthService
@@ -45,7 +45,7 @@ class TwoFactorAuthTests(TestCase):
             captured["html"] = html_content
             return True
 
-        with patch("apps.authentication.otp_service.BrevoEmailService.send_email", side_effect=fake_send_email):
+        with patch("apps.authentication.services.otp.BrevoEmailService.send_email", side_effect=fake_send_email):
             setup_res = TwoFactorService.send_setup_code(
                 user=self.user,
                 channel="email",
@@ -90,7 +90,7 @@ class TwoFactorAuthTests(TestCase):
             wa_captured["message"] = message
             return True
 
-        with patch("apps.authentication.otp_service.WahaWhatsAppService.send_message", side_effect=fake_send_wa):
+        with patch("apps.authentication.services.otp.WahaWhatsAppService.send_message", side_effect=fake_send_wa):
             sent = TwoFactorService.send_login_code(
                 challenge_token=challenge["challenge_token"],
                 channel="whatsapp",
@@ -136,7 +136,7 @@ class TwoFactorAuthTests(TestCase):
         try:
             with override_settings(DEBUG=True):
                 with patch(
-                    "apps.authentication.otp_service.BrevoEmailService.send_email",
+                    "apps.authentication.services.otp.BrevoEmailService.send_email",
                     side_effect=fake_send_email,
                 ):
                     setup_res = TwoFactorService.send_setup_code(

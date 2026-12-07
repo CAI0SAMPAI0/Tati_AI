@@ -387,13 +387,23 @@ class PromptManager:
 
     @classmethod
     def _atomic_write(cls, path: str, content: str) -> None:
+        import uuid
+
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        tmp_path = f"{path}.tmp.{os.getpid()}"
-        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
-        os.replace(tmp_path, path)
+        tmp_path = f"{path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(content)
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     @classmethod
     def save_prompt(cls, prompt_name: str, new_content: str, updated_by: str = "") -> Dict[str, Any]:

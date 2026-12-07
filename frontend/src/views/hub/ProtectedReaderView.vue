@@ -109,7 +109,7 @@ onUnmounted(() => {
 
 <template>
   <HubShell>
-    <div class="mx-auto max-w-4xl p-4 md:p-8">
+    <div class="mx-auto max-w-4xl p-4 md:p-8 tati-page-enter">
       <RouterLink
         to="/activities/hub/meus-materiais"
         class="mb-6 inline-flex items-center gap-2 text-xs font-bold text-text-muted hover:text-primary transition-colors"

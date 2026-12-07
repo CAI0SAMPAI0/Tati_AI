@@ -114,6 +114,23 @@
   input::-ms-clear {
     display: none;
   }
+
+  /* Garante leitura de <select> e <option> em Light e Dark mode */
+  select,
+  select option {
+    color-scheme: light;
+    background-color: var(--surface);
+    color: var(--text);
+  }
+
+  .dark select,
+  .dark select option,
+  [data-theme='dark'] select,
+  [data-theme='dark'] select option {
+    color-scheme: dark;
+    background-color: var(--surface);
+    color: var(--text);
+  }
 }
 
 /* Scrollbar */
@@ -210,4 +227,143 @@
 }
 .animate-ring-speak-delayed {
   animation: ring-speak 1.2s ease-in-out infinite 0.3s;
+}
+
+/* ============================================================================
+   SPRINT 4 — SIGNATURE MOTION & SURFACE POLISH
+   ============================================================================ */
+@keyframes tatiPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tatiLogoPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.76) translateY(8px);
+    filter: blur(4px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) translateY(-1px);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes tatiHaloRotate {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@keyframes tatiAmbientFloat {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-4px); }
+}
+
+@keyframes tatiIntroFadeOut {
+  0%   { opacity: 1; }
+  75%  { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+
+@keyframes dashSectionEnter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tati-page-enter {
+  animation: tatiPageEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tati-logo-entrance {
+  animation:
+    tatiLogoPopIn 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) both,
+    tatiAmbientFloat 4.8s ease-in-out 0.8s infinite;
+  will-change: transform, opacity;
+}
+
+.tati-logo-halo-spin {
+  animation: tatiHaloRotate 9s linear infinite;
+}
+
+.tati-logo-splash-overlay {
+  animation: tatiIntroFadeOut 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.dash-enter {
+  animation: dashSectionEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.dash-stagger-1 {
+  animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+.dash-stagger-2 {
+  animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 130ms both;
+}
+.dash-stagger-3 {
+  animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+}
+.dash-stagger-4 {
+  animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 270ms both;
+}
+
+@layer components {
+  .tati-card {
+    border-radius: 1rem;
+    border: 1px solid var(--border);
+    background-color: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
+  }
+
+  .tati-card-interactive {
+    border-radius: 1rem;
+    border: 1px solid var(--border);
+    background-color: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
+  }
+
+  .tati-card-interactive:hover {
+    border-color: var(--border-focus);
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+  }
+
+  .tati-glass-header {
+    border-bottom: 1px solid var(--border);
+    background-color: color-mix(in srgb, var(--surface) 82%, transparent);
+    backdrop-filter: blur(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tati-page-enter,
+  .tati-logo-entrance,
+  .tati-logo-halo-spin,
+  .dash-enter,
+  .dash-stagger-1,
+  .dash-stagger-2,
+  .dash-stagger-3,
+  .dash-stagger-4 {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
 }

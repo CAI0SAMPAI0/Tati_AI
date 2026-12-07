@@ -164,7 +164,7 @@ async function handleSave() {
   <div class="min-h-screen bg-bg text-foreground">
     <MainHeader />
 
-    <main class="max-w-4xl mx-auto p-4 md:p-8 space-y-8 pb-20 animate-fade-in">
+    <main class="max-w-4xl mx-auto p-4 md:p-8 space-y-8 pb-20 tati-page-enter">
       <!-- Top header -->
       <header class="flex items-center gap-4">
         <button
@@ -184,7 +184,7 @@ async function handleSave() {
 
       <div class="space-y-6">
         <!-- 1. APPEARANCE -->
-        <section class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
+        <section class="tati-card overflow-hidden">
           <div class="p-6 border-b border-border bg-bg-secondary/30 flex items-center gap-3">
             <Palette class="w-5 h-5 text-primary" />
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">Appearance</h2>
@@ -226,7 +226,7 @@ async function handleSave() {
         </section>
 
         <!-- 2. AUDIO & ACCENT -->
-        <section class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
+        <section class="tati-card overflow-hidden">
           <div class="p-6 border-b border-border bg-bg-secondary/30 flex items-center gap-3">
             <Volume2 class="w-5 h-5 text-primary" />
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">Audio & Voice Accent</h2>

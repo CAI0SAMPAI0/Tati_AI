@@ -2,7 +2,7 @@ import os
 from celery import Celery
 
 # Define o módulo de settings padrão do Django para o 'celery'
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings.development")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings.production")
 
 app = Celery("tati_ai")
 

@@ -69,7 +69,7 @@ onMounted(() => {
 
 <template>
   <HubShell>
-    <div class="space-y-8 p-4 md:p-8">
+    <div class="space-y-8 p-4 md:p-8 tati-page-enter">
       <div>
         <h1 class="text-3xl font-black text-text tracking-tight">Orders</h1>
         <p class="mt-1 text-sm text-text-muted">Purchase history on Taty's Materials.</p>

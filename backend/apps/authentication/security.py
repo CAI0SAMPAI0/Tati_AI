@@ -1,3 +1,4 @@
+import hmac
 import os
 import bcrypt
 from datetime import datetime, timedelta, timezone
@@ -25,11 +26,15 @@ class _LazyUserModel:
 
 User = _LazyUserModel()
 
-JWT_SECRET_KEY = getattr(settings, "SECRET_KEY", "default-jwt-secret-key-2026")
+def _get_jwt_secret_key() -> str:
+    return str(getattr(settings, "SECRET_KEY", "") or os.getenv("JWT_SECRET_KEY", ""))
+
+
+JWT_SECRET_KEY = _get_jwt_secret_key()
 JWT_ALGORITHM = getattr(settings, "JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(
-    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 129600)
-)  # 90 dias (3 meses)
+    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 60)
+)  # 60 minutos por padrão (renovável via refresh token)
 
 
 # Criptografia e hash de senha                                             
@@ -64,14 +69,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception:
         pass
 
-    # 3. Fallback SHA256 legado
+    # 3. Fallback SHA256 legado (comparação em tempo constante)
     try:
         import hashlib
 
-        if (
-            hashlib.sha256(plain_password.encode("utf-8")).hexdigest()
-            == hashed_password
-        ):
+        digest = hashlib.sha256(plain_password.encode("utf-8")).hexdigest()
+        if hmac.compare_digest(digest, str(hashed_password)):
             return True
     except Exception:
         pass
@@ -104,8 +107,8 @@ def create_access_token(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
-    to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc)})
-    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc), "type": "access"})
+    return jwt.encode(to_encode, _get_jwt_secret_key(), algorithm=JWT_ALGORITHM)
 
 
 def create_refresh_token(data: Dict[str, Any]) -> str:
@@ -114,8 +117,8 @@ def create_refresh_token(data: Dict[str, Any]) -> str:
     """
     expire = datetime.now(timezone.utc) + timedelta(days=90)
     to_encode = data.copy()
-    to_encode.update({"exp": expire, "type": "refresh"})
-    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc), "type": "refresh"})
+    return jwt.encode(to_encode, _get_jwt_secret_key(), algorithm=JWT_ALGORITHM)
 
 
 def create_hub_page_token(
@@ -139,7 +142,7 @@ def create_hub_page_token(
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
-    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    return jwt.encode(payload, _get_jwt_secret_key(), algorithm=JWT_ALGORITHM)
 
 
 def decode_token(token: str) -> Optional[Dict[str, Any]]:
@@ -147,7 +150,7 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
     Decodifica e valida assinatura e expiração do JWT.
     """
     try:
-        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, _get_jwt_secret_key(), algorithms=[JWT_ALGORITHM])
         return payload
     except JWTError:
         return None
@@ -171,47 +174,62 @@ _AUTH_DEFER_FIELDS = (
 )
 
 
+def _is_token_version_valid(user: Any, payload: Dict[str, Any]) -> bool:
+    """Verifica se o token não foi revogado via incremento de token_version no perfil."""
+    prof = getattr(user, "profile", None)
+    if not isinstance(prof, dict):
+        return True
+    current_tv = int(prof.get("token_version") or 0)
+    if current_tv <= 0:
+        return True
+    token_tv = payload.get("tv")
+    try:
+        return token_tv is not None and int(token_tv) == current_tv
+    except (TypeError, ValueError):
+        return False
+
+
+def _authenticate_access_payload(request, payload: Optional[Dict[str, Any]]) -> Optional[Any]:
+    if not payload:
+        return None
+    if payload.get("token_type") == "hub_page_view":
+        return None
+    if payload.get("type") == "refresh":
+        return None
+    username = payload.get("sub")
+    if not username:
+        return None
+    try:
+        user = (
+            User.objects.filter(username=username)
+            .defer(*_AUTH_DEFER_FIELDS)
+            .first()
+        )
+        if not user or not _is_token_version_valid(user, payload):
+            return None
+        if request is not None:
+            request.user = user
+        return user
+    except Exception:
+        return None
+
+
 class AuthBearer(HttpBearer):
     """
     Autenticador Bearer Token para endpoints Django-Ninja.
     Injeta o objeto User autenticado em request.auth.
-    Rejeita tokens restritos de visualização de páginas (hub_page_view).
+    Rejeita tokens restritos (hub_page_view), refresh tokens e tokens revogados via token_version.
     """
 
     def authenticate(self, request, token: str) -> Optional[Any]:
-        payload = decode_token(token)
-        if not payload:
-            return None
-
-        # Tokens restritos de visualização de páginas não podem autenticar a API geral
-        if payload.get("token_type") == "hub_page_view":
-            return None
-
-        username = payload.get("sub")
-        if not username:
-            return None
-
-        try:
-            user = (
-                User.objects.filter(username=username)
-                .defer(*_AUTH_DEFER_FIELDS)
-                .first()
-            )
-            if not user:
-                return None
-
-            # Anexa o usuário também ao request.user para compatibilidade geral
-            request.user = user
-            return user
-        except Exception:
-            return None
+        return _authenticate_access_payload(request, decode_token(token))
 
 
 class OptionalAuthBearer:
     """
     Bearer opcional que nunca rejeita a requisição, permitindo acesso anônimo.
-    Injeta o usuário em request.auth se o token for válido, ou True se ausente/inválido.
-    Tokens restritos de visualização de páginas são ignorados para a API geral.
+    Injeta o usuário em request.auth se o access token for válido, ou True se ausente/inválido.
+    Rejeita tokens restritos (hub_page_view), refresh tokens e tokens revogados.
     """
 
     def __call__(self, request):
@@ -223,39 +241,15 @@ class OptionalAuthBearer:
         if auth_header:
             parts = auth_header.split()
             if len(parts) == 2 and parts[0].lower() == "bearer":
-                token = parts[1]
-                payload = decode_token(token)
-                if (
-                    payload
-                    and payload.get("token_type") != "hub_page_view"
-                    and payload.get("sub")
-                ):
-                    user = (
-                        User.objects.filter(username=payload["sub"])
-                        .defer(*_AUTH_DEFER_FIELDS)
-                        .first()
-                    )
-                    if user:
-                        request.user = user
-                        return user
+                user = _authenticate_access_payload(request, decode_token(parts[1]))
+                if user:
+                    return user
 
-        # Fallback para token via query string (necessário para downloads diretos no navegador/WebView)
         query_token = request.GET.get("token")
         if query_token:
-            payload = decode_token(query_token)
-            if (
-                payload
-                and payload.get("token_type") != "hub_page_view"
-                and payload.get("sub")
-            ):
-                user = (
-                    User.objects.filter(username=payload["sub"])
-                    .defer(*_AUTH_DEFER_FIELDS)
-                    .first()
-                )
-                if user:
-                    request.user = user
-                    return user
+            user = _authenticate_access_payload(request, decode_token(query_token))
+            if user:
+                return user
 
         return True
 

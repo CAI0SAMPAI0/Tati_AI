@@ -7,6 +7,7 @@ import {
   BookOpen,
   LayoutGrid,
   BookMarked,
+  Crown,
   User,
   LogOut,
   Plus,
@@ -15,6 +16,7 @@ import {
   ChevronRight,
 } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
+import { canAccessPlans } from '@/utils';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import { levelLabel } from '@/constants/levels';
 import TatiLogo from '../ui/TatiLogo.vue';
@@ -55,6 +57,7 @@ const navLinks = computed(() => [
   { path: '/exams', label: 'Exames Trimestrais', icon: GraduationCap },
   { path: '/activities', label: 'Activities', icon: BookOpen },
   { path: '/vocab', label: 'Vocabulary', icon: BookMarked },
+  ...(canAccessPlans(user.value) ? [{ path: '/profile?tab=plans', label: 'Plans', icon: Crown }] : []),
   { path: '/dashboard', label: 'Dashboard', icon: LayoutGrid, requireTeacher: true },
   { path: '/profile', label: 'Profile', icon: User },
 ]);

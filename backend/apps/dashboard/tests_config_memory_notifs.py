@@ -14,7 +14,7 @@ from apps.activities.models import (
 from apps.activities.services import StudentFeedbackService
 from apps.authentication.models import UserRole
 from apps.authentication.services import AuthService
-from apps.chat.memory_service import StudentMemoryService
+from apps.chat.services.memory import StudentMemoryService
 from apps.chat.models import Conversation, Message
 from apps.chat.services import get_tati_system_prompt, strip_repeated_greeting
 from apps.notifications.models import Notification
@@ -319,8 +319,8 @@ class FeedbackNotificationsAndRoutingTestCase(TestCase):
 
     def test_student_feedback_creates_persistent_staff_notification_with_redirect(self):
         with patch("apps.notifications.services.NotificationDispatcher.send_push_to_user", return_value={"sent": 0}), \
-             patch("apps.notifications.websocket.notify_user"), \
-             patch("apps.notifications.websocket.notify_teacher"):
+             patch("apps.notifications.realtime.websocket.notify_user"), \
+             patch("apps.notifications.realtime.websocket.notify_teacher"):
             res = StudentFeedbackService.create_feedback(
                 student_username=self.student.username,
                 data={
@@ -555,7 +555,7 @@ class HermesTatiToolsTestCase(TestCase):
     def test_catalog_and_learning_trail_proposal_preserves_progress_and_level(self):
         from apps.activities.models import Module, ScrapedActivityContent
         from apps.chat.models import CEFRSimulation
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
         from shared.hermes_tati_tools import HermesTatiToolExecutor
 
         Module.objects.create(
@@ -616,8 +616,8 @@ class HermesTatiToolsTestCase(TestCase):
         self.student_a2.save(update_fields=["weekly_plan"])
 
         # 2. Propose locked English Learning Trail for level A2
-        with patch("apps.users.learning_trails.notify_teacher"), \
-             patch("apps.users.learning_trails.notify_user"):
+        with patch("apps.users.services.learning_trails.notify_teacher"), \
+             patch("apps.users.services.learning_trails.notify_user"):
             trail_res = HermesTatiToolExecutor.execute(
                 user=self.teacher,
                 action_obj={
@@ -886,8 +886,8 @@ class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
 
         # 4. Submissions cache + invalidation on submit_activity
         self.assertEqual(len(SubmissionService.get_user_submissions(self.student.username)), 0)
-        with patch("apps.notifications.websocket.notify_teacher"), \
-             patch("apps.notifications.websocket.notify_user"):
+        with patch("apps.notifications.realtime.websocket.notify_teacher"), \
+             patch("apps.notifications.realtime.websocket.notify_user"):
             SubmissionService.submit_activity(
                 self.student,
                 {
@@ -910,13 +910,13 @@ class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
     def test_learning_trail_realtime_broadcasts_and_lowercase_cache_invalidation(self):
         from django.core.cache import cache
 
-        from apps.users.learning_trails import LearningTrailService
+        from apps.users.services.learning_trails import LearningTrailService
 
         cache_key = f"user_trail_{self.student.username.lower()}"
         cache.set(cache_key, {"stale": True}, 300)
 
-        with patch("apps.users.learning_trails.notify_teacher") as mock_teacher, \
-             patch("apps.users.learning_trails.notify_user") as mock_user:
+        with patch("apps.users.services.learning_trails.notify_teacher") as mock_teacher, \
+             patch("apps.users.services.learning_trails.notify_user") as mock_user:
             # 1. Add phase & step
             with self.captureOnCommitCallbacks(execute=True):
                 saved = LearningTrailService.save_student_trail(
@@ -1383,8 +1383,8 @@ class CacheSlashCommandsSessionsAndRealtimeTrailTestCase(TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_media, override_settings(MEDIA_ROOT=tmp_media):
             # Upload local MP4 fallback (no Cloudinary)
-            with patch("apps.activities.assets_service.CloudinaryService.configure"), \
-                 patch("apps.activities.assets_service.CloudinaryService._configured", False):
+            with patch("apps.activities.services.assets.CloudinaryService.configure"), \
+                 patch("apps.activities.services.assets.CloudinaryService._configured", False):
                 saved = StaffIntegrationsService.upload_setup_tutorial_video(
                     self.programmer,
                     file_bytes=b"\x00\x00\x00\x18ftypmp42fakevideo",
@@ -1831,9 +1831,15 @@ class HermesExtendedToolsMcpSkillsInstinctTestCase(TestCase):
                 sync_res = HermesAgentService.sync_profile_to_hermes(self.programmer)
                 self.assertTrue(sync_res["ok"])
                 cfg_yaml = os.path.join(tmp_hermes, "profiles", "programador", "config.yaml")
+                import yaml
+
                 with open(cfg_yaml, "r", encoding="utf-8") as f:
                     yaml_txt = f.read()
-                self.assertIn("api_server: [memory, session_search, cronjob, web, skills, mcp]", yaml_txt)
+                parsed_cfg = yaml.safe_load(yaml_txt)
+                self.assertEqual(
+                    parsed_cfg["platform_toolsets"]["api_server"],
+                    ["memory", "session_search", "cronjob", "web", "skills", "mcp"],
+                )
                 self.assertIn("mcp_servers:", yaml_txt)
                 self.assertIn("tati_ai:", yaml_txt)
                 self.assertIn("https://tati-ai-api.duckdns.org/dashboard/config/hermes/mcp", yaml_txt)
@@ -2055,12 +2061,16 @@ class HermesExtendedToolsMcpSkillsInstinctTestCase(TestCase):
 
             # 5. Verify Hermes disk sync writes plugins in config.yaml, plugin.json, plugin SKILL wrapper & instinct_extensions.json
             profile_dir = os.path.join(tmp_hermes, "profiles", "tatiana")
+            import yaml
+
             with open(os.path.join(profile_dir, "config.yaml"), "r", encoding="utf-8") as f:
                 yaml_txt = f.read()
-            self.assertIn("playwright_browser:", yaml_txt)
-            self.assertIn("plugins:", yaml_txt)
-            self.assertIn('name: "anki-exporter"', yaml_txt)
-            self.assertIn('package: "hermes-plugin-anki"', yaml_txt)
+            parsed_cfg = yaml.safe_load(yaml_txt)
+            self.assertIn("playwright_browser", parsed_cfg["mcp_servers"])
+            self.assertEqual(
+                parsed_cfg["plugins"],
+                [{"name": "anki-exporter", "package": "hermes-plugin-anki", "enabled": True}],
+            )
 
             self.assertTrue(os.path.isfile(os.path.join(profile_dir, "plugins", "dictionary-lookup", "plugin.json")))
             self.assertTrue(os.path.isfile(os.path.join(profile_dir, "skills", "plugin-dictionary-lookup", "SKILL.md")))

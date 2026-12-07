@@ -137,15 +137,18 @@ async function handleSubmit() {
       style="background: radial-gradient(ellipse, hsla(258, 80%, 50%, 0.14) 0%, transparent 70%);"
     ></div>
 
-    <div class="relative z-10 w-full max-w-[28.125rem] flex flex-col items-center my-auto">
+    <div class="relative z-10 w-full max-w-[28.125rem] flex flex-col items-center my-auto tati-page-enter">
       <!-- Logo / Header -->
       <div class="text-center mb-6 w-full">
-        <img
-          src="/images/tati_logo.jpg"
-          alt="Taty's Hub"
-          class="w-18 h-18 rounded-full object-cover object-top border-[3px] border-border shadow-[0_4px_16px_rgba(0,0,0,0.1)] mb-3 mx-auto"
-          @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
-        />
+        <div class="relative inline-flex items-center justify-center mb-3 tati-logo-entrance">
+          <div class="absolute -inset-2 rounded-full bg-primary/20 blur-md" aria-hidden="true" />
+          <img
+            src="/images/tati_logo.jpg"
+            alt="Taty's Hub"
+            class="relative w-18 h-18 rounded-full object-cover object-top border-[3px] border-primary/40 shadow-glow"
+            @error="(e: any) => { e.currentTarget.style.display = 'none'; }"
+          />
+        </div>
         <h1 class="font-display text-2xl font-extrabold text-text tracking-tight mb-1">
           Taty's Hub
         </h1>

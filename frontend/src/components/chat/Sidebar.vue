@@ -9,13 +9,14 @@ import {
   LayoutGrid,
   Settings,
   BookMarked,
+  Crown,
   Trash2,
   LogOut,
 } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import { levelLabel } from '@/constants/levels';
-import { canAccessDashboard } from '@/utils';
+import { canAccessDashboard, canAccessPlans } from '@/utils';
 import TatiLogo from '../ui/TatiLogo.vue';
 import ConversationList from './ConversationList.vue';
 import { deleteConversation, deleteAllConversations, getConversations } from '@/api/chat';
@@ -46,6 +47,7 @@ const avatarUrl = computed(() => {
 });
 
 const showDashboard = computed(() => canAccessDashboard(user.value));
+const showPlans = computed(() => canAccessPlans(user.value));
 
 const isPremium = computed(() => {
   const u = user.value as any;
@@ -215,6 +217,15 @@ defineExpose({
           title="My Activities"
         >
           <BookMarked class="w-4.5 h-4.5" />
+        </router-link>
+
+        <router-link
+          v-if="showPlans"
+          to="/profile?tab=plans"
+          class="p-2 rounded-lg border border-border text-text-muted hover:bg-primary/10 hover:text-primary hover:border-primary/50 transition-all"
+          title="Plans & Subscriptions"
+        >
+          <Crown class="w-4.5 h-4.5" />
         </router-link>
 
         <div class="flex-1"></div>

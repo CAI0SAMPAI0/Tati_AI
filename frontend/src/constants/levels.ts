@@ -27,13 +27,113 @@ export const CEFR_LABEL_MAP: Record<CEFRLevel, string> = {
 
 const LEVEL_ALIAS_MAP: Record<string, CEFRLevel> = {
   a1: 'A1', beginner: 'A1', iniciante: 'A1',
-  a2: 'A2', 'pre-intermediate': 'A2', 'pre intermediate': 'A2',
-  b1: 'B1', intermediate: 'B1', intermediario: 'B1',
+  a2: 'A2', elementary: 'A2', 'pre-intermediate': 'A2', 'pre intermediate': 'A2',
+  b1: 'B1', intermediate: 'B1', intermediario: 'B1', 'b1+': 'B1', 'b1-b2': 'B1',
   b2: 'B2', 'upper-intermediate': 'B2', 'upper intermediate': 'B2',
   c1: 'C1', advanced: 'C1', avancado: 'C1',
   'business english': 'C1', business: 'C1',
   c2: 'C2', mastery: 'C2', proficiency: 'C2',
 };
+
+const UNIVERSAL_LEVEL_TOKENS = new Set(['ALL', 'ALL LEVELS', 'ANY', 'GENERAL', 'TODOS']);
+
+export type LevelCarrier =
+  | string[]
+  | {
+      level?: string | null;
+      difficulty?: string | null;
+      levels?: string[] | null;
+    }
+  | null
+  | undefined;
+
+export function extractRawLevelTokens(carrier: LevelCarrier): string[] {
+  if (!carrier) return [];
+  const rawSources: string[] = [];
+  const pushSplit = (val: unknown) => {
+    if (typeof val !== 'string') return;
+    val.split(',').forEach((part) => {
+      const cleaned = part.trim().toUpperCase();
+      if (cleaned) rawSources.push(cleaned);
+    });
+  };
+  if (Array.isArray(carrier)) {
+    carrier.forEach(pushSplit);
+  } else {
+    pushSplit(carrier.level);
+    pushSplit(carrier.difficulty);
+    if (Array.isArray(carrier.levels)) {
+      carrier.levels.forEach(pushSplit);
+    }
+  }
+  return Array.from(new Set(rawSources));
+}
+
+export function extractNormalizedCefrLevels(carrier: LevelCarrier): CEFRLevel[] {
+  const result: CEFRLevel[] = [];
+  for (const token of extractRawLevelTokens(carrier)) {
+    if (UNIVERSAL_LEVEL_TOKENS.has(token)) continue;
+    const lower = token.toLowerCase();
+    const mapped = LEVEL_ALIAS_MAP[lower] || (CEFR_LEVELS.includes(token as CEFRLevel) ? (token as CEFRLevel) : null);
+    if (mapped && !result.includes(mapped)) {
+      result.push(mapped);
+    }
+  }
+  return result;
+}
+
+/**
+ * Returns true if the activity/levels explicitly include a universal tag ('ALL', 'ANY', 'TODOS', etc.)
+ * OR cover all 6 CEFR levels (A1..C2).
+ */
+export function isUniversalLevelItem(carrier: LevelCarrier): boolean {
+  const tokens = extractRawLevelTokens(carrier);
+  if (tokens.some((t) => UNIVERSAL_LEVEL_TOKENS.has(t))) {
+    return true;
+  }
+  const cefrLevels = extractNormalizedCefrLevels(carrier);
+  return cefrLevels.length >= CEFR_LEVELS.length;
+}
+
+export function matchesTargetLevelFilter(
+  carrier: LevelCarrier,
+  targetFilter: string | null | undefined,
+  allowEmptyAsUniversal = true
+): boolean {
+  const rawFilter = (targetFilter || '').trim();
+  if (!rawFilter || UNIVERSAL_LEVEL_TOKENS.has(rawFilter.toUpperCase())) {
+    return true;
+  }
+  if (isUniversalLevelItem(carrier)) {
+    return true;
+  }
+  const tokens = extractRawLevelTokens(carrier);
+  if (tokens.length === 0) {
+    return allowEmptyAsUniversal;
+  }
+  const targetCefr = normalizeLevel(rawFilter);
+  return extractNormalizedCefrLevels(carrier).includes(targetCefr);
+}
+
+export function hasLevelSelected(levels: string[] | undefined, levelCode: string): boolean {
+  if (!Array.isArray(levels)) return false;
+  const target = levelCode.trim().toUpperCase();
+  return levels.some((l) => (l || '').trim().toUpperCase() === target);
+}
+
+export function toggleMultiSelectLevel(currentLevels: string[], clickedLevel: string): string[] {
+  const target = clickedLevel.trim().toUpperCase();
+  const existing = (currentLevels || []).map((l) => (l || '').trim()).filter(Boolean);
+  if (target === 'ALL') {
+    const alreadyAll = existing.some((l) => l.toUpperCase() === 'ALL');
+    return alreadyAll ? [] : ['all'];
+  }
+  const withoutAll = existing.filter((l) => l.toUpperCase() !== 'ALL');
+  if (withoutAll.some((l) => l.toUpperCase() === target)) {
+    return withoutAll.filter((l) => l.toUpperCase() !== target);
+  }
+  return [...withoutAll, target];
+}
 
 export function normalizeLevel(raw: string | null | undefined): CEFRLevel {
   if (!raw) return 'A1';

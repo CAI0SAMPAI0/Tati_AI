@@ -975,7 +975,7 @@ onUnmounted(() => {
 <template>
   <div class="h-screen bg-bg flex flex-col overflow-hidden">
     <!-- Cabeçalho -->
-    <header class="border-b border-border bg-bg-secondary/50 backdrop-blur-sm px-4 py-3 flex items-center gap-3">
+    <header class="border-b border-border bg-surface/80 backdrop-blur-md px-4 py-3 flex items-center gap-3 sticky top-0 z-30">
       <button type="button" @click="router.back()"
         class="p-2 rounded-lg hover:bg-surface-hover transition-colors text-text">
         <ArrowLeft :size="20" />

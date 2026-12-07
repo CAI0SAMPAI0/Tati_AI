@@ -1,4 +1,5 @@
 import logging
+import threading
 from typing import List, Optional, Dict, Any
 from .models import RetrievalResult, DocumentChunk
 from .embeddings import EmbeddingService
@@ -271,5 +272,23 @@ class RAGService:
         logger.info(f"[RAGService] {len(chunks_to_add)} materiais fundamentais indexados com sucesso no RAG!")
 
 
-# Instância Singleton global
-rag_service = RAGService()
+class _LazyRAGServiceProxy:
+    """Inicializa o singleton global sob demanda (evita I/O pesado em tempo de importação)."""
+
+    def __init__(self) -> None:
+        self._instance: Optional[RAGService] = None
+        self._lock = threading.Lock()
+
+    def _get(self) -> RAGService:
+        if self._instance is None:
+            with self._lock:
+                if self._instance is None:
+                    self._instance = RAGService()
+        return self._instance
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._get(), item)
+
+
+# Instância Singleton global (lazy)
+rag_service: Any = _LazyRAGServiceProxy()

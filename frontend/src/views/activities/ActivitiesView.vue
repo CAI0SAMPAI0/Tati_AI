@@ -34,7 +34,13 @@ import {
 } from '@/utils/activityCache';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
-import { normalizeLevel } from '@/constants/levels';
+import {
+  normalizeLevel,
+  extractNormalizedCefrLevels,
+  isUniversalLevelItem,
+  matchesTargetLevelFilter,
+} from '@/constants/levels';
+import { isStaff } from '@/utils';
 import ActivityCard from '@/components/activities/ActivityCard.vue';
 import ActivityViewerModal from '@/components/activities/ActivityViewerModal.vue';
 
@@ -50,6 +56,14 @@ type TabType =
   | 'news';
 
 const CEFR_LEVELS = ['All', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
+const CEFR_RANK: Record<string, number> = {
+  A1: 1,
+  A2: 2,
+  B1: 3,
+  B2: 4,
+  C1: 5,
+  C2: 6,
+};
 const MUSIC_GENRES = [
   'All',
   'Pop',
@@ -79,7 +93,33 @@ function resolveTabFromQuery(tabParam?: any): TabType | null {
 
 const initialTab = resolveTabFromQuery(route.query.tab);
 const toast = useToast();
-const { user } = useAuth();
+const { user, updateUserData } = useAuth();
+
+const isAdminUser = computed(() => isStaff(user.value));
+const userMaxRank = computed(() => {
+  if (isAdminUser.value) return 99;
+  const lvl = normalizeLevel(user.value?.level);
+  return CEFR_RANK[lvl] || 1;
+});
+const availableCefrLevels = computed(() => {
+  if (isAdminUser.value) return [...CEFR_LEVELS];
+  return ['All', ...CEFR_LEVELS.slice(1).filter((l) => (CEFR_RANK[l] || 1) <= userMaxRank.value)];
+});
+const cacheLevelScope = computed(() =>
+  isAdminUser.value ? 'admin_all' : normalizeLevel(user.value?.level)
+);
+
+function getActivityItemKey(item: any): string {
+  return String(item?.wordwall_url || item?.url || item?.slug || item?.id || '');
+}
+
+function isItemLevelAllowed(item: any): boolean {
+  if (isAdminUser.value || !item) return true;
+  if (isUniversalLevelItem(item)) return true;
+  const normalizedLevels = extractNormalizedCefrLevels(item);
+  if (normalizedLevels.length === 0) return true;
+  return normalizedLevels.some((lvl) => (CEFR_RANK[lvl] || 1) <= userMaxRank.value);
+}
 
 const activeTab = ref<TabType>(initialTab || 'grammar');
 const searchQuery = ref(typeof route.query.search === 'string' ? route.query.search : '');
@@ -87,13 +127,14 @@ const filterLevel = ref<string>('All');
 const statusFilter = ref<'all' | 'pending' | 'done'>('all');
 const musicGenre = ref<string>('All');
 const visibleCount = ref(12);
+const isSubmittingCompletion = ref(false);
 
-// Data States
-const grammarItems = ref<any[]>(peekActivityCache<any[]>('te:grammar:all') || []);
-const vocabularyItems = ref<any[]>(peekActivityCache<any[]>('te:vocabulary:all') || []);
-const readingItems = ref<any[]>(peekActivityCache<any[]>('te:reading:all') || []);
-const listeningTeItems = ref<any[]>(peekActivityCache<any[]>('te:listening:all') || []);
-const listeningPodcastItems = ref<any[]>(peekActivityCache<any[]>('podcasts:all') || []);
+// Data States (scoped por nível/perfil para evitar vazamento entre contas)
+const grammarItems = ref<any[]>(peekActivityCache<any[]>(`te:grammar:${cacheLevelScope.value}`) || []);
+const vocabularyItems = ref<any[]>(peekActivityCache<any[]>(`te:vocabulary:${cacheLevelScope.value}`) || []);
+const readingItems = ref<any[]>(peekActivityCache<any[]>(`te:reading:${cacheLevelScope.value}`) || []);
+const listeningTeItems = ref<any[]>(peekActivityCache<any[]>(`te:listening:${cacheLevelScope.value}`) || []);
+const listeningPodcastItems = ref<any[]>(peekActivityCache<any[]>(`podcasts:${cacheLevelScope.value}`) || []);
 const musicsRaw = ref<any[]>(peekActivityCache<any[]>('musics:all') || []);
 const flashcardsRaw = ref<any[]>([]);
 const simulationsRaw = ref<any[]>([]);
@@ -104,6 +145,16 @@ const isLoading = ref(grammarItems.value.length === 0);
 
 const selectedActivity = ref<any | null>(null);
 
+watch(
+  availableCefrLevels,
+  (allowed) => {
+    if (!allowed.includes(filterLevel.value)) {
+      filterLevel.value = 'All';
+    }
+  },
+  { immediate: true }
+);
+
 const effectiveLevel = computed(() => {
   if (filterLevel.value !== 'All') return filterLevel.value;
   return 'All';
@@ -113,23 +164,23 @@ const effectiveLevel = computed(() => {
 function filterTestEnglishByLevel(items: any[], targetLvl: string): any[] {
   if (!targetLvl || targetLvl === 'All') return items;
   const target = targetLvl.toUpperCase().trim();
-  const exact = items.filter((it) => (it.level || '').toUpperCase().trim() === target);
-  if (exact.length > 0) return exact;
+  const universal = items.filter((it) => isUniversalLevelItem(it));
+  const exact = items.filter(
+    (it) => !isUniversalLevelItem(it) && matchesTargetLevelFilter(it, target, false)
+  );
+  if (exact.length > 0) return [...universal, ...exact];
   if (target === 'C2') {
-    return items
-      .filter((it) => (it.level || '').toUpperCase().trim() === 'C1')
+    const c1Fallback = items
+      .filter((it) => !isUniversalLevelItem(it) && matchesTargetLevelFilter(it, 'C1', false))
       .map((it) => ({ ...it, level: 'C2' }));
+    return [...universal, ...c1Fallback];
   }
-  return exact;
+  return universal;
 }
 
 function filterPodcastsByLevel(items: any[], targetLvl: string): any[] {
   if (!targetLvl || targetLvl === 'All') return items;
-  const target = targetLvl.toUpperCase().trim();
-  return items.filter((p) => {
-    const pLvl = (p.level || 'all').toUpperCase().trim();
-    return pLvl === 'ALL' || pLvl === target;
-  });
+  return items.filter((p) => matchesTargetLevelFilter(p, targetLvl, true));
 }
 
 function getCleanLevels(levels?: string[]): string[] {
@@ -144,18 +195,30 @@ const completedActivityIds = computed(() => {
   if (Array.isArray(mySubmissions.value)) {
     mySubmissions.value.forEach((sub: any) => {
       const isDoneScore = sub.score !== undefined ? sub.score > 0 : true;
-      const statusNotPending = sub.metadata?.status !== 'pending';
+      const statusNotPending = sub.metadata?.status !== 'pending' && sub.status !== 'pending';
       if (isDoneScore && statusNotPending) {
-        if (sub.module_id) set.add(sub.module_id);
-        if (sub.activity_id) set.add(sub.activity_id);
-        if (sub.metadata?.url) set.add(sub.metadata.url);
-        if (sub.metadata?.slug) set.add(sub.metadata.slug);
-        if (sub.metadata?.id) set.add(sub.metadata.id);
+        if (sub.module_id) set.add(String(sub.module_id));
+        if (sub.activity_id) set.add(String(sub.activity_id));
+        if (sub.metadata?.activity_id) set.add(String(sub.metadata.activity_id));
+        if (sub.metadata?.url) set.add(String(sub.metadata.url));
+        if (sub.metadata?.wordwall_url) set.add(String(sub.metadata.wordwall_url));
+        if (sub.metadata?.slug) set.add(String(sub.metadata.slug));
+        if (sub.metadata?.id) set.add(String(sub.metadata.id));
       }
     });
   }
   return set;
 });
+
+function isItemCompleted(item: any): boolean {
+  if (!item) return false;
+  for (const cand of [item.wordwall_url, item.url, item.slug, item.id]) {
+    if (cand !== undefined && cand !== null && cand !== '' && completedActivityIds.value.has(String(cand))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function fetchSubmissions() {
   try {
@@ -165,8 +228,9 @@ async function fetchSubmissions() {
 }
 
 async function loadTestEnglishCategory(category: 'grammar' | 'vocabulary' | 'reading' | 'listening'): Promise<any[]> {
+  const scope = cacheLevelScope.value;
   return cachedActivityFetch<any[]>(
-    `te:${category}:all`,
+    `te:${category}:${scope}`,
     async () => {
       const res = await apiGet<any>(ENDPOINTS.TEST_ENGLISH_CONTENT('all', category));
       return Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
@@ -176,8 +240,9 @@ async function loadTestEnglishCategory(category: 'grammar' | 'vocabulary' | 'rea
 }
 
 async function loadPodcastsCatalog(): Promise<any[]> {
+  const scope = cacheLevelScope.value;
   return cachedActivityFetch<any[]>(
-    'podcasts:all',
+    `podcasts:${scope}`,
     async () => {
       const res = await apiGet<any[]>(`${ENDPOINTS.ACTIVITIES_PODCASTS_RECOMMENDATIONS}?level=all`);
       return Array.isArray(res) ? res : [];
@@ -198,10 +263,11 @@ async function loadMusicsCatalog(): Promise<any[]> {
 }
 
 async function fetchCurrentTabContent() {
+  const scope = cacheLevelScope.value;
   try {
     if (activeTab.value === 'grammar') {
-      const cached = peekActivityCache<any[]>('te:grammar:all');
-      if (cached) {
+      const cached = peekActivityCache<any[]>(`te:grammar:${scope}`);
+      if (cached && cached.length > 0) {
         grammarItems.value = cached;
         isLoading.value = false;
         return;
@@ -209,8 +275,8 @@ async function fetchCurrentTabContent() {
       isLoading.value = true;
       grammarItems.value = await loadTestEnglishCategory('grammar');
     } else if (activeTab.value === 'vocabulary') {
-      const cached = peekActivityCache<any[]>('te:vocabulary:all');
-      if (cached) {
+      const cached = peekActivityCache<any[]>(`te:vocabulary:${scope}`);
+      if (cached && cached.length > 0) {
         vocabularyItems.value = cached;
         isLoading.value = false;
         return;
@@ -218,8 +284,8 @@ async function fetchCurrentTabContent() {
       isLoading.value = true;
       vocabularyItems.value = await loadTestEnglishCategory('vocabulary');
     } else if (activeTab.value === 'reading') {
-      const cached = peekActivityCache<any[]>('te:reading:all');
-      if (cached) {
+      const cached = peekActivityCache<any[]>(`te:reading:${scope}`);
+      if (cached && cached.length > 0) {
         readingItems.value = cached;
         isLoading.value = false;
         return;
@@ -227,9 +293,9 @@ async function fetchCurrentTabContent() {
       isLoading.value = true;
       readingItems.value = await loadTestEnglishCategory('reading');
     } else if (activeTab.value === 'listenings') {
-      const cachedTe = peekActivityCache<any[]>('te:listening:all');
-      const cachedPods = peekActivityCache<any[]>('podcasts:all');
-      if (cachedTe && cachedPods) {
+      const cachedTe = peekActivityCache<any[]>(`te:listening:${scope}`);
+      const cachedPods = peekActivityCache<any[]>(`podcasts:${scope}`);
+      if (cachedTe && cachedTe.length > 0 && cachedPods && cachedPods.length > 0) {
         listeningTeItems.value = cachedTe;
         listeningPodcastItems.value = cachedPods;
         isLoading.value = false;
@@ -244,7 +310,7 @@ async function fetchCurrentTabContent() {
       listeningPodcastItems.value = podsRes.status === 'fulfilled' ? podsRes.value : [];
     } else if (activeTab.value === 'musics') {
       const cached = peekActivityCache<any[]>('musics:all');
-      if (cached) {
+      if (cached && cached.length > 0) {
         musicsRaw.value = cached;
         isLoading.value = false;
         return;
@@ -257,7 +323,7 @@ async function fetchCurrentTabContent() {
       flashcardsRaw.value = Array.isArray(res) ? res : [];
     } else if (activeTab.value === 'simulations') {
       if (simulationsRaw.value.length === 0) isLoading.value = true;
-      const res = await apiGet<any[]>('/simulation/scenarios');
+      const res = await apiGet<any[]>('/simulation/scenarios?level=all');
       simulationsRaw.value = Array.isArray(res) ? res : [];
     } else if (activeTab.value === 'games') {
       if (gamesRaw.value.length === 0) isLoading.value = true;
@@ -275,21 +341,22 @@ async function fetchCurrentTabContent() {
   }
 }
 
-// Pré-aquece silenciosamente os 5 catálogos estáticos em segundo plano caso ainda não estejam no localStorage
+// Pré-aquece silenciosamente os 5 catálogos estáticos em segundo plano caso ainda não estejam no cache do nível
 function prewarmStaticActivityCatalogs() {
-  if (!peekActivityCache('te:vocabulary:all')) {
+  const scope = cacheLevelScope.value;
+  if (!peekActivityCache<any[]>(`te:vocabulary:${scope}`)?.length) {
     loadTestEnglishCategory('vocabulary').then((d) => { vocabularyItems.value = d; }).catch(() => {});
   }
-  if (!peekActivityCache('te:reading:all')) {
+  if (!peekActivityCache<any[]>(`te:reading:${scope}`)?.length) {
     loadTestEnglishCategory('reading').then((d) => { readingItems.value = d; }).catch(() => {});
   }
-  if (!peekActivityCache('te:listening:all')) {
+  if (!peekActivityCache<any[]>(`te:listening:${scope}`)?.length) {
     loadTestEnglishCategory('listening').then((d) => { listeningTeItems.value = d; }).catch(() => {});
   }
-  if (!peekActivityCache('podcasts:all')) {
+  if (!peekActivityCache<any[]>(`podcasts:${scope}`)?.length) {
     loadPodcastsCatalog().then((d) => { listeningPodcastItems.value = d; }).catch(() => {});
   }
-  if (!peekActivityCache('musics:all')) {
+  if (!peekActivityCache<any[]>('musics:all')?.length) {
     loadMusicsCatalog().then((d) => { musicsRaw.value = d; }).catch(() => {});
   }
 }
@@ -305,7 +372,19 @@ watch(
       searchQuery.value = newSearch;
     }
     if (typeof newLvl === 'string' && newLvl !== filterLevel.value) {
-      filterLevel.value = newLvl;
+      filterLevel.value = availableCefrLevels.value.includes(newLvl) ? newLvl : 'All';
+    }
+  }
+);
+
+watch(
+  () => [user.value?.username, user.value?.level],
+  (nextVal, prevVal) => {
+    if (nextVal?.[0] !== prevVal?.[0] || nextVal?.[1] !== prevVal?.[1]) {
+      flashcardsRaw.value = [];
+      simulationsRaw.value = [];
+      fetchSubmissions();
+      fetchCurrentTabContent();
     }
   }
 );
@@ -336,48 +415,21 @@ const filteredList = computed(() => {
       list = list.filter((m) => (m.genre || 'Pop') === musicGenre.value);
     }
   } else if (activeTab.value === 'flashcards') {
-    let fList = flashcardsRaw.value;
-    if (filterLevel.value !== 'All') {
-      const target = filterLevel.value.toUpperCase().trim();
-      fList = fList.filter((f) => {
-        if (f.level && f.level.toUpperCase().trim() === target) return true;
-        const clean = getCleanLevels(f.levels);
-        if (clean.length > 0) return clean.includes(target);
-        return (f.level && f.level.toLowerCase() === 'all') || (Array.isArray(f.levels) && f.levels.map((l: string) => (l || '').toLowerCase()).includes('all'));
-      });
-    }
-    list = fList;
+    list = flashcardsRaw.value.filter((f) => matchesTargetLevelFilter(f, filterLevel.value, true));
   } else if (activeTab.value === 'simulations') {
-    let sList = simulationsRaw.value;
-    if (filterLevel.value !== 'All') {
-      const target = filterLevel.value.toUpperCase().trim();
-      sList = sList.filter((s) => {
-        const clean = getCleanLevels(s.levels);
-        if (clean.length > 0) return clean.includes(target);
-        return (s.difficulty && s.difficulty.toUpperCase().trim() === target) || (Array.isArray(s.levels) && s.levels.map((l: string) => (l || '').toLowerCase()).includes('all'));
-      });
-    }
-    list = sList;
-  }
-  else if (activeTab.value === 'games') {
-    let gList = gamesRaw.value;
-    if (filterLevel.value !== 'All') {
-      const target = filterLevel.value.toUpperCase().trim();
-      gList = gList.filter((g) => {
-        const clean = getCleanLevels(g.levels);
-        if (clean.length > 0) {
-          return clean.includes(target);
-        }
-        return Array.isArray(g.levels) && g.levels.map((l: string) => (l || '').toLowerCase()).includes('all');
-      });
-    }
+    list = simulationsRaw.value.filter((s) => matchesTargetLevelFilter(s, filterLevel.value, true));
+  } else if (activeTab.value === 'games') {
+    const gList = gamesRaw.value.filter((g) => matchesTargetLevelFilter(g, filterLevel.value, true));
     list = gList.map((g) => {
+      const universal = isUniversalLevelItem(g);
       const clean = getCleanLevels(g.levels);
-      const displayLevel = clean.length > 0
-        ? (filterLevel.value !== 'All' && clean.includes(filterLevel.value.toUpperCase())
-          ? filterLevel.value.toUpperCase()
-          : clean.join(', '))
-        : 'ALL';
+      const displayLevel = universal
+        ? (filterLevel.value !== 'All' ? filterLevel.value.toUpperCase() : 'ALL')
+        : clean.length > 0
+          ? (filterLevel.value !== 'All' && clean.includes(filterLevel.value.toUpperCase())
+            ? filterLevel.value.toUpperCase()
+            : clean.join(', '))
+          : 'ALL';
       return {
         ...g,
         url: g.wordwall_url || g.url,
@@ -388,19 +440,11 @@ const filteredList = computed(() => {
       };
     });
   } else if (activeTab.value === 'news') {
-    let nList = newsRaw.value;
-    if (filterLevel.value !== 'All') {
-      const target = filterLevel.value.toUpperCase().trim();
-      nList = nList.filter((n) => {
-        const clean = getCleanLevels(n.levels);
-        if (clean.length > 0) {
-          return clean.includes(target);
-        }
-        return Array.isArray(n.levels) && n.levels.map((l: string) => (l || '').toLowerCase()).includes('all');
-      });
-    }
-    list = nList;
+    list = newsRaw.value.filter((n) => matchesTargetLevelFilter(n, filterLevel.value, true));
   }
+
+  // Restrição estrita por nível CEFR do usuário (apenas admins veem acima)
+  list = list.filter((item) => isItemLevelAllowed(item));
 
   // Search filtering
   if (searchQuery.value.trim()) {
@@ -415,15 +459,9 @@ const filteredList = computed(() => {
 
   // Status filtering
   if (statusFilter.value === 'done') {
-    list = list.filter((item) => {
-      const id = item.url || item.wordwall_url || item.slug || item.id;
-      return completedActivityIds.value.has(id);
-    });
+    list = list.filter((item) => isItemCompleted(item));
   } else if (statusFilter.value === 'pending') {
-    list = list.filter((item) => {
-      const id = item.url || item.wordwall_url || item.slug || item.id;
-      return !completedActivityIds.value.has(id);
-    });
+    list = list.filter((item) => !isItemCompleted(item));
   }
 
   return list;
@@ -471,52 +509,118 @@ function handleSelectActivity(item: any) {
 }
 
 async function handleMarkDone(item: any) {
-  const actId = item.wordwall_url || item.url || item.slug || item.id;
+  if (isSubmittingCompletion.value) return;
+  const actId = getActivityItemKey(item);
+  isSubmittingCompletion.value = true;
   try {
     const res = await apiPost<any>('/activities/submissions', {
       activity_id: actId,
       activity_type: item.category || activeTab.value,
       score: 100,
+      status: 'completed',
       metadata: {
-        id: item.id,
+        id: item.id !== undefined && item.id !== null ? String(item.id) : actId,
+        activity_id: actId,
         title: item.title || item.name,
         url: item.wordwall_url || item.url,
+        wordwall_url: item.wordwall_url,
         slug: item.slug,
-        status: 'done',
+        status: 'completed',
         category: item.category || activeTab.value,
       },
     });
 
-    const earnedXp = res?.data?.xp_earned ?? 25;
-    toast.success(`Activity completed! +${earnedXp} XP 🎉`);
-    await fetchSubmissions();
-  } catch (e) {
-    toast.error('Error completing activity.');
+    const earnedXp = Number(res?.xp_earned ?? res?.data?.xp_earned ?? 25);
+    mySubmissions.value = [
+      ...mySubmissions.value,
+      {
+        id: res?.id || `local-${Date.now()}`,
+        activity_id: actId,
+        module_id: item.id !== undefined && item.id !== null ? String(item.id) : undefined,
+        score: 100,
+        status: 'completed',
+        metadata: {
+          id: item.id !== undefined && item.id !== null ? String(item.id) : actId,
+          activity_id: actId,
+          url: item.wordwall_url || item.url,
+          wordwall_url: item.wordwall_url,
+          slug: item.slug,
+          status: 'completed',
+        },
+      },
+    ];
+    if (res?.new_total_xp !== undefined) {
+      updateUserData({
+        total_xp: res.new_total_xp,
+        ...(res.streak_count !== undefined ? { streak_count: res.streak_count } : {}),
+      } as any);
+    }
+
+    toast.success(
+      earnedXp > 0 ? `Activity completed! +${earnedXp} XP 🎉` : 'Activity completed! 🎉'
+    );
+    fetchSubmissions().catch(() => {});
+  } catch (e: any) {
+    toast.error(e?.data?.detail || e?.message || 'Error completing activity.');
+  } finally {
+    isSubmittingCompletion.value = false;
   }
 }
 
 async function handleMarkPending(item: any) {
-  const actId = item.wordwall_url || item.url || item.slug || item.id;
+  if (isSubmittingCompletion.value) return;
+  const actId = getActivityItemKey(item);
+  const candidateKeys = new Set(
+    [item.wordwall_url, item.url, item.slug, item.id, actId]
+      .filter((v) => v !== undefined && v !== null && v !== '')
+      .map((v) => String(v))
+  );
+  isSubmittingCompletion.value = true;
   try {
-    await apiPost('/activities/submissions', {
+    const res = await apiPost<any>('/activities/submissions', {
       activity_id: actId,
       activity_type: item.category || activeTab.value,
       score: 0,
       status: 'pending',
       metadata: {
-        id: item.id,
+        id: item.id !== undefined && item.id !== null ? String(item.id) : actId,
+        activity_id: actId,
         title: item.title || item.name,
         url: item.wordwall_url || item.url,
+        wordwall_url: item.wordwall_url,
         slug: item.slug,
         status: 'pending',
         category: item.category || activeTab.value,
       },
     });
 
+    mySubmissions.value = mySubmissions.value.filter((sub: any) => {
+      const subKeys = [
+        sub.module_id,
+        sub.activity_id,
+        sub.metadata?.activity_id,
+        sub.metadata?.id,
+        sub.metadata?.url,
+        sub.metadata?.wordwall_url,
+        sub.metadata?.slug,
+      ]
+        .filter(Boolean)
+        .map(String);
+      return !subKeys.some((k) => candidateKeys.has(k));
+    });
+    if (res?.new_total_xp !== undefined) {
+      updateUserData({
+        total_xp: res.new_total_xp,
+        ...(res.streak_count !== undefined ? { streak_count: res.streak_count } : {}),
+      } as any);
+    }
+
     toast.success('Activity reverted to pending.');
-    await fetchSubmissions();
-  } catch (e) {
-    toast.error('Error reverting activity.');
+    fetchSubmissions().catch(() => {});
+  } catch (e: any) {
+    toast.error(e?.data?.detail || e?.message || 'Error reverting activity.');
+  } finally {
+    isSubmittingCompletion.value = false;
   }
 }
 
@@ -595,10 +699,10 @@ onUnmounted(() => {
 
         <!-- Filter Row: Levels + Search + Status -->
         <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 bg-surface border border-border rounded-2xl p-4 shadow-xs">
-          <!-- CEFR Levels -->
+          <!-- CEFR Levels (até o nível do aluno; admins veem todos) -->
           <div class="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
             <button
-              v-for="lvl in CEFR_LEVELS"
+              v-for="lvl in availableCefrLevels"
               :key="lvl"
               type="button"
               @click="filterLevel = lvl"
@@ -687,14 +791,10 @@ onUnmounted(() => {
               v-for="item in displayedItems"
               :key="item.id || item.slug || item.url"
               :title="item.title || item.name"
-              :description="item.description || item.artist || 'Practice English with Teacher Tatiana.'"
+              :description="item.description || item.artist"
               :image-url="item.image || item.thumbnail || item.thumbnail_url"
               :emoji="item.emoji || item.icon"
-              :status="
-                completedActivityIds.has(item.url || item.slug || item.id)
-                  ? 'done'
-                  : 'pending'
-              "
+              :status="isItemCompleted(item) ? 'done' : 'pending'"
               :meta="[
                 { icon: BookOpen, label: item.level || effectiveLevel },
                 ...(item.card_count ? [{ icon: FileBox, label: `${item.card_count} cards` }] : []),
@@ -721,11 +821,8 @@ onUnmounted(() => {
     <ActivityViewerModal
       :is-open="Boolean(selectedActivity)"
       :activity="selectedActivity"
-      :is-done="
-        selectedActivity
-          ? completedActivityIds.has(selectedActivity.url || selectedActivity.slug || selectedActivity.id)
-          : false
-      "
+      :is-done="isItemCompleted(selectedActivity)"
+      :submitting="isSubmittingCompletion"
       @close="selectedActivity = null"
       @mark-done="handleMarkDone"
       @mark-pending="handleMarkPending"

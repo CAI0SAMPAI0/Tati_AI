@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import { getConversations, deleteConversation } from '@/api/chat';
 import type { Conversation } from '@/api/types';
+import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
 
 const props = defineProps<{
@@ -15,38 +16,84 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { user } = useAuth();
 const conversations = ref<Conversation[]>([]);
 const isLoading = ref(true);
-const CACHE_KEY = 'tati_conversations_cache';
 
-// Carregamento instantâneo do cache de conversas (0ms de atraso)
-try {
-  const cached = localStorage.getItem(CACHE_KEY);
-  if (cached) {
-    const parsed = JSON.parse(cached);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      conversations.value = parsed;
-      isLoading.value = false;
+function getUserCacheKey(username?: string | null): string {
+  const clean = String(username || '').trim().toLowerCase();
+  return clean ? `tati_conversations_cache:${clean}` : '';
+}
+
+function hydrateCacheForCurrentUser() {
+  try {
+    // Limpa chave legada não isolada por usuário
+    localStorage.removeItem('tati_conversations_cache');
+    const key = getUserCacheKey(user.value?.username);
+    if (!key) {
+      conversations.value = [];
+      return;
     }
+    const cached = localStorage.getItem(key);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) {
+        conversations.value = parsed;
+        isLoading.value = false;
+        return;
+      }
+    }
+    conversations.value = [];
+  } catch (_) {
+    conversations.value = [];
   }
-} catch (_) {}
+}
+
+function persistCacheForUser(username: string, list: Conversation[]) {
+  try {
+    const key = getUserCacheKey(username);
+    if (key) {
+      localStorage.setItem(key, JSON.stringify(list));
+    }
+  } catch (_) {}
+}
+
+hydrateCacheForCurrentUser();
 
 async function load() {
+  const requestedUsername = String(user.value?.username || '').trim().toLowerCase();
+  if (!requestedUsername) {
+    conversations.value = [];
+    isLoading.value = false;
+    return;
+  }
   if (!conversations.value.length) {
     isLoading.value = true;
   }
   try {
     const list = await getConversations(50, 0);
+    const activeUsername = String(user.value?.username || '').trim().toLowerCase();
+    if (activeUsername !== requestedUsername) return;
     conversations.value = list || [];
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(conversations.value));
-    } catch (_) {}
+    persistCacheForUser(requestedUsername, conversations.value);
   } catch (err) {
     console.error('Error loading conversations:', err);
   } finally {
     isLoading.value = false;
   }
 }
+
+watch(
+  () => user.value?.username,
+  (nextU, prevU) => {
+    if (String(nextU || '').toLowerCase() !== String(prevU || '').toLowerCase()) {
+      conversations.value = [];
+      isLoading.value = true;
+      hydrateCacheForCurrentUser();
+      load();
+    }
+  }
+);
 
 const groups = computed(() => {
   if (!conversations.value.length) return null;
@@ -77,6 +124,10 @@ async function handleDelete(e: MouseEvent, id: string) {
   try {
     await deleteConversation(id);
     conversations.value = conversations.value.filter((c) => c.id !== id);
+    const activeUsername = String(user.value?.username || '').trim().toLowerCase();
+    if (activeUsername) {
+      persistCacheForUser(activeUsername, conversations.value);
+    }
     emit('delete', id);
     toast.success('Conversation deleted.');
   } catch (err) {
@@ -89,10 +140,20 @@ defineExpose({
   load,
   addConversation: (conv: Conversation) => {
     conversations.value.unshift(conv);
+    const activeUsername = String(user.value?.username || '').trim().toLowerCase();
+    if (activeUsername) {
+      persistCacheForUser(activeUsername, conversations.value);
+    }
   },
   updateConversationTitle: (id: string, title: string) => {
     const c = conversations.value.find((item) => item.id === id);
-    if (c) c.title = title;
+    if (c) {
+      c.title = title;
+      const activeUsername = String(user.value?.username || '').trim().toLowerCase();
+      if (activeUsername) {
+        persistCacheForUser(activeUsername, conversations.value);
+      }
+    }
   },
 });
 

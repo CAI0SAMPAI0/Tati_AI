@@ -410,7 +410,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
       :class="isSidebarOpen ? 'md:pl-[280px]' : 'md:pl-0'"
     >
       <!-- Dashboard Top Header -->
-      <header class="h-16 border-b border-border bg-bg-secondary/30 sticky top-0 z-40 px-4 md:px-8 flex items-center justify-between shrink-0">
+      <header class="h-16 border-b border-border bg-surface/75 backdrop-blur-md sticky top-0 z-40 px-4 md:px-8 flex items-center justify-between shrink-0 dash-enter">
         <div class="flex items-center gap-4">
           <button
             type="button"
@@ -436,11 +436,11 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
       </header>
 
       <!-- Scrollable Main Content -->
-      <main class="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto animate-fade-in overflow-y-auto custom-scrollbar">
+      <main class="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto overflow-y-auto custom-scrollbar">
         <!-- 1. OVERVIEW SECTION -->
         <div v-if="activeSection === 'overview'" class="space-y-8">
           <!-- Stat Cards Grid -->
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-6">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-6 dash-stagger-1">
             <StatCard
               :icon="Users"
               :value="stats?.total_students ?? '—'"
@@ -471,14 +471,14 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
           </div>
 
           <!-- Product Banner Dividers -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div class="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-primary/5 border border-primary/15">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 dash-stagger-2">
+            <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-primary/5 border border-primary/15 transition-colors hover:bg-primary/10">
               <Users class="w-4 h-4 text-primary shrink-0" />
               <span class="text-xs font-semibold text-primary">
                 Taty's Hub — English learning app (role: student / staff)
               </span>
             </div>
-            <div class="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-success/5 border border-success/15">
+            <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-success/5 border border-success/15 transition-colors hover:bg-success/10">
               <ShoppingBag class="w-4 h-4 text-success shrink-0" />
               <span class="text-xs font-semibold text-success">
                 Taty's Materials — Material store (role: buyer)
@@ -487,10 +487,12 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
           </div>
 
           <!-- System & Infrastructure Health Panel (exclusivo Programador) -->
-          <SystemHealthCard v-if="isProgramador" />
+          <div v-if="isProgramador" class="dash-stagger-3">
+            <SystemHealthCard />
+          </div>
 
           <!-- Recent Students Table -->
-          <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">
+          <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs dash-stagger-4">
             <div class="p-5 border-b border-border flex items-center justify-between">
               <div class="flex items-center gap-2">
                 <Users class="w-4 h-4 text-primary" />

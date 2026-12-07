@@ -22,14 +22,45 @@ for _pg_var in ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPORT"):
     if _val and ("${" in _val or "}" in _val or _val.strip() in ("}", "{")):
         os.environ.pop(_pg_var, None)
 
+from urllib.parse import urlparse
+
+_INSECURE_DEFAULT_SECRET_KEY = "django-insecure-change-me-in-production"
 SECRET_KEY = (
     os.getenv("JWT_SECRET_KEY")
     or os.getenv("SECRET_KEY")
-    or "django-insecure-tati-ai-super-secret-key-2026"
+    or _INSECURE_DEFAULT_SECRET_KEY
 )
 DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "t")
 
-ALLOWED_HOSTS = ["*"]
+
+def _build_allowed_hosts() -> list[str]:
+    hosts: list[str] = []
+    for raw in os.getenv("ALLOWED_HOSTS", "").split(","):
+        h = raw.strip().lower()
+        if h and h != "*" and h not in hosts:
+            hosts.append(h)
+
+    for env_url in (
+        os.getenv("DOMAIN", ""),
+        os.getenv("BACKEND_BASE_URL", ""),
+        os.getenv("API_URL", ""),
+    ):
+        val = env_url.strip()
+        if not val:
+            continue
+        parsed = urlparse(val if "://" in val else f"https://{val}")
+        h = (parsed.hostname or "").strip().lower()
+        if h and h != "*" and h not in hosts:
+            hosts.append(h)
+
+    if DEBUG or not hosts:
+        for local_h in ("localhost", "127.0.0.1"):
+            if local_h not in hosts:
+                hosts.append(local_h)
+    return hosts
+
+
+ALLOWED_HOSTS = _build_allowed_hosts()
 
 #    INSTALLED APPS                                                    
 INSTALLED_APPS = [
@@ -77,19 +108,19 @@ MIDDLEWARE = [
 ]
 
 
-# Ativa debug_toolbar apenas se explicitamente habilitado via variável de ambiente (desativado por padrão em produção/HF)
-# Ativa debug_toolbar em desenvolvimento local (DEBUG=True) ou se ENABLE_DEBUG_TOOLBAR=true (desativado por padrão em produção/HF)
-_is_debug_mode = os.getenv("DEBUG", "False").lower() in ("true", "1")
-_enable_debug_toolbar = os.getenv("ENABLE_DEBUG_TOOLBAR", "true" if _is_debug_mode else "false").lower() in ("true", "1")
+# Ativa debug_toolbar somente em desenvolvimento (DEBUG=True) quando explicitamente habilitado
+_enable_debug_toolbar = DEBUG and (
+    os.getenv("ENABLE_DEBUG_TOOLBAR", "false").lower() in ("true", "1")
+)
 
 if _enable_debug_toolbar:
     INSTALLED_APPS.append("debug_toolbar")
     MIDDLEWARE.insert(2, "debug_toolbar.middleware.DebugToolbarMiddleware")
+    INTERNAL_IPS = ["127.0.0.1", "localhost", "172.18.0.1", "172.17.0.1", "172.19.0.1"]
     DEBUG_TOOLBAR_CONFIG = {
-        "SHOW_TOOLBAR_CALLBACK": lambda req: True,
+        "SHOW_TOOLBAR_CALLBACK": lambda req: DEBUG and req.META.get("REMOTE_ADDR") in INTERNAL_IPS,
         "RENDER_PANELS": True,
     }
-    INTERNAL_IPS = ["127.0.0.1", "localhost", "172.18.0.1", "172.17.0.1", "172.19.0.1"]
 
 ROOT_URLCONF = "app.urls"
 # Silencia aviso de namespace duplicado pois a api é montada em /api/v1/, /api/ e / para compatibilidade legada
@@ -231,6 +262,8 @@ if IS_VALID_REDIS_URL and SHOULD_USE_REDIS_CACHE:
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
                 "COMPRESSOR": "django_redis.compressors.zlib.ZlibCompressor",
                 "IGNORE_EXCEPTIONS": True,
+                "SOCKET_CONNECT_TIMEOUT": 3,
+                "SOCKET_TIMEOUT": 3,
             },
             "KEY_PREFIX": "tati_ai",
             "TIMEOUT": 3600,
@@ -277,14 +310,18 @@ _RAW_CELERY_BROKER = (
     or os.getenv("RABBITMQ_URL")
     or os.getenv("RABBITMQ_PRIVATE_URL")
 )
-if _validate_broker_url(_RAW_CELERY_BROKER):
+if _RAW_CELERY_BROKER and _validate_broker_url(_RAW_CELERY_BROKER):
     CELERY_BROKER_URL = _RAW_CELERY_BROKER
 elif IS_VALID_REDIS_URL:
     CELERY_BROKER_URL = REDIS_URL
+elif _RAW_CELERY_BROKER and _RAW_CELERY_BROKER.strip().startswith(("redis://", "rediss://", "amqp://", "amqps://")):
+    # Em produção, mantém a URL configurada para retry do worker em vez de ativar ALWAYS_EAGER por falha transitória no boot
+    CELERY_BROKER_URL = _RAW_CELERY_BROKER.strip()
 else:
     CELERY_BROKER_URL = "memory://"
-    CELERY_TASK_ALWAYS_EAGER = True
-    CELERY_TASK_EAGER_PROPAGATES = True
+    if DEBUG or os.getenv("CELERY_TASK_ALWAYS_EAGER", "").strip().lower() in ("true", "1", "yes"):
+        CELERY_TASK_ALWAYS_EAGER = True
+        CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_RESULT_BACKEND = "django-db"
 CELERY_CACHE_BACKEND = "django-cache"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
@@ -311,6 +348,10 @@ CELERY_BEAT_SCHEDULE = {
     "hermes-autonomous-cefr-review-every-30-mins": {
         "task": "apps.activities.tasks.hermes_autonomous_cefr_review_task",
         "schedule": 1800.0,  # A cada 30 minutos Hermes audita e melhora materiais CEFR (respeitando edições manuais)
+    },
+    "midnight-streak-reset-00h05": {
+        "task": "apps.notifications.tasks.reset_expired_streaks_task",
+        "schedule": crontab(hour=0, minute=5),  # 00:05 Horário de Brasília
     },
     "daily-streak-reminders-18h": {
         "task": "apps.notifications.tasks.send_daily_streak_reminders_task",
@@ -367,23 +408,51 @@ else:
         },
     }
 
-#    CORS HEADERS                                                       
+#    CORS & CSRF HEADERS (100% dirigidos por ambiente, sem URLs hardcoded)
+def _normalize_origin(raw: str) -> str:
+    val = (raw or "").strip().rstrip("/")
+    if not val:
+        return ""
+    if not val.startswith(("http://", "https://", "capacitor://")):
+        val = f"https://{val}"
+    parsed = urlparse(val)
+    if parsed.scheme in ("http", "https", "capacitor") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+HUB_FRONTEND_URL = os.getenv("HUB_FRONTEND_URL", "").strip().rstrip("/")
+BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "").strip().rstrip("/")
+
+ALLOWED_FRONTEND_ORIGINS: list[str] = []
+for _raw_origin in (
+    [FRONTEND_URL, HUB_FRONTEND_URL]
+    + os.getenv("ALLOWED_FRONTEND_ORIGINS", "").split(",")
+    + os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+):
+    _norm = _normalize_origin(_raw_origin)
+    if _norm and _norm not in ALLOWED_FRONTEND_ORIGINS:
+        ALLOWED_FRONTEND_ORIGINS.append(_norm)
+
 CORS_ALLOW_ALL_ORIGINS = False
-CORS_ALLOWED_ORIGINS = [
-    "http://127.0.0.1:3000",
-    "http://localhost:3000",
-    "http://127.0.0.1:3001",
-    "http://localhost:3001",
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
-    "http://127.0.0.1:8080",
-    "http://localhost:8080",
-    "capacitor://localhost",
-    "http://localhost",
-    "https://tati-ai.vercel.app",
-    "https://tati-ai-git-main-caio-andrades-projects.vercel.app",
-    "https://tati-hub.vercel.app",
-]
+CORS_ALLOWED_ORIGINS: list[str] = list(ALLOWED_FRONTEND_ORIGINS)
+if DEBUG:
+    for _dev_origin in (
+        "http://127.0.0.1:3000",
+        "http://localhost:3000",
+        "http://127.0.0.1:3001",
+        "http://localhost:3001",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "capacitor://localhost",
+        "http://localhost",
+    ):
+        if _dev_origin not in CORS_ALLOWED_ORIGINS:
+            CORS_ALLOWED_ORIGINS.append(_dev_origin)
+
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
@@ -420,35 +489,38 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 
 CORS_EXPOSE_HEADERS = ["x-request-id", "content-disposition", "content-type"]
 
-
-# Origens permitidas dinâmicas para Vercel e desenvolvimento local (estritamente prefixadas)
+# Regexes de CORS somente via ambiente (e localhost em DEBUG), nunca wildcard genérico de subdomínios Vercel
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https://tati-ai(-[a-z0-9\-]+)?\.vercel\.app$",
-    r"^https://tati-hub(-[a-z0-9\-]+)?\.vercel\.app$",
-    r"^https://tati-ai-git-[a-z0-9\-]+\.vercel\.app$",
-    r"^http://localhost(:\d+)?$",
-    r"^http://127\.0\.0\.1(:\d+)?$",
+    rx.strip()
+    for rx in os.getenv("CORS_ALLOWED_ORIGIN_REGEXES", "").split(",")
+    if rx.strip()
 ]
+if DEBUG:
+    CORS_ALLOWED_ORIGIN_REGEXES.extend(
+        [
+            r"^http://localhost(:\d+)?$",
+            r"^http://127\.0\.0\.1(:\d+)?$",
+        ]
+    )
 
-CSRF_TRUSTED_ORIGINS = [
-    "https://tati-ai.vercel.app",
-    "https://tati-hub.vercel.app",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-]
+CSRF_TRUSTED_ORIGINS: list[str] = []
+for _raw_csrf in (
+    ALLOWED_FRONTEND_ORIGINS
+    + [os.getenv("DOMAIN", ""), BACKEND_BASE_URL]
+    + os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
+):
+    _norm_csrf = _normalize_origin(_raw_csrf)
+    if _norm_csrf and _norm_csrf.startswith(("http://", "https://")) and _norm_csrf not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_norm_csrf)
 
-_domain_env = (os.getenv("DOMAIN") or "").strip().rstrip("/")
-if _domain_env:
-    _clean_dom = _domain_env if _domain_env.startswith(("http://", "https://")) else f"https://{_domain_env}"
-    if _clean_dom not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(_clean_dom)
-    if _clean_dom not in CORS_ALLOWED_ORIGINS:
-        CORS_ALLOWED_ORIGINS.append(_clean_dom)
+if DEBUG:
+    for _dev_csrf in ("http://localhost:3000", "http://127.0.0.1:3000"):
+        if _dev_csrf not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_dev_csrf)
 
-_extra_csrf = [o.strip() for o in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
-for _origin in _extra_csrf:
-    if _origin not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(_origin)
+_domain_origin = _normalize_origin(os.getenv("DOMAIN", ""))
+if _domain_origin and _domain_origin not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(_domain_origin)
 
 #    INTERNACIONALIZAÇÃO & TEMPO                                        
 LANGUAGE_CODE = "pt-br"
@@ -477,12 +549,17 @@ PROGRAMMER_USERNAMES = [
     for u in os.getenv("PROGRAMMER_USERNAMES", "").split(",")
     if u.strip()
 ]
+PLANS_BETA_USERNAMES = [
+    u.strip().lower()
+    for u in os.getenv("PLANS_BETA_USERNAMES", "caio.sampaio").split(",")
+    if u.strip()
+]
 ADMIN_USERNAMES = [
     u.strip()
     for u in os.getenv("ADMIN_USERNAMES", "").split(",")
     if u.strip()
 ]
-LEARNING_TRAILS_ALLOWED_USERS = os.getenv("LEARNING_TRAILS_ALLOWED_USERS", "professor,programador").strip()
+LEARNING_TRAILS_ALLOWED_USERS = os.getenv("LEARNING_TRAILS_ALLOWED_USERS", "").strip()
 
 #    MODELAGEM DE IA E PROVEDORES                                       
 LLM_MODEL = os.getenv("LLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct:novita")
@@ -562,9 +639,7 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID") or os.getenv(
     "NEXT_PUBLIC_GOOGLE_CLIENT_ID", ""
 )
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "")
-BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "")
-USE_X_FORWARDED_HOST = True
+USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "true").lower() in ("true", "1", "yes")
 
 #    LOGGING E MONITORAMENTO                                           
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -656,6 +731,20 @@ SUBSCRIPTION_BILLING_START_DATE = os.getenv(
 SUBSCRIPTION_BILLING_ENABLED = os.getenv(
     "SUBSCRIPTION_BILLING_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+MP_SANDBOX_MODE = os.getenv("MP_SANDBOX_MODE", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN", "")
+MP_PUBLIC_KEY = os.getenv("MP_PUBLIC_KEY", "")
+MP_WEBHOOK_SECRET = os.getenv("MP_WEBHOOK_SECRET", "")
+WEBHOOK_MP = os.getenv("WEBHOOK_MP", "")
+MP_ACCESS_TOKEN_SANDBOX = os.getenv("MP_ACCESS_TOKEN_SANDBOX", "")
+MP_PUBLIC_KEY_SANDBOX = os.getenv("MP_PUBLIC_KEY_SANDBOX", "")
+MP_WEBHOOK_SECRET_SANDBOX = os.getenv("MP_WEBHOOK_SECRET_SANDBOX", "")
+WEBHOOK_MP_SANDBOX = os.getenv("WEBHOOK_MP_SANDBOX", "")
+MP_SANDBOX_PAYER_EMAIL = os.getenv("MP_SANDBOX_PAYER_EMAIL", "")
 
 
 

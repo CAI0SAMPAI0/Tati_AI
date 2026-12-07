@@ -29,7 +29,12 @@ import {
   X,
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiDelete, apiUpload } from '@/api/client';
-import { LEVEL_FILTER_OPTIONS, normalizeLevel } from '@/constants/levels';
+import {
+  LEVEL_FILTER_OPTIONS,
+  hasLevelSelected,
+  matchesTargetLevelFilter,
+  toggleMultiSelectLevel,
+} from '@/constants/levels';
 import { useToast } from '@/composables/useToast';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { peekActivityCache, setActivityCache, removeActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
@@ -107,13 +112,9 @@ const formData = ref<{
 });
 
 const filteredDecks = computed(() => {
-  return decks.value.filter((d) => {
-    if (filterLevel.value === 'all') return true;
-    const target = filterLevel.value.trim().toUpperCase();
-    const rawList = d.levels && d.levels.length > 0 ? d.levels : (d.level ? [d.level] : []);
-    const upperList = rawList.map((l) => (l || '').trim().toUpperCase());
-    return upperList.includes(target) || upperList.includes('ALL');
-  });
+  return decks.value.filter((d) =>
+    matchesTargetLevelFilter({ level: d.level, levels: d.levels }, filterLevel.value, true)
+  );
 });
 
 const CACHE_DECKS_KEY = 'dashboard:flashcards_v1';
@@ -189,13 +190,7 @@ function handleOpenEdit(deck: FlashcardDeck) {
 }
 
 function handleToggleLevel(code: string) {
-  const current = formData.value.levels.map((l) => l.toUpperCase());
-  const target = code.toUpperCase();
-  if (current.includes(target)) {
-    formData.value.levels = formData.value.levels.filter((l) => l.toUpperCase() !== target);
-  } else {
-    formData.value.levels.push(code);
-  }
+  formData.value.levels = toggleMultiSelectLevel(formData.value.levels, code);
 }
 
 function handleAddCard() {
@@ -867,7 +862,21 @@ onUnmounted(() => {
 
             <!-- Target CEFR Levels Selector -->
             <div>
-              <label class="block text-xs font-bold text-text mb-2">Target CEFR Levels (Select all that apply)</label>
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <label class="block text-xs font-bold text-text">Target CEFR Levels (Select all that apply)</label>
+                <button
+                  type="button"
+                  @click="handleToggleLevel('ALL')"
+                  class="px-2.5 py-1 rounded-lg text-[0.7rem] font-bold border transition-all cursor-pointer"
+                  :class="
+                    hasLevelSelected(formData.levels, 'ALL')
+                      ? 'bg-primary text-white border-primary shadow-xs'
+                      : 'bg-bg-secondary/40 border-border text-text-muted hover:border-primary/40'
+                  "
+                >
+                  ALL LEVELS
+                </button>
+              </div>
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 <button
                   v-for="meta in CEFR_LEVELS_METADATA"
@@ -876,7 +885,7 @@ onUnmounted(() => {
                   @click="handleToggleLevel(meta.code)"
                   class="p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5"
                   :class="
-                    formData.levels.includes(meta.code)
+                    hasLevelSelected(formData.levels, meta.code)
                       ? 'bg-primary/10 border-primary ring-1 ring-primary/30 shadow-xs'
                       : 'bg-bg-secondary/40 border-border hover:border-primary/30'
                   "

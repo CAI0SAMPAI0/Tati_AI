@@ -103,7 +103,7 @@ function handleAccessGranted(id?: string) {
 
 <template>
   <HubShell>
-    <div class="space-y-8 p-4 md:p-8">
+    <div class="space-y-8 p-4 md:p-8 tati-page-enter">
       <HeroBanner />
 
       <!-- Controls: Filter Chips + Search -->

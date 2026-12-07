@@ -3,7 +3,7 @@ from asgiref.sync import sync_to_async
 from django.core.asgi import get_asgi_application
 from django.db import connections
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings.development")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings.production")
 
 # Inicializa o Django ASGI antes de carregar routing de WebSockets (requisito do Django Channels)
 django_asgi_app = get_asgi_application()

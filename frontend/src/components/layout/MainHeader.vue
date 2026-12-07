@@ -35,7 +35,7 @@ const avatarUrl = computed(() => {
 </script>
 
 <template>
-  <header class="h-16 flex items-center justify-between px-3 md:px-5 border-b border-border bg-bg sticky top-0 z-40 transition-colors">
+  <header class="h-16 flex items-center justify-between px-3 md:px-5 border-b border-border bg-surface/80 backdrop-blur-md sticky top-0 z-40 transition-colors">
     <!-- Left: Hamburger + Title -->
     <div class="flex items-center gap-3">
       <button

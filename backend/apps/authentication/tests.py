@@ -268,7 +268,7 @@ class AuthenticationSecurityTestCase(TestCase):
     def test_presence_prunes_stale_channels_and_dashboard_overlays_live_online(self):
         import time
         from django.core.cache import cache
-        from apps.notifications.presence import (
+        from apps.notifications.realtime.presence import (
             PRESENCE_CHANNELS_KEY_PREFIX,
             PRESENCE_ONLINE_USERS_KEY,
             CHANNEL_STALE_SECONDS,

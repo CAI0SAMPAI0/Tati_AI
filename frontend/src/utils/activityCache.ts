@@ -98,13 +98,13 @@ export async function cachedActivityFetch<T>(
   ttlMs: number = TTL_7_DAYS_MS
 ): Promise<T> {
   const hit = peekActivityCache<T>(key);
-  if (hit !== null) {
+  if (hit !== null && (!Array.isArray(hit) || hit.length > 0)) {
     return hit;
   }
 
   const fresh = await fetcher();
   // Só persiste se o retorno não for vazio por falha silenciosa inesperada
-  if (fresh !== undefined && fresh !== null) {
+  if (fresh !== undefined && fresh !== null && (!Array.isArray(fresh) || fresh.length > 0)) {
     setActivityCache(key, fresh, ttlMs);
   }
   return fresh;

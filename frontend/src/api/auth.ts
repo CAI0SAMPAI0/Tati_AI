@@ -1,5 +1,7 @@
 import { apiPost, apiPostForm, apiGet } from './client';
 import type { AuthLoginResponse, User } from './types';
+import { invalidateActivityCache } from '../utils/activityCache';
+import { clearLocalMessagesDb } from './indexedDB';
 
 export async function loginWithCredentials(
   identifier: string,
@@ -96,6 +98,44 @@ export function saveStoredSession(session: StoredSession): void {
   } catch {}
 }
 
+export function clearUserScopedClientCaches(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const staticKeys = [
+      'tati_conversations_cache',
+      'tati_last_active_conv_id',
+      'tati_last_pronunciation_state',
+      'tati_pronunciation_history_cache',
+      'tati_last_dashboard_tab',
+    ];
+    staticKeys.forEach((k) => localStorage.removeItem(k));
+
+    const dynamicKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('tati_conversations_cache:')) {
+        dynamicKeys.push(k);
+      }
+    }
+    dynamicKeys.forEach((k) => localStorage.removeItem(k));
+  } catch {}
+
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith('tati_seen_notif_ids')) {
+        sessionStorage.removeItem(k);
+      }
+    }
+  } catch {}
+
+  try {
+    invalidateActivityCache('');
+  } catch {}
+
+  clearLocalMessagesDb().catch(() => {});
+}
+
 export function clearStoredSession(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -105,6 +145,7 @@ export function clearStoredSession(): void {
     localStorage.removeItem('tati_last_route');
     document.cookie = 'auth_token=; path=/; max-age=0; SameSite=Lax';
   } catch {}
+  clearUserScopedClientCaches();
 }
 
 export interface TwoFactorChallengeResponse {

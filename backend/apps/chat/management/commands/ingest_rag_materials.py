@@ -74,7 +74,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR(f"Diretório não encontrado: {folder_path}"))
 
         if options["sync_drive"]:
-            from apps.dashboard.rag_materials_service import RagMaterialsService
+            from apps.dashboard.rag import RagMaterialsService
 
             fid = options["drive_folder_id"]
             self.stdout.write(f"Sincronizando Google Drive (streaming -> pgvector): {fid}...")

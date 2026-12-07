@@ -116,8 +116,10 @@ onUnmounted(() => {
       <Bell class="w-5 h-5" />
       <span
         v-if="notifStore.unreadCount > 0"
-        class="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-surface animate-pulse"
-      />
+        class="absolute -top-0.5 -right-0.5 min-w-[1.1rem] h-[1.1rem] px-1 bg-red-500 text-white text-[0.6rem] font-black rounded-full border-2 border-surface flex items-center justify-center leading-none tabular-nums shadow-xs"
+      >
+        {{ notifStore.unreadCount > 99 ? '99+' : notifStore.unreadCount }}
+      </span>
     </button>
 
     <!-- Dropdown Panel -->

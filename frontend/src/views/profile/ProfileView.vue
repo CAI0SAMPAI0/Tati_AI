@@ -6,8 +6,8 @@ import {
   confirm2faSetupCode,
   disable2fa,
 } from '@/api/auth';
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router';
 import {
   ArrowLeft,
   User as UserIcon,
@@ -30,21 +30,30 @@ import {
   AlertTriangle,
   ChevronRight,
   Bell,
+  Crown,
+  Mail,
+  SlidersHorizontal,
+  X,
+  Check,
 } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
+import { canAccessPlans } from '@/utils';
 import { useToast } from '@/composables/useToast';
 import { apiGet, apiPut, apiPost, apiDelete, apiUpload } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
+import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import { LEVEL_OPTIONS, normalizeLevel } from '@/constants/levels';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
+import PlansView from '@/views/plans/PlansView.vue';
 
-type Tab = 'personal' | 'achievements' | 'feedbacks' | 'security';
+type Tab = 'personal' | 'plans' | 'achievements' | 'feedbacks' | 'security';
 
 const TABS: { id: Tab; label: string; icon: any }[] = [
   { id: 'personal', label: 'Personal Info', icon: UserIcon },
+  { id: 'plans', label: 'Plans & Billing', icon: Crown },
   { id: 'achievements', label: 'Achievements', icon: Trophy },
   { id: 'feedbacks', label: "Tatiana's Replies", icon: MessageSquareHeart },
   { id: 'security', label: 'Security', icon: Lock },
@@ -55,15 +64,96 @@ const route = useRoute();
 const toast = useToast();
 const { user, logout, updateUserData } = useAuth();
 
+const canSeePlans = computed(() => canAccessPlans(user.value));
+const visibleTabs = computed(() =>
+  TABS.filter((t) => t.id !== 'plans' || canSeePlans.value)
+);
+
 const tab = ref<Tab>('personal');
+
+function syncTabFromQuery() {
+  const qTab = route.query.tab as string;
+  if (qTab && ['personal', 'plans', 'achievements', 'feedbacks', 'security'].includes(qTab)) {
+    if (qTab === 'plans' && !canSeePlans.value) {
+      tab.value = 'personal';
+      return;
+    }
+    tab.value = qTab as Tab;
+  }
+}
+
+watch(canSeePlans, (allowed) => {
+  if (!allowed && tab.value === 'plans') {
+    tab.value = 'personal';
+  }
+});
 
 // Verifica os parâmetros da URL para definir a aba ativa
 onMounted(() => {
-  const qTab = route.query.tab as string;
-  if (qTab && ['personal', 'achievements', 'feedbacks', 'security'].includes(qTab)) {
-    tab.value = qTab as Tab;
-  }
+  syncTabFromQuery();
 });
+
+watch(
+  () => route.query.tab,
+  () => {
+    syncTabFromQuery();
+  }
+);
+
+const EMAIL_NOTIFICATION_OPTIONS = [
+  {
+    key: 'streaks',
+    label: 'Daily Study Streaks & Comeback Alerts',
+    description: 'Daily streak reminders, broken streak comeback alerts, and study habit nudges.',
+  },
+  {
+    key: 'weekly_reports',
+    label: 'Weekly Progress Reports',
+    description: 'Weekly summary emails with study minutes, completed exercises, and evolution PDF.',
+  },
+  {
+    key: 'inactivity_nudges',
+    label: 'Study Check-ins & Inactivity Reminders',
+    description: 'Friendly reminders when you spend a few days without practicing.',
+  },
+  {
+    key: 'new_activities',
+    label: 'New Activities & Quizzes',
+    description: 'Alerts whenever Teacher Tatiana publishes new lessons or quizzes for your level.',
+  },
+  {
+    key: 'achievements',
+    label: 'Trophies & Milestones',
+    description: 'Emails celebrating unlocked trophies and 7, 14, or 30-day study milestones.',
+  },
+  {
+    key: 'feedback_replies',
+    label: "Teacher Tatiana's Feedback Replies",
+    description: 'Email alert whenever Teacher Tatiana replies to feedback you submitted.',
+  },
+  {
+    key: 'learning_trails',
+    label: 'Learning Trail Updates',
+    description: 'Updates when new phases or steps are unlocked on your Learning Trail.',
+  },
+] as const;
+
+type EmailCategoryKey = (typeof EMAIL_NOTIFICATION_OPTIONS)[number]['key'];
+
+function normalizeEmailCategories(
+  raw: any,
+  defaultEnabled = false
+): Record<EmailCategoryKey, boolean> {
+  const result = {} as Record<EmailCategoryKey, boolean>;
+  for (const opt of EMAIL_NOTIFICATION_OPTIONS) {
+    if (raw && typeof raw === 'object' && typeof raw[opt.key] === 'boolean') {
+      result[opt.key] = raw[opt.key];
+    } else {
+      result[opt.key] = Boolean(defaultEnabled);
+    }
+  }
+  return result;
+}
 
 // Form Data for Personal Tab
 const formData = ref({
@@ -75,11 +165,85 @@ const formData = ref({
   focus: (user.value as any)?.focus || 'General Conversation',
   responsible_email: (user.value as any)?.profile?.responsible_email || '',
   whatsapp_number: (user.value as any)?.profile?.whatsapp_number || (user.value as any)?.phone || '',
-  allow_whatsapp_notifications: (user.value as any)?.profile?.allow_whatsapp_notifications ?? true,
+  allow_whatsapp_notifications: (user.value as any)?.profile?.allow_whatsapp_notifications ?? false,
+  allow_email_notifications: (user.value as any)?.profile?.allow_email_notifications ?? false,
+  email_notification_categories: normalizeEmailCategories(
+    (user.value as any)?.profile?.email_notification_categories,
+    (user.value as any)?.profile?.allow_email_notifications ?? false
+  ),
 });
 
+const isEmailPrefsModalOpen = ref(false);
 const isSaving = ref(false);
-const autoSaveTimer = ref<any>(null);
+const savedBaseline = ref('');
+const skipUnsavedGuard = ref(false);
+
+const enabledEmailTopicsCount = computed(() => {
+  if (!formData.value.allow_email_notifications) return 0;
+  return EMAIL_NOTIFICATION_OPTIONS.filter(
+    (opt) => formData.value.email_notification_categories[opt.key]
+  ).length;
+});
+
+const allEmailCategoriesSelected = computed(() =>
+  EMAIL_NOTIFICATION_OPTIONS.every(
+    (opt) => formData.value.email_notification_categories[opt.key]
+  )
+);
+
+function setAllEmailCategories(enabled: boolean) {
+  const next = {} as Record<EmailCategoryKey, boolean>;
+  for (const opt of EMAIL_NOTIFICATION_OPTIONS) {
+    next[opt.key] = enabled;
+  }
+  formData.value = {
+    ...formData.value,
+    allow_email_notifications: enabled,
+    email_notification_categories: next,
+  };
+}
+
+function toggleEmailCategory(key: EmailCategoryKey) {
+  const next = {
+    ...formData.value.email_notification_categories,
+    [key]: !formData.value.email_notification_categories[key],
+  };
+  const anyEnabled = EMAIL_NOTIFICATION_OPTIONS.some((opt) => next[opt.key]);
+  formData.value = {
+    ...formData.value,
+    allow_email_notifications: anyEnabled,
+    email_notification_categories: next,
+  };
+}
+
+function handleMasterEmailToggle(checked: boolean) {
+  setAllEmailCategories(checked);
+}
+
+function buildFormSnapshot(data: typeof formData.value): string {
+  const catsSnapshot: Record<string, boolean> = {};
+  for (const opt of EMAIL_NOTIFICATION_OPTIONS) {
+    catsSnapshot[opt.key] = Boolean(data.email_notification_categories?.[opt.key]);
+  }
+  return JSON.stringify({
+    name: (data.name || '').trim(),
+    nickname: (data.nickname || '').trim(),
+    email: (data.email || '').trim().toLowerCase(),
+    occupation: (data.occupation || '').trim(),
+    level: normalizeLevel(data.level),
+    focus: data.focus || 'General Conversation',
+    responsible_email: (data.responsible_email || '').trim().toLowerCase(),
+    whatsapp_number: (data.whatsapp_number || '').replace(/\D/g, ''),
+    allow_whatsapp_notifications: Boolean(data.allow_whatsapp_notifications),
+    allow_email_notifications: Boolean(data.allow_email_notifications),
+    email_notification_categories: catsSnapshot,
+  });
+}
+
+const hasUnsavedChanges = computed(() => {
+  if (!savedBaseline.value) return false;
+  return buildFormSnapshot(formData.value) !== savedBaseline.value;
+});
 
 // Password Data
 const pwData = ref({
@@ -261,26 +425,42 @@ const recentAchievements = computed(() => {
 });
 
 async function fetchStats() {
-  try {
-    const pos = await apiGet<any>('/users/progress/ranking/position');
-    positionData.value = pos;
-  } catch (_) { }
+  const uname = String(user.value?.username || 'me').toLowerCase();
+  const cachedPos = peekActivityCache<any>(`profile:pos:${uname}`);
+  const cachedStk = peekActivityCache<any>(`profile:stk:${uname}`);
+  const cachedAch = peekActivityCache<any[]>(`profile:ach:${uname}`);
+  if (cachedPos) positionData.value = cachedPos;
+  if (cachedStk) streakData.value = cachedStk;
+  if (cachedAch) achievements.value = cachedAch;
 
-  try {
-    const stk = await apiGet<any>(ENDPOINTS.STREAK);
-    streakData.value = stk;
-  } catch (_) { }
-
-  try {
-    const achs = await apiGet<any[]>('/activities/achievements/my');
-    achievements.value = Array.isArray(achs) ? achs : [];
-  } catch (_) { }
+  await Promise.all([
+    apiGet<any>('/users/progress/ranking/position')
+      .then((pos) => {
+        positionData.value = pos;
+        setActivityCache(`profile:pos:${uname}`, pos, TTL_1_DAY_MS);
+      })
+      .catch(() => {}),
+    apiGet<any>(ENDPOINTS.STREAK)
+      .then((stk) => {
+        streakData.value = stk;
+        setActivityCache(`profile:stk:${uname}`, stk, TTL_1_DAY_MS);
+      })
+      .catch(() => {}),
+    apiGet<any[]>('/activities/achievements/my')
+      .then((achs) => {
+        const list = Array.isArray(achs) ? achs : [];
+        achievements.value = list;
+        setActivityCache(`profile:ach:${uname}`, list, TTL_1_DAY_MS);
+      })
+      .catch(() => {}),
+  ]);
 }
 
 async function fetchNotificationPrefs() {
   try {
+    const wasClean = !hasUnsavedChanges.value;
     const data = await apiGet<any>('/users/notification-preferences');
-    if (data) {
+    if (data && wasClean && !hasUnsavedChanges.value) {
       if (data.whatsapp_number) {
         formData.value.whatsapp_number = data.whatsapp_number;
         if (!tfWhatsappInput.value) {
@@ -290,6 +470,20 @@ async function fetchNotificationPrefs() {
       if (typeof data.allow_whatsapp_notifications === 'boolean') {
         formData.value.allow_whatsapp_notifications = data.allow_whatsapp_notifications;
       }
+      const allowEmail =
+        typeof data.allow_email_notifications === 'boolean'
+          ? data.allow_email_notifications
+          : typeof data.email_enabled === 'boolean'
+            ? data.email_enabled
+            : formData.value.allow_email_notifications;
+      formData.value.allow_email_notifications = allowEmail;
+      if (data.email_notification_categories) {
+        formData.value.email_notification_categories = normalizeEmailCategories(
+          data.email_notification_categories,
+          allowEmail
+        );
+      }
+      savedBaseline.value = buildFormSnapshot(formData.value);
     }
   } catch (_) { }
 }
@@ -321,17 +515,52 @@ async function fetchUserProfile() {
   } catch (_) { }
 }
 
+function handleBeforeUnload(e: BeforeUnloadEvent) {
+  if (hasUnsavedChanges.value && !skipUnsavedGuard.value) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+}
+
+onBeforeRouteLeave(() => {
+  if (hasUnsavedChanges.value && !skipUnsavedGuard.value) {
+    const confirmed = window.confirm(
+      'You have unsaved changes in your profile. Do you really want to leave without saving?'
+    );
+    if (!confirmed) return false;
+  }
+  return true;
+});
+
 onMounted(() => {
   fetchUserProfile();
-  load2faStatus();
-  fetchStats();
-  fetchNotificationPrefs();
+  if (tab.value === 'plans' && canSeePlans.value) {
+    // Prioriza chamadas de planos/assinatura e carrega stats/2FA em seguida sem congestionar
+    setTimeout(() => {
+      load2faStatus();
+      fetchStats();
+      fetchNotificationPrefs();
+    }, 250);
+  } else {
+    load2faStatus();
+    fetchStats();
+    fetchNotificationPrefs();
+  }
   if (tab.value === 'feedbacks') {
     fetchFeedbacks();
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', handleBeforeUnload);
+  }
 });
 
-// Sincroniza os dados do usuário no formulário quando o perfil for atualizado
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('beforeunload', handleBeforeUnload);
+  }
+});
+
+// Sincroniza os dados do usuário no formulário apenas quando não há edições pendentes
 watch(
   user,
   (u) => {
@@ -340,45 +569,70 @@ watch(
       if (savedPhone && !tfWhatsappInput.value) {
         tfWhatsappInput.value = savedPhone;
       }
-      if (u.email && !twoFactor.value.email) {
-        twoFactor.value.email = u.email;
-        twoFactor.value.has_email = true;
+      if (u.email !== undefined && u.email !== twoFactor.value.email) {
+        twoFactor.value.email = u.email || '';
+        twoFactor.value.has_email = Boolean(u.email);
+        twoFactor.value.masked_email = u.email || '';
       }
-      formData.value = {
-        ...formData.value,
-        name: u.name || formData.value.name,
-        nickname: (u as any).nickname || formData.value.nickname,
-        email: u.email || formData.value.email,
-        occupation: (u as any).occupation || formData.value.occupation,
-        level: normalizeLevel(u.level || formData.value.level),
-        focus: (u as any).focus || formData.value.focus,
-        responsible_email: (u?.profile as any)?.responsible_email || formData.value.responsible_email,
-        whatsapp_number: savedPhone || formData.value.whatsapp_number,
-        allow_whatsapp_notifications:
-          (u?.profile as any)?.allow_whatsapp_notifications ??
-          formData.value.allow_whatsapp_notifications ??
-          true,
-      };
+      if (!hasUnsavedChanges.value) {
+        formData.value = {
+          ...formData.value,
+          name: u.name || formData.value.name,
+          nickname: (u as any).nickname || formData.value.nickname,
+          email: u.email || formData.value.email,
+          occupation: (u as any).occupation || formData.value.occupation,
+          level: normalizeLevel(u.level || formData.value.level),
+          focus: (u as any).focus || formData.value.focus,
+          responsible_email: (u?.profile as any)?.responsible_email || formData.value.responsible_email,
+          whatsapp_number: savedPhone || formData.value.whatsapp_number,
+          allow_whatsapp_notifications:
+            (u?.profile as any)?.allow_whatsapp_notifications ??
+            formData.value.allow_whatsapp_notifications ??
+            false,
+          allow_email_notifications:
+            (u?.profile as any)?.allow_email_notifications ??
+            formData.value.allow_email_notifications ??
+            false,
+          email_notification_categories: normalizeEmailCategories(
+            (u?.profile as any)?.email_notification_categories ??
+              formData.value.email_notification_categories,
+            (u?.profile as any)?.allow_email_notifications ?? false
+          ),
+        };
+        savedBaseline.value = buildFormSnapshot(formData.value);
+      }
     }
   },
   { immediate: true }
 );
 
-async function autoSaveProfile(dataToSave: typeof formData.value) {
+function handleFieldChange(field: keyof typeof formData.value, val: any) {
+  formData.value = { ...formData.value, [field]: val };
+}
+
+async function handleManualSave() {
+  if (isSaving.value) return;
+  isSaving.value = true;
   try {
+    const dataToSave = formData.value;
+    const prevEmail = (user.value?.email || '').trim().toLowerCase();
+    const nextEmail = (dataToSave.email || '').trim().toLowerCase();
+
     const payload: Record<string, any> = {
       name: dataToSave.name,
       nickname: dataToSave.nickname,
-      email: dataToSave.email,
+      email: nextEmail,
       occupation: dataToSave.occupation,
       level: dataToSave.level,
       focus: dataToSave.focus,
       responsible_email: dataToSave.responsible_email,
       allow_whatsapp_notifications: dataToSave.allow_whatsapp_notifications,
+      allow_email_notifications: dataToSave.allow_email_notifications,
+      email_notification_categories: dataToSave.email_notification_categories,
     };
 
-    if (dataToSave.whatsapp_number) {
-      const clean = dataToSave.whatsapp_number.replace(/\D/g, '');
+    if (dataToSave.whatsapp_number !== undefined) {
+      const clean = (dataToSave.whatsapp_number || '').replace(/\D/g, '');
       const formatted =
         (clean.length === 10 || clean.length === 11) && !clean.startsWith('55')
           ? `55${clean}`
@@ -386,56 +640,34 @@ async function autoSaveProfile(dataToSave: typeof formData.value) {
       payload.whatsapp_number = formatted || '';
     }
 
-    const res = await apiPut<any>('/profile/', payload);
+    const res = await apiPut<any>('/profile/', payload, { timeoutMs: 45000 });
     if (res) {
       updateUserData({
         ...res,
         level: dataToSave.level,
         profile: {
           ...(user.value?.profile || {}),
+          ...(res.profile || {}),
           whatsapp_number: payload.whatsapp_number,
           allow_whatsapp_notifications: dataToSave.allow_whatsapp_notifications,
+          allow_email_notifications: dataToSave.allow_email_notifications,
+          email_notification_categories: dataToSave.email_notification_categories,
         },
       });
 
-      if (dataToSave.whatsapp_number !== undefined) {
-        const clean = (dataToSave.whatsapp_number || '').replace(/\D/g, '');
-        const formatted =
-          (clean.length === 10 || clean.length === 11) && !clean.startsWith('55')
-            ? `55${clean}`
-            : clean;
-        apiPut('/users/notification-preferences', {
-          whatsapp_number: formatted || null,
-          allow_whatsapp_notifications: dataToSave.allow_whatsapp_notifications,
-          whatsapp_enabled: dataToSave.allow_whatsapp_notifications,
-        }).catch(() => { });
+      // Sincroniza imediatamente os dados de 2FA quando o e-mail muda sem bloquear o salvamento
+      if (nextEmail !== prevEmail || res.email !== twoFactor.value.email) {
+        twoFactor.value.email = res.email || nextEmail;
+        twoFactor.value.has_email = Boolean(res.email || nextEmail);
+        load2faStatus().catch(() => {});
       }
 
-      toast.success('Alterações salvas! ✔');
+      savedBaseline.value = buildFormSnapshot(formData.value);
+      toast.success('Profile saved successfully!');
     }
-  } catch (e) {
-    console.error('Failed to auto-save profile:', e);
-  }
-}
-
-function handleFieldChange(field: keyof typeof formData.value, val: any) {
-  formData.value = { ...formData.value, [field]: val };
-  if (autoSaveTimer.value) clearTimeout(autoSaveTimer.value);
-  autoSaveTimer.value = setTimeout(() => {
-    autoSaveProfile(formData.value);
-  }, 1000);
-}
-
-function handleFieldBlur() {
-  if (autoSaveTimer.value) clearTimeout(autoSaveTimer.value);
-  autoSaveProfile(formData.value);
-}
-
-async function handleManualSave() {
-  isSaving.value = true;
-  try {
-    await autoSaveProfile(formData.value);
-    toast.success('Profile updated successfully!');
+  } catch (err: any) {
+    console.error('Failed to save profile:', err);
+    toast.error(err?.data?.detail || err?.message || 'Failed to save profile.');
   } finally {
     isSaving.value = false;
   }
@@ -486,6 +718,7 @@ async function handleChangePassword() {
 }
 
 function handleSignOut() {
+  skipUnsavedGuard.value = true;
   logout();
   router.replace('/login');
 }
@@ -494,6 +727,7 @@ async function handleDeleteAccount() {
   isDeleting.value = true;
   try {
     await apiDelete('/profile/');
+    skipUnsavedGuard.value = true;
     toast.success('Your account has been deleted.');
     isDeleteModalOpen.value = false;
     handleSignOut();
@@ -507,7 +741,7 @@ async function handleDeleteAccount() {
 
 <template>
   <div class="min-h-screen bg-bg text-text">
-    <div class="max-w-4xl mx-auto px-4 py-8 md:py-12 space-y-6 animate-fade-in">
+    <div class="max-w-4xl mx-auto px-4 py-8 md:py-12 space-y-6 tati-page-enter">
       <!-- Top header with back button -->
       <div class="flex items-center gap-3">
         <button type="button" @click="router.push('/chat')"
@@ -519,6 +753,7 @@ async function handleDeleteAccount() {
           <h1 class="text-xl md:text-2xl font-display font-bold text-text">My Profile</h1>
           <p class="text-xs text-text-muted">
             <span v-if="tab === 'personal'">Personal Information</span>
+            <span v-else-if="tab === 'plans'">Plans, Renewal Date & 7-Day Guarantee</span>
             <span v-else-if="tab === 'achievements'">Competition Score & Achievements</span>
             <span v-else-if="tab === 'feedbacks'">Teacher Tatiana's Replies</span>
             <span v-else-if="tab === 'security'">Security & Account Management</span>
@@ -528,7 +763,7 @@ async function handleDeleteAccount() {
 
       <!-- Profile Hero Card -->
       <div
-        class="bg-surface border border-border rounded-3xl p-6 flex flex-col md:flex-row items-center gap-6 shadow-xs">
+        class="bg-surface border border-border rounded-3xl p-6 flex flex-col md:flex-row items-center gap-6 shadow-sm hover:border-primary/35 transition-all">
         <div class="relative group shrink-0">
           <div
             class="w-20 h-20 rounded-full bg-gradient-to-tr from-primary to-accent p-0.5 overflow-hidden flex items-center justify-center shadow-md">
@@ -600,7 +835,7 @@ async function handleDeleteAccount() {
 
       <!-- Navigation Tabs -->
       <div class="flex gap-1 p-1 bg-surface border border-border rounded-2xl overflow-x-auto scrollbar-none">
-        <button v-for="t in TABS" :key="t.id" type="button" @click="tab = t.id"
+        <button v-for="t in visibleTabs" :key="t.id" type="button" @click="tab = t.id"
           class="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer"
           :class="tab === t.id
               ? 'bg-primary text-white shadow-glow'
@@ -620,29 +855,31 @@ async function handleDeleteAccount() {
               <UserIcon class="w-4 h-4" />
               <h2>Personal Information</h2>
             </div>
-            <span class="text-[0.65rem] font-medium text-primary">Automatically saves</span>
+            <span
+              v-if="hasUnsavedChanges"
+              class="text-[0.65rem] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400"
+            >
+              Unsaved changes
+            </span>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Full Name</label>
-              <Input :model-value="formData.name" @update:model-value="(val) => handleFieldChange('name', val)"
-                @blur="handleFieldBlur" />
+              <Input :model-value="formData.name" @update:model-value="(val) => handleFieldChange('name', val)" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Nickname</label>
-              <Input :model-value="formData.nickname" @update:model-value="(val) => handleFieldChange('nickname', val)"
-                @blur="handleFieldBlur" />
+              <Input :model-value="formData.nickname" @update:model-value="(val) => handleFieldChange('nickname', val)" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Email</label>
-              <Input :model-value="formData.email" @update:model-value="(val) => handleFieldChange('email', val)"
-                @blur="handleFieldBlur" />
+              <Input :model-value="formData.email" @update:model-value="(val) => handleFieldChange('email', val)" />
             </div>
             <div class="space-y-1.5">
               <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">Occupation</label>
               <Input :model-value="formData.occupation"
-                @update:model-value="(val) => handleFieldChange('occupation', val)" @blur="handleFieldBlur" />
+                @update:model-value="(val) => handleFieldChange('occupation', val)" />
             </div>
           </div>
         </section>
@@ -654,7 +891,6 @@ async function handleDeleteAccount() {
               <Target class="w-4 h-4" />
               <h2>Study Preferences</h2>
             </div>
-            <span class="text-[0.65rem] font-medium text-primary">Automatically saves</span>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -682,7 +918,7 @@ async function handleDeleteAccount() {
                 Guardian / Supervisor Email (Weekly Reports)
               </label>
               <Input type="email" placeholder="guardian@example.com" :model-value="formData.responsible_email"
-                @update:model-value="(val) => handleFieldChange('responsible_email', val)" @blur="handleFieldBlur" />
+                @update:model-value="(val) => handleFieldChange('responsible_email', val)" />
             </div>
 
             <div class="space-y-1.5 md:col-span-2">
@@ -690,16 +926,15 @@ async function handleDeleteAccount() {
                 <label class="text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">
                   WhatsApp Number
                 </label>
-                <span class="text-[0.65rem] font-medium text-primary">Automatically saves</span>
               </div>
               <Input type="tel" placeholder="5511999999999" :model-value="formData.whatsapp_number"
-                @update:model-value="(val) => handleFieldChange('whatsapp_number', val)" @blur="handleFieldBlur" />
+                @update:model-value="(val) => handleFieldChange('whatsapp_number', val)" />
             </div>
 
             <div
               class="md:col-span-2 flex items-start gap-3 bg-bg-secondary/40 p-4 rounded-2xl border border-border/50">
               <input type="checkbox" id="allow_whatsapp_notifications" v-model="formData.allow_whatsapp_notifications"
-                @change="handleFieldBlur" class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer" />
+                class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer" />
               <label for="allow_whatsapp_notifications" class="space-y-0.5 cursor-pointer">
                 <div class="text-xs font-bold text-text flex items-center gap-1.5">
                   <Bell class="w-3.5 h-3.5 text-primary" />
@@ -710,15 +945,65 @@ async function handleDeleteAccount() {
                 </div>
               </label>
             </div>
+
+            <div
+              class="md:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-bg-secondary/40 p-4 rounded-2xl border border-border/50">
+              <div class="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  id="allow_email_notifications"
+                  :checked="formData.allow_email_notifications"
+                  @change="handleMasterEmailToggle(($event.target as HTMLInputElement).checked)"
+                  class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer"
+                />
+                <label for="allow_email_notifications" class="space-y-0.5 cursor-pointer">
+                  <div class="text-xs font-bold text-text flex items-center gap-1.5">
+                    <Mail class="w-3.5 h-3.5 text-primary" />
+                    <span>Receive system notifications by email</span>
+                  </div>
+                  <div class="text-[0.7rem] text-text-muted leading-normal">
+                    <span v-if="!formData.allow_email_notifications">
+                      System email notifications are disabled. Click "Choose Topics" to customize exceptions (security/2FA emails stay active).
+                    </span>
+                    <span v-else>
+                      {{ enabledEmailTopicsCount }} of {{ EMAIL_NOTIFICATION_OPTIONS.length }} email notification types enabled (security &amp; 2FA emails always active).
+                    </span>
+                  </div>
+                </label>
+              </div>
+              <button
+                type="button"
+                @click="isEmailPrefsModalOpen = true"
+                class="px-3.5 py-2 rounded-xl border border-border bg-surface hover:border-primary/50 hover:text-primary text-xs font-bold text-text inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+              >
+                <SlidersHorizontal class="w-3.5 h-3.5 text-primary" />
+                <span>Choose Topics</span>
+              </button>
+            </div>
           </div>
 
           <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-border">
-            <div class="text-xs font-semibold text-emerald-500 flex items-center gap-1.5">
-              <CheckCircle2 class="w-4 h-4" />
-              <span>All changes are saved automatically</span>
+            <div
+              v-if="hasUnsavedChanges"
+              class="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5"
+            >
+              <AlertTriangle class="w-4 h-4" />
+              <span>You have unsaved changes. Click "Save Changes" to apply.</span>
             </div>
-            <Button class="px-6 font-bold" @click="handleManualSave" :loading="isSaving">
-              Save everything now
+            <div
+              v-else
+              class="text-xs font-semibold text-emerald-500 flex items-center gap-1.5"
+            >
+              <CheckCircle2 class="w-4 h-4" />
+              <span>Profile is up to date</span>
+            </div>
+            <Button
+              class="px-6 font-bold"
+              @click="handleManualSave"
+              :loading="isSaving"
+              :disabled="!hasUnsavedChanges || isSaving"
+            >
+              Save Changes
             </Button>
           </div>
         </section>
@@ -1091,7 +1376,105 @@ async function handleDeleteAccount() {
           </div>
         </section>
       </div>
+
+      <!-- TAB 2: PLANS & BILLING (Beta: caio.sampaio & programador only) -->
+      <div v-if="tab === 'plans' && canSeePlans" class="space-y-6">
+        <PlansView embedded />
+      </div>
     </div>
+
+    <!-- Email System Notifications Preferences Modal -->
+    <Teleport to="body">
+      <div
+        v-if="isEmailPrefsModalOpen"
+        class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+        @click.self="isEmailPrefsModalOpen = false"
+      >
+        <div
+          class="w-full max-w-lg bg-surface border border-border rounded-3xl shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 text-primary font-bold text-base">
+                <Mail class="w-4 h-4" />
+                <h3>System Email Notifications</h3>
+              </div>
+              <p class="text-xs text-text-muted leading-relaxed">
+                Select which automated system notifications you want to receive at your email address. Unchecked types will not be sent.
+              </p>
+            </div>
+            <button
+              type="button"
+              @click="isEmailPrefsModalOpen = false"
+              class="p-1.5 rounded-xl border border-border text-text-muted hover:text-text hover:bg-surface-hover cursor-pointer transition-colors"
+              aria-label="Close modal"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pb-3 border-b border-border">
+            <span class="text-xs font-bold text-text-muted">
+              {{ enabledEmailTopicsCount }} / {{ EMAIL_NOTIFICATION_OPTIONS.length }} enabled
+            </span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="setAllEmailCategories(true)"
+                :disabled="allEmailCategoriesSelected && formData.allow_email_notifications"
+                class="px-3 py-1.5 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary/50 hover:text-primary disabled:opacity-45 transition-colors cursor-pointer inline-flex items-center gap-1"
+              >
+                <Check class="w-3.5 h-3.5 text-emerald-500" />
+                Select All
+              </button>
+              <button
+                type="button"
+                @click="setAllEmailCategories(false)"
+                :disabled="enabledEmailTopicsCount === 0"
+                class="px-3 py-1.5 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-danger/50 hover:text-danger disabled:opacity-45 transition-colors cursor-pointer"
+              >
+                Deselect All
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 overflow-y-auto pr-1">
+            <label
+              v-for="opt in EMAIL_NOTIFICATION_OPTIONS"
+              :key="opt.key"
+              class="flex items-start gap-3 p-3.5 rounded-2xl border transition-all cursor-pointer"
+              :class="
+                formData.email_notification_categories[opt.key]
+                  ? 'bg-primary/5 border-primary/30'
+                  : 'bg-bg-secondary/40 border-border/50 opacity-80'
+              "
+            >
+              <input
+                type="checkbox"
+                :checked="formData.email_notification_categories[opt.key]"
+                @change="toggleEmailCategory(opt.key)"
+                class="mt-0.5 accent-primary w-4 h-4 rounded shrink-0 cursor-pointer"
+              />
+              <div class="space-y-0.5">
+                <div class="text-xs font-bold text-text">{{ opt.label }}</div>
+                <div class="text-[0.7rem] text-text-muted leading-normal">
+                  {{ opt.description }}
+                </div>
+              </div>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 pt-3 border-t border-border">
+            <span class="text-[0.7rem] text-text-muted">
+              Remember to click <strong>Save Changes</strong> to persist your choices.
+            </span>
+            <Button class="font-bold px-5" @click="isEmailPrefsModalOpen = false">
+              Done
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- Delete Account Confirmation Modal -->
     <Teleport to="body">

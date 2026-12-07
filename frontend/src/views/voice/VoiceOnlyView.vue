@@ -158,7 +158,7 @@ function toggleSession() {
 </script>
 
 <template>
-  <div class="fixed inset-0 bg-[#0e0c1a] text-white flex flex-col items-center justify-between p-8 z-[100] safe-area-inset select-none font-sans">
+  <div class="fixed inset-0 bg-[#0e0c1a] text-white flex flex-col items-center justify-between p-8 z-[100] safe-area-inset select-none font-sans tati-page-enter">
     <audio ref="audioEl" playsinline @ended="state = 'idle'" />
 
     <!-- Header -->

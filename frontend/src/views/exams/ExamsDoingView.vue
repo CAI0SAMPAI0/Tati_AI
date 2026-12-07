@@ -345,7 +345,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Result Score Banner -->
-      <div class="bg-surface border border-border rounded-3xl p-6 md:p-10 shadow-sm text-center mb-8 relative overflow-hidden">
+      <div class="bg-surface border border-border rounded-3xl p-6 md:p-10 shadow-lg text-center mb-8 relative overflow-hidden tati-page-enter">
         <div class="w-20 h-20 mx-auto rounded-3xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4 shadow-inner">
           <Trophy class="w-10 h-10 text-primary animate-bounce" />
         </div>

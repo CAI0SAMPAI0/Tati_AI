@@ -1,5 +1,5 @@
 from django.core.management.base import BaseCommand
-from apps.dashboard.rag_materials_service import ExistingMaterialsSyncService
+from apps.dashboard.rag import ExistingMaterialsSyncService
 
 
 class Command(BaseCommand):

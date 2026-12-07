@@ -16,7 +16,13 @@ import {
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
-import { LEVEL_FILTER_OPTIONS, normalizeLevel } from '@/constants/levels';
+import {
+  LEVEL_FILTER_OPTIONS,
+  CEFR_LEVELS,
+  hasLevelSelected,
+  matchesTargetLevelFilter,
+  toggleMultiSelectLevel,
+} from '@/constants/levels';
 import { useToast } from '@/composables/useToast';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
@@ -31,7 +37,7 @@ interface GameRow {
   created_at?: string;
 }
 
-const CEFR_LEVELS_LIST = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const CEFR_LEVELS_LIST = ['ALL', ...CEFR_LEVELS];
 
 const toast = useToast();
 
@@ -61,11 +67,7 @@ const formData = ref<{
 });
 
 const filteredGames = computed(() => {
-  return games.value.filter((g) => {
-    if (filterLevel.value === 'all') return true;
-    const gLevels = (g.levels || []).map((l) => normalizeLevel(l));
-    return gLevels.includes(normalizeLevel(filterLevel.value));
-  });
+  return games.value.filter((g) => matchesTargetLevelFilter(g.levels, filterLevel.value, true));
 });
 
 const CACHE_GAMES_KEY = 'dashboard:games_v1';
@@ -117,13 +119,7 @@ function handleOpenEdit(game: GameRow) {
 }
 
 function toggleLevel(lvl: string) {
-  const current = formData.value.levels.map((l) => l.toUpperCase());
-  const target = lvl.toUpperCase();
-  if (current.includes(target)) {
-    formData.value.levels = formData.value.levels.filter((l) => l.toUpperCase() !== target);
-  } else {
-    formData.value.levels.push(lvl);
-  }
+  formData.value.levels = toggleMultiSelectLevel(formData.value.levels, lvl);
 }
 
 async function handleSave() {
@@ -528,7 +524,7 @@ onUnmounted(() => {
                 @click="toggleLevel(lvl)"
                 class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer"
                 :class="
-                  formData.levels.includes(lvl)
+                  hasLevelSelected(formData.levels, lvl)
                     ? 'bg-primary text-white border-primary shadow-xs'
                     : 'bg-bg-secondary/40 border-border text-text-muted hover:border-primary/40'
                 "

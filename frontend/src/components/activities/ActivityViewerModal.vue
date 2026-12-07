@@ -41,6 +41,7 @@ const props = defineProps<{
   isOpen: boolean;
   activity: ActivityItem | null;
   isDone: boolean;
+  submitting?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -50,9 +51,9 @@ const emit = defineEmits<{
 }>();
 
 const router = useRouter();
-const loading = ref(false);
 const isFeedbackOpen = ref(false);
 const isBugOpen = ref(false);
+const isSubmitting = computed(() => Boolean(props.submitting));
 
 const sourceName = computed(() => {
   if (!props.activity) return 'Online Exercise';
@@ -75,16 +76,11 @@ const targetUrl = computed(() => {
 });
 
 async function handleToggleDone() {
-  if (!props.activity) return;
-  loading.value = true;
-  try {
-    if (props.isDone) {
-      emit('markPending', props.activity);
-    } else {
-      emit('markDone', props.activity);
-    }
-  } finally {
-    loading.value = false;
+  if (!props.activity || isSubmitting.value) return;
+  if (props.isDone) {
+    emit('markPending', props.activity);
+  } else {
+    emit('markDone', props.activity);
   }
 }
 </script>
@@ -264,15 +260,15 @@ async function handleToggleDone() {
           <button
             type="button"
             @click="handleToggleDone"
-            :disabled="loading"
-            class="flex-1 flex items-center justify-center gap-2 py-3 px-5 rounded-2xl font-bold text-sm transition-all shadow-md cursor-pointer"
+            :disabled="isSubmitting"
+            class="flex-1 flex items-center justify-center gap-2 py-3 px-5 rounded-2xl font-bold text-sm transition-all shadow-md cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed"
             :class="
               isDone
                 ? 'bg-surface text-text-muted hover:bg-warning/20 hover:text-warning border border-border'
                 : 'bg-success text-white hover:bg-success/90 shadow-success/20'
             "
           >
-            <RefreshCw v-if="loading" class="w-4 h-4 animate-spin" />
+            <RefreshCw v-if="isSubmitting" class="w-4 h-4 animate-spin" />
             <template v-else-if="isDone">
               <Clock class="w-4 h-4" />
               <span>Revert to Pending</span>

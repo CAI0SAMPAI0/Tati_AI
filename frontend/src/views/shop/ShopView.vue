@@ -72,7 +72,7 @@ const canBuyFreeze = () => userXp() >= 150 && freezeCount() < 3;
     <div :class="['flex-1 flex flex-col min-w-0 transition-all duration-300 relative min-h-screen', sidebarOpen ? 'md:ml-[280px]' : 'md:ml-0']">
       <MainHeader :on-toggle-menu="() => sidebarOpen = !sidebarOpen" />
 
-      <main class="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto space-y-8">
+      <main class="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto space-y-8 tati-page-enter">
         <!-- Top Title and Balance Card -->
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
@@ -88,7 +88,7 @@ const canBuyFreeze = () => userXp() >= 150 && freezeCount() < 3;
             </div>
             <div>
               <p class="text-[10px] font-bold text-text-muted uppercase tracking-wider">Your Balance</p>
-              <p v-if="xpLoading" class="h-5 w-16 bg-bgSecondary rounded animate-pulse mt-1" />
+              <p v-if="xpLoading" class="h-5 w-16 bg-bg-secondary rounded animate-pulse mt-1" />
               <p v-else class="text-lg font-black text-text tabular-nums">
                 {{ userXp().toLocaleString() }} <span class="text-text-muted text-xs font-bold">pts</span>
               </p>
@@ -99,7 +99,7 @@ const canBuyFreeze = () => userXp() >= 150 && freezeCount() < 3;
         <!-- Shop Items Grid -->
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           <!-- Item 1: Streak Freeze -->
-          <div class="rounded-2xl border border-border bg-surface p-6 shadow-xs flex flex-col justify-between space-y-4">
+          <div class="tati-card-interactive p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-3">
               <div class="flex items-center justify-between">
                 <div class="w-12 h-12 rounded-2xl bg-cyan-500/10 text-cyan-500 flex items-center justify-center">
@@ -137,7 +137,7 @@ const canBuyFreeze = () => userXp() >= 150 && freezeCount() < 3;
           </div>
 
           <!-- Item 2: Double Points Boost -->
-          <div class="rounded-2xl border border-border bg-surface p-6 shadow-xs flex flex-col justify-between space-y-4 opacity-90">
+          <div class="tati-card-interactive p-6 flex flex-col justify-between space-y-4 opacity-95">
             <div class="space-y-3">
               <div class="flex items-center justify-between">
                 <div class="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center">

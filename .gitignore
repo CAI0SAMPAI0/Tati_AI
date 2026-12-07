@@ -218,3 +218,5 @@ scripts/*
 !scripts/migrate_db_to_vps.sh
 !scripts/backup_offsite.sh
 backend/scripts/
+
+PRD.md

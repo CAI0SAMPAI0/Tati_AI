@@ -118,8 +118,9 @@ def send_email(request: HttpRequest, payload: SendEmailInput):
 @notifications_router.get("/email-status", auth=auth_required)
 def get_email_status(request: HttpRequest):
     """
-    Retorna o status de configuração dos provedores de e-mail (Brevo, Resend, SMTP).
+    Retorna o status de configuração dos provedores de e-mail (restrito a professores/admins).
     """
+    require_teacher(request.auth)
     from .services import get_brevo_api_key, get_verified_sender_email
 
     brevo_key = get_brevo_api_key()
@@ -128,9 +129,6 @@ def get_email_status(request: HttpRequest):
 
     return {
         "brevo_configured": bool(brevo_key),
-        "brevo_key_preview": f"{brevo_key[:8]}...{brevo_key[-4:]}"
-        if brevo_key
-        else None,
         "verified_sender": get_verified_sender_email(),
         "resend_configured": bool(resend_key),
         "smtp_configured": bool(smtp_host and os.getenv("SMTP_USER")),
@@ -175,11 +173,15 @@ def trigger_inactivity_nudges(request: HttpRequest):
 
 def _validate_cron_access(request: HttpRequest) -> bool:
     """
-    Valida token secreto do cron via header (X-Cron-Token ou Authorization) ou query param ?token=.
-    Também permite se o usuário logado for admin/programador/professor.
-    Não aceita valores padrão hardcoded para evitar acesso não autorizado.
+    Valida token secreto do cron exclusivamente via headers (X-Cron-Token / X-Cron-Secret / Authorization Bearer)
+    em tempo constante (hmac.compare_digest), ou usuário staff autenticado.
     """
-    import os
+    import hmac
+    from shared.app_config import is_staff_user
+
+    user = getattr(request, "auth", None)
+    if user and is_staff_user(user):
+        return True
 
     expected = (os.getenv("CRON_TOKEN") or os.getenv("CRON_SECRET") or "").strip()
     if not expected:
@@ -191,27 +193,21 @@ def _validate_cron_access(request: HttpRequest) -> bool:
         or request.headers.get("x-cron-token")
         or request.headers.get("X-Cron-Secret")
         or request.headers.get("x-cron-secret")
-        or request.GET.get("token")
-        or request.GET.get("secret")
-    )
-    if token and token.strip() == expected:
+        or ""
+    ).strip()
+    if token and hmac.compare_digest(token, expected):
         return True
 
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         bearer_token = auth_header[7:].strip()
-        if bearer_token == expected:
+        if bearer_token and hmac.compare_digest(bearer_token, expected):
             return True
-
-    user = getattr(request, "auth", None)
-    if user and hasattr(user, "role") and user.role in ("programador", "admin", "professor"):
-        return True
 
     return False
 
 
 @notifications_router.post("/cron/daily-streak", auth=auth_optional)
-@notifications_router.get("/cron/daily-streak", auth=auth_optional)
 def cron_daily_streak(request: HttpRequest):
     """
     Webhook seguro para execução cron diária às 20:00 (Horário de Brasília).
@@ -226,7 +222,6 @@ def cron_daily_streak(request: HttpRequest):
 
 
 @notifications_router.post("/cron/weekly-reports", auth=auth_optional)
-@notifications_router.get("/cron/weekly-reports", auth=auth_optional)
 def cron_weekly_reports(request: HttpRequest):
     """
     Webhook seguro para execução cron semanal aos domingos às 19:00 (Horário de Brasília).
@@ -241,7 +236,6 @@ def cron_weekly_reports(request: HttpRequest):
 
 
 @notifications_router.post("/cron/inactivity-nudges", auth=auth_optional)
-@notifications_router.get("/cron/inactivity-nudges", auth=auth_optional)
 def cron_inactivity_nudges(request: HttpRequest):
     """
     Webhook seguro para execução cron de inatividade às 14:00 (Horário de Brasília).
@@ -256,7 +250,6 @@ def cron_inactivity_nudges(request: HttpRequest):
 
 
 @notifications_router.post("/cron/monthly-competition", auth=auth_optional)
-@notifications_router.get("/cron/monthly-competition", auth=auth_optional)
 def cron_monthly_competition(
     request: HttpRequest, year: Optional[int] = None, month: Optional[int] = None
 ):

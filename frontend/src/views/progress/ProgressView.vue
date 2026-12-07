@@ -24,6 +24,7 @@ import {
   setActivityCache,
   TTL_1_DAY_MS,
 } from '@/utils/activityCache';
+import { sanitizeEffectiveStreak } from '@/utils/streak';
 import ActivityBarChart from '@/components/charts/ActivityBarChart.vue';
 
 interface XpData {
@@ -183,11 +184,17 @@ const myLeaguePosition = computed(() => {
 });
 
 async function loadData() {
-  const CACHE_KEY = 'student:progress:summary';
+  const CACHE_KEY = `student:progress:summary:${String(user.value?.username || 'me').toLowerCase()}`;
+  const tz = user.value?.timezone || 'America/Sao_Paulo';
   const cached = peekActivityCache<any>(CACHE_KEY);
   if (cached) {
-    if (cached.xpData) xpData.value = cached.xpData;
-    if (cached.streakData) streakData.value = cached.streakData;
+    if (cached.streakData) streakData.value = sanitizeEffectiveStreak(cached.streakData, tz);
+    if (cached.xpData) {
+      xpData.value = {
+        ...cached.xpData,
+        ...(streakData.value ? { current_streak: streakData.value.current_streak } : {}),
+      };
+    }
     if (cached.weeklyReport) weeklyReport.value = cached.weeklyReport;
     if (cached.monthlyReport) monthlyReport.value = cached.monthlyReport;
     if (cached.levelRankings) levelRankings.value = cached.levelRankings;

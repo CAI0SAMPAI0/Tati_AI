@@ -44,11 +44,15 @@ const values = computed(() => {
 </script>
 
 <template>
-  <main class="min-h-screen bg-bg flex items-center justify-center p-4">
-    <section class="w-full max-w-xl rounded-3xl border border-border bg-surface shadow-2xl p-6 md:p-8">
-      <div class="flex items-center gap-3 mb-6">
-        <div class="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
-          <CheckCircle2 :size="28" />
+  <main class="min-h-screen bg-bg flex items-center justify-center p-4 tati-page-enter">
+    <section class="w-full max-w-xl rounded-3xl border border-border bg-surface shadow-2xl p-6 md:p-8 relative overflow-hidden">
+      <div
+        class="pointer-events-none absolute -top-20 -right-20 w-52 h-52 rounded-full opacity-20 blur-3xl"
+        style="background: radial-gradient(circle, var(--success) 0%, transparent 70%);"
+      />
+      <div class="relative flex items-center gap-3.5 mb-6">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/20 text-emerald-500 flex items-center justify-center shadow-sm">
+          <CheckCircle2 :size="26" />
         </div>
         <div>
           <h1 class="text-2xl font-black text-text">Payment Confirmed!</h1>
@@ -86,7 +90,7 @@ const values = computed(() => {
         </RouterLink>
         <RouterLink
           to="/profile"
-          class="flex-1 text-center rounded-xl px-4 py-3 border border-border text-text font-bold text-xs hover:bg-bgSecondary transition-colors"
+          class="flex-1 text-center rounded-xl px-4 py-3 border border-border text-text font-bold text-xs hover:bg-bg-secondary transition-colors"
         >
           View Profile
         </RouterLink>

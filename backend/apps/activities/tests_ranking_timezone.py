@@ -36,8 +36,9 @@ class RankingBrazilTimezoneTests(TestCase):
                 return fake_utc.astimezone(tz)
 
         with (
-            patch("apps.activities.services.datetime", FakeDateTime),
-            patch("apps.users.services.datetime", FakeDateTime),
+            patch("apps.activities.services.ranking.datetime", FakeDateTime),
+            patch("apps.activities.services.competition.datetime", FakeDateTime),
+            patch("apps.users.services.core.datetime", FakeDateTime),
         ):
             self.assertEqual((fake_brt.year, fake_brt.month), (2026, 11))
 

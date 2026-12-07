@@ -27,11 +27,14 @@ import {
   FileCheck,
   Dumbbell,
   Package,
+  Crown,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
+import { canAccessPlans } from '@/utils';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
+import { sanitizeEffectiveStreak } from '@/utils/streak';
 
 const router = useRouter();
 const toast = useToast();
@@ -98,6 +101,8 @@ interface LearningTrail {
   phases: TrailPhase[];
   updated_at?: string;
   is_in_testing?: boolean;
+  is_paywall_locked?: boolean;
+  requires_subscription?: boolean;
 }
 
 // Tipos das metas semanais
@@ -571,7 +576,9 @@ async function loadGoals(silent = false) {
     const cached = peekActivityCache<{ goals: Goal[]; streak: StreakData | null }>(cacheKey);
     if (cached) {
       goals.value = cached.goals || [];
-      streakData.value = cached.streak || null;
+      streakData.value = cached.streak
+        ? sanitizeEffectiveStreak(cached.streak, authUser.value?.timezone || 'America/Sao_Paulo')
+        : null;
       isLoadingGoals.value = false;
     } else {
       isLoadingGoals.value = true;
@@ -892,6 +899,47 @@ onUnmounted(() => {
       <div v-if="isLoadingTrail" class="py-24 text-center bg-surface border border-border rounded-3xl shadow-sm">
         <div class="w-10 h-10 border-4 border-primary/20 border-t-primary rounded-full animate-spin mx-auto mb-3"></div>
         <p class="text-xs font-bold text-text-muted">Loading your learning trail...</p>
+      </div>
+
+      <!-- Tela de Paywall quando a Tatiana ativar cobrança para a Trilha -->
+      <div
+        v-else-if="trail?.is_paywall_locked || trail?.requires_subscription"
+        class="w-full max-w-xl mx-auto py-12 px-6 bg-surface border border-primary/30 rounded-3xl text-center space-y-6 shadow-sm animate-fade-in"
+      >
+        <div class="w-16 h-16 rounded-2xl bg-primary/15 text-primary flex items-center justify-center mx-auto shadow-sm">
+          <Crown class="w-8 h-8" />
+        </div>
+        <div class="space-y-2 max-w-md mx-auto">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-black uppercase tracking-wider">
+            <Lock class="w-3.5 h-3.5" />
+            Exclusivo para Assinantes
+          </div>
+          <h2 class="text-xl sm:text-2xl font-display font-black text-text">
+            Trilha de Aprendizagem Premium
+          </h2>
+          <p class="text-xs sm:text-sm text-text-muted leading-relaxed">
+            {{ trail.teacher_notes || 'A Trilha de Aprendizagem personalizada está disponível para assinantes ativos. Gerencie ou assine seu plano diretamente no seu Perfil.' }}
+          </p>
+        </div>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button
+            v-if="canAccessPlans(authUser)"
+            type="button"
+            @click="router.push('/profile?tab=plans')"
+            class="px-6 py-3 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-wider shadow-md hover:bg-primary-hover active:scale-95 transition-all cursor-pointer inline-flex items-center gap-2"
+          >
+            <Crown class="w-4 h-4" />
+            Ver Planos no Perfil
+          </button>
+          <button
+            type="button"
+            @click="activeMainTab = 'weekly'"
+            class="px-5 py-3 rounded-2xl border border-border bg-bg-secondary text-text text-xs font-bold hover:border-primary/40 transition-all cursor-pointer inline-flex items-center gap-2"
+          >
+            <Target class="w-4 h-4" />
+            Metas Semanais
+          </button>
+        </div>
       </div>
 
       <!-- Tela de Recurso em Fase de Teste quando bloqueado por feature flag -->

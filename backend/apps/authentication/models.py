@@ -152,7 +152,7 @@ class User(AbstractBaseUser):
         if isinstance(self.profile, dict):
             url = self.profile.get("avatar_url")
             if url and str(url).strip():
-                if "/avatar/avatar_tati" in str(url) and getattr(self, "role", "") != UserRole.TEACHER:
+                if "/avatar/avatar_tati" in str(url) and not self.is_teacher:
                     return DEFAULT_AVATAR_URL
                 return url
         return DEFAULT_AVATAR_URL
@@ -164,10 +164,28 @@ class User(AbstractBaseUser):
         self.profile["avatar_url"] = val
 
     @property
+    def nickname(self) -> str:
+        if isinstance(self.profile, dict):
+            return self.profile.get("nickname", "") or ""
+        return ""
+
+    @nickname.setter
+    def nickname(self, val: str):
+        if not isinstance(self.profile, dict):
+            self.profile = {}
+        self.profile["nickname"] = val
+
+    @property
     def native_language(self) -> str:
         if isinstance(self.profile, dict):
             return self.profile.get("native_language", "pt-BR")
         return "pt-BR"
+
+    @native_language.setter
+    def native_language(self, val: str):
+        if not isinstance(self.profile, dict):
+            self.profile = {}
+        self.profile["native_language"] = val
 
     @property
     def timezone(self) -> str:
@@ -175,10 +193,19 @@ class User(AbstractBaseUser):
             return self.streak_data.get("timezone", "America/Sao_Paulo")
         return "America/Sao_Paulo"
 
+    @timezone.setter
+    def timezone(self, val: str):
+        if not isinstance(self.streak_data, dict):
+            self.streak_data = {}
+        self.streak_data["timezone"] = val
+
     @property
     def streak_count(self) -> int:
         if isinstance(self.streak_data, dict):
-            return self.streak_data.get("current_streak", 0) or 0
+            from shared.streak_utils import compute_effective_streak
+
+            effective, _ = compute_effective_streak(self.streak_data, self.timezone)
+            return effective
         return 0
 
     @streak_count.setter
@@ -260,10 +287,10 @@ class User(AbstractBaseUser):
             self.role = UserRole.BUYER
 
     def has_perm(self, perm, obj=None) -> bool:
-        return self.is_staff
+        return self.is_superuser
 
     def has_perms(self, perm_list, obj=None) -> bool:
-        return self.is_staff
+        return self.is_superuser
 
     def has_module_perms(self, app_label: str) -> bool:
-        return self.is_staff
+        return self.is_superuser

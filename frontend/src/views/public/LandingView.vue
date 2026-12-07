@@ -13,6 +13,7 @@ import {
   Loader2,
   Sparkles,
   ExternalLink,
+  LogIn,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -279,8 +280,9 @@ onUnmounted(() => {
           </template>
 
           <div class="lp-nav-actions">
-            <RouterLink to="/login" class="lp-btn lp-btn-ghost lp-btn-sm" @click="mobileOpen = false">
-              Entrar
+            <RouterLink to="/login" class="lp-btn lp-btn-ghost lp-btn-sm lp-nav-login" @click="mobileOpen = false">
+              <LogIn :size="15" />
+              <span>Entrar</span>
             </RouterLink>
             <RouterLink to="/login?tab=register" class="lp-btn lp-btn-primary lp-btn-sm lp-nav-cta" @click="mobileOpen = false">
               Criar Conta
@@ -288,16 +290,22 @@ onUnmounted(() => {
           </div>
         </nav>
 
-        <button
-          type="button"
-          class="lp-menu-toggle"
-          :aria-expanded="mobileOpen"
-          aria-label="Abrir menu de navegação"
-          @click="mobileOpen = !mobileOpen"
-        >
-          <X v-if="mobileOpen" :size="20" />
-          <Menu v-else :size="20" />
-        </button>
+        <div class="lp-mobile-header-actions">
+          <RouterLink to="/login" class="lp-btn lp-btn-ghost lp-btn-sm lp-mobile-login-btn">
+            <LogIn :size="15" />
+            <span>Entrar</span>
+          </RouterLink>
+          <button
+            type="button"
+            class="lp-menu-toggle"
+            :aria-expanded="mobileOpen"
+            aria-label="Abrir menu de navegação"
+            @click="mobileOpen = !mobileOpen"
+          >
+            <X v-if="mobileOpen" :size="20" />
+            <Menu v-else :size="20" />
+          </button>
+        </div>
       </div>
     </header>
 
@@ -329,6 +337,10 @@ onUnmounted(() => {
               </RouterLink>
               <RouterLink class="lp-btn lp-btn-ghost" to="/login?tab=register">
                 <span>Criar Minha Conta</span>
+              </RouterLink>
+              <RouterLink class="lp-btn lp-btn-ghost lp-nav-login" to="/login">
+                <LogIn :size="16" />
+                <span>Entrar</span>
               </RouterLink>
             </div>
 
@@ -1018,6 +1030,33 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   margin-left: 6px;
+}
+
+.lp-nav-login {
+  border-color: rgba(213, 180, 221, 0.45);
+  background: rgba(195, 154, 204, 0.14);
+  color: #fff;
+  font-weight: 600;
+}
+
+.lp-nav-login:hover {
+  border-color: rgba(224, 141, 184, 0.72);
+  background: rgba(195, 154, 204, 0.24);
+}
+
+.lp-mobile-header-actions {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-mobile-login-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  border-color: rgba(213, 180, 221, 0.5);
+  background: rgba(195, 154, 204, 0.16);
+  color: #fff;
+  font-weight: 600;
 }
 
 .lp-menu-toggle {
@@ -2288,6 +2327,10 @@ onUnmounted(() => {
 }
 
 @media (max-width: 900px) {
+  .lp-mobile-header-actions {
+    display: inline-flex;
+  }
+
   .lp-menu-toggle {
     display: inline-flex;
   }

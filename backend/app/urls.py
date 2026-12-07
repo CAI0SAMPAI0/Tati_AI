@@ -5,7 +5,7 @@ from django.urls import include, path, re_path
 from django.views.static import serve
 
 from app.api import api
-from apps.notifications.realtime_sse import (
+from apps.notifications.realtime.sse import (
     realtime_presence_sync_view,
     realtime_sse_stream_view,
 )
@@ -28,7 +28,7 @@ def favicon_view(request):
 def robots_txt_view(request):
     """Bloqueia indexação do subdomínio da API para concentrar autoridade SEO nos frontends oficiais."""
     return HttpResponse(
-        "User-agent: *\nDisallow: /\n# Frontends oficiais: https://tati-ai.vercel.app/ e https://tati-hub.vercel.app/materiais\n",
+        "User-agent: *\nDisallow: /\n",
         content_type="text/plain; charset=utf-8",
     )
 
@@ -102,29 +102,51 @@ def _serve_cached_media_with_range(request, full_path: Path):
 
 def protected_media_serve(request, path, document_root=None, show_indexes=False):
     """
-    Protege arquivos sensíveis da pasta media.
-    Arquivos em 'hub_pages/' e documentos protegidos NUNCA podem ser servidos diretamente
-    sem passar pelo pipeline de autorização e marca d'água em /activities/hub/.
-    Imagens e vídeos de flashcards são servidos com suporte a Range e cache longo.
+    Protege arquivos sensíveis da pasta media contra acesso direto e path traversal.
+    Resolve o caminho canônico ANTES de validar prefixos protegidos ('hub_pages/', 'secure_docs/').
     """
-    normalized_path = path.lstrip("/").replace("\\", "/")
-    if normalized_path.startswith("hub_pages/") or normalized_path.startswith("secure_docs/"):
+    normalized_path = (path or "").replace("\\", "/").lstrip("/")
+    if not document_root:
+        return HttpResponse(
+            json.dumps({"detail": "Acesso direto bloqueado."}, ensure_ascii=False),
+            status=403,
+            content_type="application/json; charset=utf-8",
+        )
+
+    base_dir = Path(document_root).resolve()
+    try:
+        candidate = (base_dir / normalized_path).resolve()
+    except Exception:
+        return HttpResponse(
+            json.dumps({"detail": "Caminho de mídia inválido."}, ensure_ascii=False),
+            status=400,
+            content_type="application/json; charset=utf-8",
+        )
+
+    if not candidate.is_relative_to(base_dir):
+        return HttpResponse(
+            json.dumps({"detail": "Acesso direto bloqueado."}, ensure_ascii=False),
+            status=403,
+            content_type="application/json; charset=utf-8",
+        )
+
+    rel_path = candidate.relative_to(base_dir).as_posix()
+    if (
+        rel_path == "hub_pages"
+        or rel_path.startswith("hub_pages/")
+        or rel_path == "secure_docs"
+        or rel_path.startswith("secure_docs/")
+    ):
         return HttpResponse(
             json.dumps({"detail": "Acesso direto bloqueado. Utilize o visualizador seguro do Hub."}, ensure_ascii=False),
             status=403,
             content_type="application/json; charset=utf-8",
         )
 
-    if document_root and (
-        normalized_path.startswith("flashcard_media/")
-        or normalized_path.startswith("flashcard_images/")
-    ):
-        base_dir = Path(document_root).resolve()
-        candidate = (base_dir / normalized_path).resolve()
-        if str(candidate).startswith(str(base_dir) + os.sep):
-            return _serve_cached_media_with_range(request, candidate)
+    if rel_path.startswith(("flashcard_media/", "flashcard_images/")):
+        return _serve_cached_media_with_range(request, candidate)
 
-    return serve(request, path, document_root=document_root, show_indexes=show_indexes)
+    return serve(request, rel_path, document_root=str(base_dir), show_indexes=show_indexes)
 
 
 urlpatterns = [

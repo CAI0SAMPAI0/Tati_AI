@@ -44,7 +44,7 @@ class SystemHealthProgramadorOnlyTests(TestCase):
 
     @patch("apps.dashboard.api._inspect_celery_live", return_value={"status": "healthy", "workers": []})
     @patch("shared.colab_runner.ColabRunner.check_health", return_value={"enabled": False, "authenticated": False})
-    @patch("apps.notifications.waha_service.WahaService.get_sessions", return_value=[])
+    @patch("apps.notifications.services.waha_client.WahaService.get_sessions", return_value=[])
     @patch("shared.backup_drive.read_backup_status", return_value={"status": "ok"})
     @patch("shared.ai_metrics.get_ai_metrics_summary", return_value={"total_calls": 0, "total_errors": 0, "total_tokens": 0, "avg_latency_ms": 0})
     def test_system_health_endpoints_strictly_programador_only(self, *_mocks):

@@ -84,14 +84,20 @@ async function loadDetail() {
 }
 
 async function handleComplete() {
-  if (!podcast.value) return;
+  if (!podcast.value || isCompleting.value) return;
   isCompleting.value = true;
   try {
-    await apiPost(`/activities/podcasts/${podcast.value.id}/complete`, {});
+    const res = await apiPost<any>(`/activities/podcasts/${podcast.value.id}/complete`, {});
     isCompleted.value = true;
-    toast.success('Activity marked as completed! XP awarded!');
-  } catch (err) {
+    const earned = Number(res?.xp_earned ?? 25);
+    toast.success(
+      earned > 0
+        ? `Activity marked as completed! +${earned} XP awarded!`
+        : 'Activity marked as completed!'
+    );
+  } catch (err: any) {
     console.error('Error completing podcast:', err);
+    toast.error(err?.data?.detail || err?.message || 'Error completing activity.');
   } finally {
     isCompleting.value = false;
   }

@@ -284,8 +284,9 @@ class StaffIntegrationsService:
             )
             if transport in ("http", "sse") and not url:
                 continue
-            if transport == "stdio" and not command:
-                continue
+            if transport == "stdio":
+                if not command or not cls.is_safe_stdio_command(command, args):
+                    continue
             cleaned.append(
                 {
                     "id": str(item.get("id") or f"mcp_{uuid.uuid4().hex[:8]}"),
@@ -378,7 +379,7 @@ class StaffIntegrationsService:
                 continue
             if ptype == "prompt_extension" and not instructions:
                 continue
-            if ptype == "hermes_package" and not package_ref:
+            if ptype == "hermes_package" and not cls.is_safe_package_ref(package_ref):
                 continue
 
             seen_names.add(slug)
@@ -533,15 +534,118 @@ class StaffIntegrationsService:
 
         return {"video_url": url, "embed_url": url, "player_type": "iframe", "provider": "embed"}
 
+    ALLOWED_STDIO_COMMANDS = frozenset({"npx", "uvx"})
+    FORBIDDEN_STDIO_FLAGS = frozenset({"-e", "--eval", "-c", "--command", "--exec", "-p", "--print"})
+    SAFE_PACKAGE_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/@-]{0,120}$")
+
     @classmethod
-    def _mirror_setup_video_to_db(cls, payload: Optional[Dict[str, Any]]) -> None:
+    def is_safe_stdio_command(cls, command: str, args: Optional[List[str]] = None) -> bool:
+        cmd = (command or "").strip()
+        if not cmd or cmd not in cls.ALLOWED_STDIO_COMMANDS:
+            return False
+        for arg in (args or []):
+            s = str(arg or "").strip()
+            if not s or any(ch in s for ch in ("\r", "\n", "\x00", ";", "|", "&", "`", "$")):
+                return False
+            if s.lower() in cls.FORBIDDEN_STDIO_FLAGS:
+                return False
+        return True
+
+    @classmethod
+    def is_safe_package_ref(cls, package_ref: str) -> bool:
+        ref = (package_ref or "").strip()
+        if not ref or ".." in ref or "://" in ref:
+            return False
+        return bool(cls.SAFE_PACKAGE_REF_RE.match(ref))
+
+    @classmethod
+    def get_learning_trail_access_policy(cls) -> Dict[str, Any]:
+        """
+        Política de acesso à Trilha de Aprendizagem:
+        - Por padrão (require_payment=False), gratuita no momento até que a Tatiana ative a cobrança.
+        - Quando require_payment=True, exige assinatura ativa para o aluno visualizar/interagir com a trilha.
+        """
+        from shared.cache import sync_cache_get, sync_cache_set
+        from shared.app_config import get_staff_roles
+
+        cache_key = "platform_learning_trail_policy_v1"
+        cached = sync_cache_get(cache_key)
+        if isinstance(cached, dict) and "require_payment" in cached:
+            return cached
+
+        policy: Optional[Dict[str, Any]] = None
         try:
             from django.contrib.auth import get_user_model
 
             User = get_user_model()
+            for staff in User.objects.filter(
+                role__in=list(get_staff_roles())
+            ).order_by("username")[:10]:
+                prof = staff.profile if isinstance(staff.profile, dict) else {}
+                saved = prof.get("learning_trail_access_policy")
+                if isinstance(saved, dict) and "require_payment" in saved:
+                    policy = dict(saved)
+                    break
+        except Exception:
+            pass
+
+        if policy is None:
+            env_default = os.getenv("LEARNING_TRAIL_REQUIRES_PAYMENT", "false").strip().lower() in (
+                "true",
+                "1",
+                "yes",
+            )
+            policy = {
+                "require_payment": env_default,
+                "updated_at": None,
+                "updated_by": "",
+            }
+
+        sync_cache_set(cache_key, policy, ttl=300)
+        return policy
+
+    @classmethod
+    def set_learning_trail_access_policy(
+        cls, staff_user, *, require_payment: bool
+    ) -> Dict[str, Any]:
+        from shared.cache import sync_cache_delete
+        from shared.app_config import get_staff_roles
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        policy = {
+            "require_payment": bool(require_payment),
+            "updated_at": now_iso,
+            "updated_by": getattr(staff_user, "username", "") or "",
+        }
+        anchor = (
+            User.objects.filter(role__in=["teacher", "admin", "programador"])
+            .order_by("username")
+            .first()
+            or User.objects.filter(role__in=list(get_staff_roles()))
+            .order_by("username")
+            .first()
+        )
+        if anchor:
+            prof = dict(anchor.profile) if isinstance(anchor.profile, dict) else {}
+            prof["learning_trail_access_policy"] = policy
+            anchor.profile = prof
+            anchor.save(update_fields=["profile"])
+
+        sync_cache_delete("platform_learning_trail_policy_v1")
+        return policy
+
+    @classmethod
+    def _mirror_setup_video_to_db(cls, payload: Optional[Dict[str, Any]]) -> None:
+        try:
+            from django.contrib.auth import get_user_model
+            from shared.app_config import get_staff_roles
+
+            User = get_user_model()
             anchor = (
-                User.objects.filter(role__in=["programador", "admin"]).order_by("id").first()
-                or User.objects.filter(is_superuser=True).order_by("id").first()
+                User.objects.filter(role__in=["programador", "admin"]).order_by("username").first()
+                or User.objects.filter(role__in=list(get_staff_roles())).order_by("username").first()
             )
             if not anchor:
                 return
@@ -808,7 +912,7 @@ class StaffIntegrationsService:
 
         uploaded_url = ""
         try:
-            from apps.activities.assets_service import CloudinaryService
+            from apps.activities.services.assets import CloudinaryService
 
             CloudinaryService.configure()
             if CloudinaryService._configured:

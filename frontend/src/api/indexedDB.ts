@@ -43,7 +43,13 @@ function getDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveMessagesLocal(conversationId: string, messages: Message[]): Promise<void> {
+export async function saveMessagesLocal(
+  conversationId: string,
+  messages: Message[],
+  ownerUsername?: string | null
+): Promise<void> {
+  const cleanOwner = String(ownerUsername || '').trim().toLowerCase();
+  if (!conversationId || !cleanOwner) return;
   try {
     const db = await getDB();
     return new Promise((resolve, reject) => {
@@ -77,6 +83,7 @@ export async function saveMessagesLocal(conversationId: string, messages: Messag
           const item = {
             ...msg,
             conversation_id: conversationId,
+            owner_username: cleanOwner,
           };
           store.put(item);
         });
@@ -91,7 +98,12 @@ export async function saveMessagesLocal(conversationId: string, messages: Messag
   }
 }
 
-export async function getMessagesLocal(conversationId: string): Promise<Message[]> {
+export async function getMessagesLocal(
+  conversationId: string,
+  ownerUsername?: string | null
+): Promise<Message[]> {
+  const cleanOwner = String(ownerUsername || '').trim().toLowerCase();
+  if (!conversationId || !cleanOwner) return [];
   try {
     const db = await getDB();
     return new Promise((resolve, reject) => {
@@ -101,7 +113,9 @@ export async function getMessagesLocal(conversationId: string): Promise<Message[
       const request = index.getAll(conversationId);
 
       request.onsuccess = () => {
-        let msgs = request.result as Message[];
+        let msgs = (request.result as Array<Message & { owner_username?: string }>).filter(
+          (msg) => String(msg.owner_username || '').trim().toLowerCase() === cleanOwner
+        );
         msgs = msgs.filter((msg) => {
           const idStr = String(msg.id || '');
           if (
@@ -147,4 +161,37 @@ export async function getMessagesLocal(conversationId: string): Promise<Message[
     console.error('Error getting local messages:', err);
     return [];
   }
+}
+
+export async function deleteConversationMessagesLocal(conversationId: string): Promise<void> {
+  if (!conversationId) return;
+  try {
+    const db = await getDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const index = store.index('conversation_id');
+      const req = index.getAllKeys(conversationId);
+      req.onsuccess = () => {
+        for (const key of req.result) {
+          store.delete(key);
+        }
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
+}
+
+export async function clearLocalMessagesDb(): Promise<void> {
+  try {
+    const db = await getDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
 }

@@ -1474,17 +1474,25 @@ class HermesAgentService:
         updates["TATI_PROFILE"] = profile
 
         if updates:
+            def _sanitize_env_value(raw_val: Any) -> str:
+                return str(raw_val or "").replace("\r", "").replace("\n", "").replace("\x00", "")
+
+            sanitized_updates = {
+                str(k).strip(): _sanitize_env_value(v)
+                for k, v in updates.items()
+                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(k).strip())
+            }
             new_lines: List[str] = []
             seen_keys: set[str] = set()
             for line in existing_lines:
                 m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", line)
-                if m and m.group(1) in updates:
+                if m and m.group(1) in sanitized_updates:
                     k = m.group(1)
-                    new_lines.append(f"{k}={updates[k]}")
+                    new_lines.append(f"{k}={sanitized_updates[k]}")
                     seen_keys.add(k)
                 else:
                     new_lines.append(line)
-            for k, v in updates.items():
+            for k, v in sanitized_updates.items():
                 if k not in seen_keys:
                     new_lines.append(f"{k}={v}")
             with open(env_path, "w", encoding="utf-8", newline="\n") as f:
@@ -1494,10 +1502,11 @@ class HermesAgentService:
             except Exception:
                 pass
 
-        # Write/update isolated profile config.yaml so Hermes v0.23+ uses the user's chosen model/provider,
-        # enables native MCP & Skills toolsets, and registers Tati_AI + custom MCP servers + Instinct!
+        # Write/update isolated profile config.yaml via yaml.safe_dump (prevents YAML injection)
         if profile != "default":
             try:
+                import yaml
+
                 hermes_provider_map = {
                     "openai-api": "openai",
                     "openrouter": "openrouter",
@@ -1517,54 +1526,45 @@ class HermesAgentService:
                 )
                 large_ctx = str(hermes_cfg.get("context_mode") or "large").lower() != "compact"
                 cfg_yaml_path = os.path.join(profile_dir, "config.yaml")
-                yaml_lines = [
-                    "model:",
-                    f'  provider: "{eff_provider}"',
-                    f'  default: "{eff_model}"',
-                ]
-                if eff_provider == "custom" and hermes_cfg.get("custom_base_url"):
-                    yaml_lines.append(f'  base_url: "{str(hermes_cfg["custom_base_url"]).strip()}"')
-                yaml_lines.extend(
-                    [
-                        "agent:",
-                        f'  reasoning_effort: "{"medium" if large_ctx else "low"}"',
-                        f"  max_iterations: {25 if large_ctx else 12}",
-                        "platform_toolsets:",
-                        "  api_server: [memory, session_search, cronjob, web, skills, mcp]",
-                    ]
-                )
 
-                # Build mcp_servers block (built-in Tati_AI HTTP MCP + user-configured MCPs + Instinct MCP if applicable)
-                mcp_blocks: List[str] = []
+                model_cfg: Dict[str, Any] = {
+                    "provider": str(eff_provider),
+                    "default": str(eff_model),
+                }
+                if eff_provider == "custom" and hermes_cfg.get("custom_base_url"):
+                    model_cfg["base_url"] = str(hermes_cfg["custom_base_url"]).strip()
+
+                yaml_doc: Dict[str, Any] = {
+                    "model": model_cfg,
+                    "agent": {
+                        "reasoning_effort": "medium" if large_ctx else "low",
+                        "max_iterations": 25 if large_ctx else 12,
+                    },
+                    "platform_toolsets": {
+                        "api_server": ["memory", "session_search", "cronjob", "web", "skills", "mcp"],
+                    },
+                }
+
+                # Build mcp_servers dict safely
+                mcp_servers_map: Dict[str, Any] = {}
                 if hermes_cfg.get("enable_tati_mcp", True) and gateway_api_key:
-                    mcp_blocks.extend(
-                        [
-                            "  tati_ai:",
-                            f'    url: "{tati_api_url}/dashboard/config/hermes/mcp"',
-                            "    headers:",
-                            f'      Authorization: "Bearer {gateway_api_key}"',
-                            f'      X-Hermes-Profile: "{profile}"',
-                        ]
-                    )
+                    mcp_servers_map["tati_ai"] = {
+                        "url": f"{tati_api_url}/dashboard/config/hermes/mcp",
+                        "headers": {
+                            "Authorization": f"Bearer {gateway_api_key}",
+                            "X-Hermes-Profile": profile,
+                        },
+                    }
 
                 inst_cfg = hermes_cfg.get("instinct") or {}
                 inst_key = StaffIntegrationsService.get_decrypted_secret(user, "instinct_api_key")
                 if inst_cfg.get("enabled") and inst_cfg.get("api_url") and (
                     inst_cfg.get("protocol") == "mcp_http" or str(inst_cfg.get("api_url")).rstrip("/").endswith("/mcp")
                 ):
-                    mcp_blocks.extend(
-                        [
-                            "  instinct:",
-                            f'    url: "{str(inst_cfg["api_url"]).strip()}"',
-                        ]
-                    )
+                    inst_entry: Dict[str, Any] = {"url": str(inst_cfg["api_url"]).strip()}
                     if inst_key:
-                        mcp_blocks.extend(
-                            [
-                                "    headers:",
-                                f'      Authorization: "Bearer {inst_key}"',
-                            ]
-                        )
+                        inst_entry["headers"] = {"Authorization": f"Bearer {inst_key}"}
+                    mcp_servers_map["instinct"] = inst_entry
 
                 for srv in (hermes_cfg.get("mcp_servers") or []):
                     if not isinstance(srv, dict) or not srv.get("enabled", True):
@@ -1576,50 +1576,51 @@ class HermesAgentService:
                         continue
                     tr = str(srv.get("transport") or "http").lower()
                     if tr in ("http", "sse") and srv.get("url"):
-                        mcp_blocks.append(f"  {sname}:")
-                        mcp_blocks.append(f'    url: "{str(srv["url"]).strip()}"')
+                        srv_entry: Dict[str, Any] = {"url": str(srv["url"]).strip()}
                         hdrs = srv.get("headers") if isinstance(srv.get("headers"), dict) else {}
                         if hdrs:
-                            mcp_blocks.append("    headers:")
-                            for hk, hv in hdrs.items():
-                                safe_v = str(hv).replace('"', '\\"')
-                                mcp_blocks.append(f'      {hk}: "{safe_v}"')
+                            srv_entry["headers"] = {str(hk): str(hv) for hk, hv in hdrs.items()}
+                        mcp_servers_map[sname] = srv_entry
                     elif tr == "stdio" and srv.get("command"):
-                        mcp_blocks.append(f"  {sname}:")
-                        mcp_blocks.append(f'    command: "{str(srv["command"]).strip()}"')
+                        if not StaffIntegrationsService.is_safe_stdio_command(
+                            str(srv.get("command") or ""),
+                            srv.get("args") if isinstance(srv.get("args"), list) else [],
+                        ):
+                            logger.warning(f"[Hermes] Ignorando MCP stdio inseguro '{sname}'.")
+                            continue
+                        srv_entry = {"command": str(srv["command"]).strip()}
                         args_l = srv.get("args") if isinstance(srv.get("args"), list) else []
                         if args_l:
-                            args_json = json.dumps([str(a) for a in args_l])
-                            mcp_blocks.append(f"    args: {args_json}")
+                            srv_entry["args"] = [str(a) for a in args_l]
                         env_m = srv.get("env") if isinstance(srv.get("env"), dict) else {}
                         if env_m:
-                            mcp_blocks.append("    env:")
-                            for ek, ev in env_m.items():
-                                safe_ev = str(ev).replace('"', '\\"')
-                                mcp_blocks.append(f'      {ek}: "{safe_ev}"')
+                            srv_entry["env"] = {str(ek): str(ev) for ek, ev in env_m.items()}
+                        mcp_servers_map[sname] = srv_entry
 
-                if mcp_blocks:
-                    yaml_lines.append("mcp_servers:")
-                    yaml_lines.extend(mcp_blocks)
+                if mcp_servers_map:
+                    yaml_doc["mcp_servers"] = mcp_servers_map
 
-                # Register hermes_package plugins in config.yaml
+                # Register validated hermes_package plugins in config.yaml
                 pkg_plugins = [
                     p for p in (hermes_cfg.get("plugins") or [])
                     if isinstance(p, dict)
                     and p.get("enabled", True)
                     and p.get("plugin_type") == "hermes_package"
                     and "hermes" in (p.get("target_agents") or ["hermes"])
-                    and p.get("package_ref")
+                    and StaffIntegrationsService.is_safe_package_ref(str(p.get("package_ref") or ""))
                 ]
                 if pkg_plugins:
-                    yaml_lines.append("plugins:")
-                    for plg in pkg_plugins:
-                        yaml_lines.append(f"  - name: \"{plg['name']}\"")
-                        yaml_lines.append(f"    package: \"{str(plg['package_ref']).replace('\"', '')}\"")
-                        yaml_lines.append("    enabled: true")
+                    yaml_doc["plugins"] = [
+                        {
+                            "name": str(plg["name"]),
+                            "package": str(plg["package_ref"]).strip(),
+                            "enabled": True,
+                        }
+                        for plg in pkg_plugins
+                    ]
 
                 with open(cfg_yaml_path, "w", encoding="utf-8", newline="\n") as f:
-                    f.write("\n".join(yaml_lines) + "\n")
+                    yaml.safe_dump(yaml_doc, f, sort_keys=False, allow_unicode=True)
             except Exception as cfg_err:
                 logger.debug(f"[Hermes] Profile config.yaml write skipped for '{profile}': {cfg_err}")
 
@@ -1838,17 +1839,6 @@ class HermesAgentService:
                         }
             with open(os.path.join(profile_dir, "instinct_extensions.json"), "w", encoding="utf-8", newline="\n") as imf:
                 json.dump(instinct_manifest, imf, ensure_ascii=False, indent=2)
-            # Also ensure root hermes_home/.env has TATI_API_URL so root-profile Telegram bots can reach Tati_AI
-            if profile != "default" and hermes_home and os.path.isdir(hermes_home):
-                root_env_path = os.path.join(hermes_home, ".env")
-                root_lines = []
-                if os.path.isfile(root_env_path):
-                    with open(root_env_path, "r", encoding="utf-8", errors="ignore") as rf:
-                        root_lines = rf.read().splitlines()
-                if not any(l.startswith("TATI_API_URL=") for l in root_lines):
-                    root_lines.append(f"TATI_API_URL={tati_api_url}")
-                    with open(root_env_path, "w", encoding="utf-8", newline="\n") as rf:
-                        rf.write("\n".join(root_lines) + "\n")
         except Exception as bridge_err:
             logger.debug(f"[Hermes] Tati_AI bridge skill install skipped: {bridge_err}")
 

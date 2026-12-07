@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import threading
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -94,13 +95,18 @@ def _save_governance_state(state: Dict[str, Any]) -> None:
             state["review_runs"] = runs[-30:]
 
         path = _governance_file_path()
+        tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = f"{path}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(state, f, ensure_ascii=False, indent=2)
             os.replace(tmp, path)
         except Exception as exc:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
             logger.debug(f"[Hermes Governance] Disk write skipped: {exc}")
 
         try:

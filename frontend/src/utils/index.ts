@@ -134,7 +134,13 @@ export function isProgramadorOnly(user: { role?: string; username?: string } | n
   if (!user) return false;
   const role = (user.role || '').toLowerCase().trim();
   const username = (user.username || '').toLowerCase().trim();
-  return role === 'programador' || username === 'programador';
+  return role === 'programador' || role === 'programmer' || username === 'programador';
+}
+
+export function canAccessPlans(user: { role?: string; username?: string } | null | undefined): boolean {
+  if (!user) return false;
+  const username = (user.username || '').toLowerCase().trim();
+  return isProgramadorOnly(user) || username === 'caio.sampaio';
 }
 
 export function canAccessExams(user: { role?: string; username?: string } | null | undefined): boolean {

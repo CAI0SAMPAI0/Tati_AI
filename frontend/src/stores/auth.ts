@@ -5,6 +5,7 @@ import {
   getStoredSession,
   saveStoredSession,
   clearStoredSession,
+  clearUserScopedClientCaches,
 } from '../api/auth';
 import { apiGet, apiPut, registerUnauthorizedHandler } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
@@ -69,7 +70,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function setSession(newToken: string, newUser: User, newRefreshToken?: string | null) {
+    const prevUsername = String(user.value?.username || '').trim().toLowerCase();
     const normalized = normalizeUserAvatar(newUser);
+    const nextUsername = String(normalized.username || '').trim().toLowerCase();
+
+    if (!prevUsername || prevUsername !== nextUsername) {
+      clearUserScopedClientCaches();
+    }
+
     token.value = newToken;
     user.value = normalized;
     refreshToken.value = newRefreshToken || null;
@@ -83,7 +91,13 @@ export const useAuthStore = defineStore('auth', () => {
     // Busca imediatamente o perfil atualizado em segundo plano para preencher avatar, nome e nível
     apiGet<User>(ENDPOINTS.PROFILE)
       .then((fresh) => {
-        if (fresh && typeof fresh === 'object' && (fresh as any).username) {
+        if (
+          fresh &&
+          typeof fresh === 'object' &&
+          (fresh as any).username &&
+          String((fresh as any).username).trim().toLowerCase() === nextUsername &&
+          String(user.value?.username || '').trim().toLowerCase() === nextUsername
+        ) {
           const freshNormalized = normalizeUserAvatar(fresh);
           user.value = freshNormalized;
           if (fresh.preferred_accent) {

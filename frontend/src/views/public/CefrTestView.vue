@@ -591,7 +591,7 @@ onUnmounted(() => {
 <template>
   <div class="min-h-screen bg-bg text-text flex flex-col">
     <!-- Topbar -->
-    <header class="border-b border-border bg-surface px-4 md:px-8 py-3.5 flex items-center justify-between sticky top-0 z-40">
+    <header class="border-b border-border bg-surface/80 backdrop-blur-md px-4 md:px-8 py-3.5 flex items-center justify-between sticky top-0 z-40">
       <div class="flex items-center gap-3">
         <RouterLink
           :to="showBackToLanding ? '/' : '/login'"
@@ -639,7 +639,7 @@ onUnmounted(() => {
     </header>
 
     <!-- Main Container -->
-    <main class="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 flex flex-col">
+    <main class="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 flex flex-col tati-page-enter">
       <!-- Progress Bar -->
       <div v-if="!isCompleted && !initError" class="mb-4 space-y-1.5">
         <div class="flex justify-between items-center text-xs font-bold text-text-muted">

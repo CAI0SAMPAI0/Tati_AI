@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
-import { canAccessDashboard } from '../utils';
+import { canAccessDashboard, canAccessPlans } from '../utils';
 import { applyRouteSeo } from '../utils/seo';
 import { API_BASE } from '../api/client';
 
@@ -215,7 +215,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'payment',
         name: 'payment',
-        component: () => import('../views/payment/PaymentView.vue'),
+        redirect: '/profile?tab=plans',
+      },
+      {
+        path: 'plans',
+        alias: ['planos'],
+        name: 'plans',
+        redirect: '/profile?tab=plans',
       },
       {
         path: 'receipt',
@@ -395,6 +401,18 @@ router.beforeEach((to, from, next) => {
 
   if (!isPublic && !authStore.isAuthenticated) {
     return next('/login');
+  }
+
+  // Proteção estrita da área de Planos/Pagamentos (somente caio.sampaio e programador)
+  if (
+    to.path === '/plans' ||
+    to.path === '/planos' ||
+    to.path === '/payment' ||
+    (to.path === '/profile' && to.query.tab === 'plans')
+  ) {
+    if (!authStore.isAuthenticated || !canAccessPlans(authStore.user)) {
+      return next(to.path === '/profile' ? '/profile' : '/chat');
+    }
   }
 
   // Proteção estrita do Dashboard para professores/administradores

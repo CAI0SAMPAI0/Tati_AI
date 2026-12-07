@@ -1,6 +1,8 @@
 import os
 import json
 import logging
+import threading
+import uuid
 from typing import List, Optional, Dict, Any, Tuple
 from django.conf import settings
 from .models import DocumentChunk
@@ -25,6 +27,7 @@ class VectorStore:
         self.index_name = index_name
         self.embedding_service = embedding_service or EmbeddingService()
         self.chunks: List[DocumentChunk] = []
+        self._io_lock = threading.RLock()
 
         try:
             media_root = getattr(settings, "MEDIA_ROOT", "/app/media") if settings.configured else "media"
@@ -36,14 +39,15 @@ class VectorStore:
         self._load_from_disk()
 
     def add_chunks(self, chunks: List[DocumentChunk]):
-        """Calcula embeddings faltantes e adiciona os chunks ao índice."""
-        for c in chunks:
-            if not c.embedding:
-                c.embedding = self.embedding_service.get_embedding(c.text)
-            self.chunks.append(c)
+        """Calcula embeddings faltantes e adiciona os chunks ao índice com escrita atômica."""
+        with self._io_lock:
+            for c in chunks:
+                if not c.embedding:
+                    c.embedding = self.embedding_service.get_embedding(c.text)
+                self.chunks.append(c)
 
-        self._save_to_disk()
-        logger.info(f"[VectorStore] {len(chunks)} chunks adicionados. Total no índice: {len(self.chunks)}.")
+            self._save_to_disk()
+            logger.info(f"[VectorStore] {len(chunks)} chunks adicionados. Total no índice: {len(self.chunks)}.")
 
     _pgvector_ready: Optional[bool] = None
 
@@ -367,20 +371,28 @@ class VectorStore:
 
 
     def _save_to_disk(self):
-        """Persiste o índice no disco para persistência entre restarts do servidor."""
-        try:
-            os.makedirs(self.storage_dir, exist_ok=True)
-            data = [
-                {
-                    **c.to_dict(),
-                    "embedding": c.embedding,
-                }
-                for c in self.chunks
-            ]
-            with open(self.storage_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-        except Exception as e:
-            logger.warning(f"[VectorStore] Falha ao persistir índice em disco: {e}")
+        """Persiste o índice no disco de forma atômica (temp file + os.replace) segura para multi-thread/multi-worker."""
+        tmp_path = f"{self.storage_file}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        with self._io_lock:
+            try:
+                os.makedirs(self.storage_dir, exist_ok=True)
+                data = [
+                    {
+                        **c.to_dict(),
+                        "embedding": c.embedding,
+                    }
+                    for c in list(self.chunks)
+                ]
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+                os.replace(tmp_path, self.storage_file)
+            except Exception as e:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except OSError:
+                    pass
+                logger.warning(f"[VectorStore] Falha ao persistir índice em disco: {e}")
 
     def _load_from_disk(self):
         """Carrega índice pré-existente do disco."""
@@ -410,25 +422,26 @@ class VectorStore:
         target_mid = str(material_id).strip() if material_id else None
         target_src = str(source).strip() if source else None
 
-        before = len(self.chunks)
-        kept: List[DocumentChunk] = []
-        for c in self.chunks:
-            meta = c.metadata if isinstance(c.metadata, dict) else {}
-            matches_mid = bool(target_mid and str(meta.get("material_id") or "") == target_mid)
-            matches_src = bool(target_src and (c.source == target_src or str(meta.get("source_identifier") or "") == target_src))
-            if matches_mid or matches_src:
-                continue
-            kept.append(c)
+        with self._io_lock:
+            before = len(self.chunks)
+            kept: List[DocumentChunk] = []
+            for c in self.chunks:
+                meta = c.metadata if isinstance(c.metadata, dict) else {}
+                matches_mid = bool(target_mid and str(meta.get("material_id") or "") == target_mid)
+                matches_src = bool(target_src and (c.source == target_src or str(meta.get("source_identifier") or "") == target_src))
+                if matches_mid or matches_src:
+                    continue
+                kept.append(c)
 
-        removed = before - len(kept)
-        if removed > 0:
-            self.chunks = kept
-            self._save_to_disk()
-            logger.info(
-                f"[VectorStore] {removed} chunks removidos (material_id={target_mid}, source={target_src}). "
-                f"Restantes no índice: {len(self.chunks)}."
-            )
-        return removed
+            removed = before - len(kept)
+            if removed > 0:
+                self.chunks = kept
+                self._save_to_disk()
+                logger.info(
+                    f"[VectorStore] {removed} chunks removidos (material_id={target_mid}, source={target_src}). "
+                    f"Restantes no índice: {len(self.chunks)}."
+                )
+            return removed
 
     def count_chunks(
         self,

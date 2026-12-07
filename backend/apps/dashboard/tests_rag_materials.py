@@ -12,7 +12,7 @@ from apps.chat.rag.embeddings import EmbeddingService
 from apps.chat.rag.rag_service import RAGService
 from apps.chat.rag.vector_store import VectorStore
 from apps.dashboard.models import RagMaterial, RagMaterialSource
-from apps.dashboard.rag_materials_service import RagMaterialsService
+from apps.dashboard.rag import RagMaterialsService
 
 
 class RagMaterialsManagementTestCase(TestCase):
@@ -39,7 +39,7 @@ class RagMaterialsManagementTestCase(TestCase):
             self.rag_service = RAGService(vector_store=self.vector_store)
 
         self.patcher = patch(
-            "apps.dashboard.rag_materials_service._get_rag_service",
+            "apps.dashboard.rag._get_rag_service",
             return_value=self.rag_service,
         )
         self.patcher.start()

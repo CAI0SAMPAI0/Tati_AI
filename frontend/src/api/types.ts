@@ -12,7 +12,10 @@ export interface User {
   cpf?: string | null;
   cpf_cnpj?: string | null;
   xp?: number;
+  total_xp?: number;
   streak?: number;
+  streak_count?: number;
+  timezone?: string;
   nickname?: string;
   occupation?: string;
   focus?: string;
@@ -92,7 +95,10 @@ export interface UserProfile {
   avatar_url?: string | null;
   bio?: string;
   xp?: number;
+  total_xp?: number;
   streak?: number;
+  streak_count?: number;
+  timezone?: string;
   total_messages?: number;
   nickname?: string;
 }

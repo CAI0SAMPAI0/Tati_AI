@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
@@ -12,21 +12,28 @@ import {
   startLeveling,
 } from '@/api/chat';
 import type { Message, Conversation } from '@/api/types';
-import { getMessagesLocal, saveMessagesLocal } from '@/api/indexedDB';
+import {
+  getMessagesLocal,
+  saveMessagesLocal,
+  deleteConversationMessagesLocal,
+} from '@/api/indexedDB';
 import Sidebar from '@/components/chat/Sidebar.vue';
 import ChatTopbar from '@/components/chat/ChatTopbar.vue';
 import MessageList from '@/components/chat/MessageList.vue';
 import ChatInput from '@/components/chat/ChatInput.vue';
 import LevelingModal from '@/components/chat/LevelingModal.vue';
+import TatiLogo from '@/components/ui/TatiLogo.vue';
 
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
-const { accent } = useAuth();
+const { user, accent } = useAuth();
 
 const isSidebarOpen = ref(true);
 const isLevelingModalOpen = ref(false);
 const isStartingLeveling = ref(false);
+const showLogoIntro = ref(true);
+let logoIntroTimer: ReturnType<typeof setTimeout> | null = null;
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 
 const messages = ref<Message[]>([]);
@@ -40,6 +47,17 @@ const currentConvId = computed(() => {
 
 const activeConvId = ref<string | null>(currentConvId.value);
 const memoryMessagesCache = new Map<string, Message[]>();
+
+watch(
+  () => user.value?.username,
+  (nextU, prevU) => {
+    if (String(nextU || '').toLowerCase() !== String(prevU || '').toLowerCase()) {
+      memoryMessagesCache.clear();
+      messages.value = [];
+      convTitle.value = "Taty's Hub";
+    }
+  }
+);
 
 watch(
   currentConvId,
@@ -60,16 +78,23 @@ watch(
 );
 
 async function loadConversationMessages(id: string) {
+  const ownerUsername = String(user.value?.username || '').trim().toLowerCase();
+  if (!ownerUsername) {
+    messages.value = [];
+    return;
+  }
+
   // 1. Carregamento instantâneo a partir do cache em memória (latência zero)
-  const memCached = memoryMessagesCache.get(id);
+  const memCached = memoryMessagesCache.get(`${ownerUsername}:${id}`);
   if (memCached && memCached.length > 0) {
     messages.value = memCached;
   } else {
-    // 2. Carregamento rápido via IndexedDB local
-    getMessagesLocal(id).then((localMsgs) => {
-      if (localMsgs && localMsgs.length > 0 && activeConvId.value === id) {
+    // 2. Carregamento rápido via IndexedDB local isolado por usuário
+    getMessagesLocal(id, ownerUsername).then((localMsgs) => {
+      const currentOwner = String(user.value?.username || '').trim().toLowerCase();
+      if (localMsgs && localMsgs.length > 0 && activeConvId.value === id && currentOwner === ownerUsername) {
         messages.value = localMsgs;
-        memoryMessagesCache.set(id, localMsgs);
+        memoryMessagesCache.set(`${ownerUsername}:${id}`, localMsgs);
       }
     }).catch(() => {});
   }
@@ -77,18 +102,27 @@ async function loadConversationMessages(id: string) {
   // 3. Network revalidation in background
   try {
     const list = await getMessages(id);
+    const currentOwner = String(user.value?.username || '').trim().toLowerCase();
+    if (currentOwner !== ownerUsername) return;
     if (activeConvId.value === id) {
       if (list && list.length > 0) {
         messages.value = list;
-        memoryMessagesCache.set(id, list);
-        saveMessagesLocal(id, list).catch(() => {});
+        memoryMessagesCache.set(`${ownerUsername}:${id}`, list);
+        saveMessagesLocal(id, list, ownerUsername).catch(() => {});
       } else if (!isSending.value && !isCreatingConv.value) {
         messages.value = [];
-        memoryMessagesCache.set(id, []);
+        memoryMessagesCache.set(`${ownerUsername}:${id}`, []);
       }
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error loading messages for conv:', id, err);
+    if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+      messages.value = [];
+      memoryMessagesCache.delete(`${ownerUsername}:${id}`);
+      deleteConversationMessagesLocal(id).catch(() => {});
+      convTitle.value = "Taty's Hub";
+      router.replace('/chat');
+    }
   }
 }
 
@@ -177,8 +211,11 @@ async function handleSend(text: string) {
       if (res.user_message_id && messages.value[userIndex]) {
         messages.value[userIndex].id = res.user_message_id;
       }
-      memoryMessagesCache.set(convId, [...messages.value]);
-      saveMessagesLocal(convId, messages.value).catch(() => {});
+      const ownerU = String(user.value?.username || '').trim().toLowerCase();
+      if (ownerU) {
+        memoryMessagesCache.set(`${ownerU}:${convId}`, [...messages.value]);
+        saveMessagesLocal(convId, messages.value, ownerU).catch(() => {});
+      }
     } else if (!messages.value[assistantIndex]?.content) {
       messages.value.splice(assistantIndex, 1);
     }
@@ -241,8 +278,11 @@ async function handleSendAudio(base64: string) {
         created_at: new Date().toISOString(),
       };
       messages.value.push(assistantMsg);
-      memoryMessagesCache.set(convId, [...messages.value]);
-      saveMessagesLocal(convId, messages.value).catch(() => {});
+      const ownerU = String(user.value?.username || '').trim().toLowerCase();
+      if (ownerU) {
+        memoryMessagesCache.set(`${ownerU}:${convId}`, [...messages.value]);
+        saveMessagesLocal(convId, messages.value, ownerU).catch(() => {});
+      }
     }
     // Sincroniza os identificadores UUID do banco de dados para todas as mensagens
     loadConversationMessages(convId);
@@ -359,11 +399,53 @@ onMounted(() => {
   if (window.innerWidth < 768) {
     isSidebarOpen.value = false;
   }
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (prefersReduced) {
+    showLogoIntro.value = false;
+  } else {
+    logoIntroTimer = setTimeout(() => {
+      showLogoIntro.value = false;
+    }, 950);
+  }
+});
+
+onUnmounted(() => {
+  if (logoIntroTimer) {
+    clearTimeout(logoIntroTimer);
+    logoIntroTimer = null;
+  }
 });
 </script>
 
 <template>
   <div class="flex h-screen bg-bg overflow-hidden relative">
+    <!-- Tatiana Logo Signature Entrance -->
+    <div
+      v-if="showLogoIntro"
+      class="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center bg-bg/75 backdrop-blur-md tati-logo-splash-overlay"
+      aria-hidden="true"
+    >
+      <div class="relative flex items-center justify-center tati-logo-entrance">
+        <div
+          class="absolute -inset-4 rounded-full bg-primary/25 blur-2xl"
+        />
+        <div
+          class="absolute -inset-1.5 rounded-full p-[2.5px] tati-logo-halo-spin"
+          style="background: conic-gradient(from 0deg, var(--primary), #e08db8, transparent 60%, var(--primary));"
+        >
+          <div class="w-full h-full rounded-full bg-bg" />
+        </div>
+        <div class="relative w-24 h-24 rounded-full border-2 border-primary/50 shadow-glow overflow-hidden bg-surface flex items-center justify-center">
+          <TatiLogo :size="96" class="w-full h-full object-cover rounded-full" />
+        </div>
+      </div>
+      <p class="mt-4 font-display text-sm font-bold tracking-wide text-primary tati-page-enter">
+        Teacher Tati AI
+      </p>
+    </div>
     <!-- Chat Sidebar -->
     <Sidebar
       ref="sidebarRef"

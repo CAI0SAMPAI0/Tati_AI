@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uuid
 
 
@@ -33,12 +33,6 @@ class StudentDetailOut(StudentSummaryOut):
     study_goals: Optional[List[Any]] = []
 
 
-class StudentUpdateInput(BaseModel):
-    level: Optional[str] = None
-    role: Optional[str] = None
-    is_exempt: Optional[bool] = None
-    is_premium_active: Optional[bool] = None
-    name: Optional[str] = None
 
 
 class SubmissionReportOut(BaseModel):
@@ -91,3 +85,233 @@ class WeeklyActivityReportOut(BaseModel):
     total_activities: int
     comparison: Optional[WeeklyComparisonOut] = None
     weekly_activity: List[WeeklyActivityDayOut]
+
+
+# Schemas de entrada movidos de dashboard/api.py
+
+
+class StudentUpdateInput(BaseModel):
+    level: Optional[str] = None
+    custom_prompt: Optional[str] = None
+    whatsapp_number: Optional[str] = None
+    phone: Optional[str] = None
+    allow_whatsapp_notifications: Optional[bool] = None
+
+
+class StudentNudgeInput(BaseModel):
+    message: str
+
+
+class TrailSaveInput(BaseModel):
+    trail: Dict[str, Any]
+
+
+class TrailTemplateInput(BaseModel):
+    level: str = "B1"
+
+
+class TrailUnlockBossInput(BaseModel):
+    phase_id: str
+
+
+class TrailGenerateExamInput(BaseModel):
+    phase_id: Optional[str] = None
+    num_questions: Optional[int] = 10
+
+
+class TrailCloneInput(BaseModel):
+    target_usernames: List[str]
+    selected_phase_ids: Optional[List[str]] = None
+    selected_step_ids: Optional[List[str]] = None
+    mode: Optional[str] = "replace"
+    source_trail: Optional[Dict[str, Any]] = None
+
+
+class TrailStepToggleInput(BaseModel):
+    phase_id: Optional[str] = ""
+    step_id: str
+    is_completed: Optional[bool] = None
+
+
+class TrailAccessInput(BaseModel):
+    is_unlocked: bool
+
+
+class FlashcardDeckInput(BaseModel):
+    title: Optional[str] = None
+    level: Optional[str] = None
+    levels: Optional[Any] = None
+    description: Optional[str] = None
+    flashcards: Optional[List[Dict[str, Any]]] = None
+    cards: Optional[List[Dict[str, Any]]] = None
+    is_published: Optional[bool] = None
+
+
+class FlashcardBulkActionInput(BaseModel):
+    deck_ids: List[str] = []
+    action: Optional[str] = None
+    is_published: Optional[bool] = None
+
+
+class FlashcardAIGenerateInput(BaseModel):
+    theme: str
+    level: Optional[str] = "B1"
+    levels: Optional[List[str]] = []
+    count: Optional[int] = 10
+    with_images: Optional[bool] = True
+
+
+class SimulationInput(BaseModel):
+    name: Optional[str] = "Nova Simulação"
+    description: Optional[str] = ""
+    difficulty: Optional[str] = "all"
+    levels: Optional[List[str]] = []
+    system_prompt: Optional[str] = ""
+    emoji: Optional[str] = "🎭"
+    is_published: Optional[bool] = True
+    is_active: Optional[bool] = True
+    initial_message: Optional[str] = ""
+
+
+class GameInput(BaseModel):
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    wordwall_url: Optional[str] = ""
+    levels: Optional[Any] = ["ALL"]
+    is_published: Optional[bool] = True
+
+
+class NewsInput(BaseModel):
+    title: Optional[str] = ""
+    url: Optional[str] = ""
+    description: Optional[str] = ""
+    levels: Optional[Any] = ["ALL"]
+    thumbnail_url: Optional[str] = None
+    is_published: Optional[bool] = True
+
+
+class StudentWhatsAppUpdateInput(BaseModel):
+    whatsapp_number: Optional[str] = ""
+    allow_whatsapp_notifications: Optional[bool] = True
+
+
+class FeedbackUpdateInput(BaseModel):
+    status: Optional[str] = None
+    teacher_reply: Optional[str] = None
+
+
+class ExamSyncInput(BaseModel):
+    force_refresh: Optional[bool] = False
+
+
+class ExamGenerateInput(BaseModel):
+    num_questions: Optional[int] = 10
+    phase_id: Optional[str] = None
+
+
+class ExamResetInput(BaseModel):
+    mode: Optional[str] = "clear_all"
+    exam_id: Optional[str] = None
+
+
+class QuestionApprovalInput(BaseModel):
+    approval_status: str
+    admin_notes: Optional[str] = None
+
+
+class BulkApprovalInput(BaseModel):
+    approval_status: Optional[str] = "approved"
+
+
+class QuestionAIImproveInput(BaseModel):
+    suggestion: str
+
+
+class QuestionManualUpdateInput(BaseModel):
+    question: Optional[str] = None
+    reading_text: Optional[str] = None
+    audio_text: Optional[str] = None
+    options: Optional[List[str]] = None
+    correct_answer: Optional[str] = None
+    explanation: Optional[str] = None
+
+
+class ExamTeacherGradeInput(BaseModel):
+    teacher_score: Optional[float] = Field(default=None, ge=0, le=100)
+    teacher_feedback: Optional[str] = None
+    question_comments: Optional[Dict[str, Optional[str]]] = None
+    passed: Optional[bool] = None
+    clear_score: Optional[bool] = False
+    approval_status: Optional[str] = None
+    admin_notes: Optional[str] = None
+
+
+class IntegrationsUpdateInput(BaseModel):
+    notion: Optional[Dict[str, Any]] = None
+    hermes: Optional[Dict[str, Any]] = None
+    secrets: Optional[Dict[str, Optional[str]]] = None
+    clear_secrets: Optional[List[str]] = None
+
+
+class NotionTestInput(BaseModel):
+    api_key: Optional[str] = None
+
+
+class SetupVideoUpdateInput(BaseModel):
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    video_url: str
+    enabled: Optional[bool] = True
+
+
+class HermesChatInput(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+
+
+class HermesSessionCreateInput(BaseModel):
+    title: Optional[str] = ""
+
+
+class HermesInstinctTestInput(BaseModel):
+    api_url: Optional[str] = None
+    api_key: Optional[str] = None
+    protocol: Optional[str] = None
+
+
+class PromptUpdateInput(BaseModel):
+    content: str
+
+
+class RagMaterialUpdateIn(BaseModel):
+    title: Optional[str] = None
+    source: Optional[str] = None
+    is_active: Optional[bool] = None
+    cefr_level: Optional[str] = None
+    notes: Optional[str] = None
+    text_content: Optional[str] = None
+    file_url: Optional[str] = None
+    reindex: bool = False
+
+
+class RagMaterialSyncIn(BaseModel):
+    include_notion: bool = True
+    include_drive: bool = True
+
+
+class RagTestQueryIn(BaseModel):
+    query: str
+    top_k: int = 5
+
+
+class RagDriveFoldersIn(BaseModel):
+    folder_url: Optional[str] = None
+    selected_folder_ids: Optional[List[str]] = None
+
+
+class RagDriveSyncIn(BaseModel):
+    folder_url: Optional[str] = None
+    selected_folder_ids: Optional[List[str]] = None
+    max_files: int = 120
+    force_reindex: bool = False
+

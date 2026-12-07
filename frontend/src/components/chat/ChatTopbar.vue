@@ -74,7 +74,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="h-14 flex items-center justify-between px-3 md:px-4 border-b border-border bg-bg shrink-0">
+  <header class="h-14 flex items-center justify-between px-3 md:px-4 border-b border-border bg-surface/80 backdrop-blur-md shrink-0 z-30">
     <!-- Left: Hamburger Menu + Logo + Title -->
     <div class="flex items-center gap-2.5 sm:gap-3 overflow-hidden">
       <button

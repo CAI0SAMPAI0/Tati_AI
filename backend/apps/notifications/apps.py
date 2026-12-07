@@ -21,7 +21,7 @@ class NotificationsConfig(AppConfig):
             return
 
         try:
-            from .scheduler import BackgroundNotificationRunner
+            from .services.background_runner import BackgroundNotificationRunner
             BackgroundNotificationRunner.start()
         except Exception as e:
             import logging

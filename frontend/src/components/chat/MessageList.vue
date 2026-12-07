@@ -64,9 +64,25 @@ onMounted(() => {
     <!-- Welcome Hero if empty -->
     <div v-if="messages.length === 0 && !isStreaming"
       class="flex flex-col items-center justify-center py-8 md:py-12 text-center animate-fade-in max-w-2xl mx-auto px-4 w-full">
-      <div
-        class="w-16 h-16 rounded-full border-[3px] border-primary/40 shadow-glow overflow-hidden mb-5 flex items-center justify-center">
-        <TatiLogo :size="64" class="w-full h-full object-cover rounded-full" />
+      <div class="relative mb-6 flex items-center justify-center tati-logo-entrance group">
+        <!-- Soft radial aura -->
+        <div
+          class="absolute -inset-3 rounded-full bg-primary/20 blur-xl opacity-75 group-hover:opacity-100 transition-opacity duration-500"
+          aria-hidden="true"
+        />
+        <!-- Rotating conic halo -->
+        <div
+          class="absolute -inset-1 rounded-full p-[2px] tati-logo-halo-spin opacity-80"
+          style="background: conic-gradient(from 0deg, var(--primary), #e08db8, transparent 55%, var(--primary));"
+          aria-hidden="true"
+        >
+          <div class="w-full h-full rounded-full bg-bg" />
+        </div>
+        <!-- Logo circle -->
+        <div
+          class="relative w-20 h-20 rounded-full border-2 border-primary/50 shadow-glow overflow-hidden flex items-center justify-center bg-surface transition-transform duration-300 group-hover:scale-105">
+          <TatiLogo :size="80" class="w-full h-full object-cover rounded-full" />
+        </div>
       </div>
 
       <header class="space-y-3 mb-8">

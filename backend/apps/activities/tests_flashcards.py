@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.test import TestCase
 
-from apps.activities.generator import validate_flashcard_data
+from apps.activities.services.cefr_generator import validate_flashcard_data
 from apps.activities.models import ActivitySubmission, Flashcard, Module
 from apps.activities.services import FlashcardService, SubmissionService
 from apps.authentication.models import User

@@ -2,24 +2,35 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { apiGet } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { useAuth } from './useAuth';
+import { getLocalCalendarDate, sanitizeEffectiveStreak } from '../utils/streak';
 
 export function useStreakAndTrophies() {
-  const { user } = useAuth();
+  const { user, updateUserData } = useAuth();
   const currentStreak = ref(0);
   const isStreakActive = ref(false);
   const trophiesEarned = ref(0);
   const totalTrophies = ref(50);
+  let lastFetchedDate = getLocalCalendarDate(user.value?.timezone || 'America/Sao_Paulo');
+  let lastFetchMs = 0;
 
   async function fetchStats() {
+    const tz = user.value?.timezone || 'America/Sao_Paulo';
+    lastFetchedDate = getLocalCalendarDate(tz);
+    lastFetchMs = Date.now();
     try {
       const streakRes = await apiGet<any>(ENDPOINTS.STREAK);
       if (streakRes) {
-        currentStreak.value =
-          streakRes.current_streak ??
+        const sanitized = sanitizeEffectiveStreak(streakRes, tz);
+        const resolvedStreak =
+          sanitized?.current_streak ??
           (user.value as any)?.streak_count ??
           (user.value as any)?.streak ??
           0;
-        isStreakActive.value = currentStreak.value > 0;
+        currentStreak.value = resolvedStreak;
+        isStreakActive.value = resolvedStreak > 0;
+        if (user.value && typeof resolvedStreak === 'number' && (user.value as any).streak_count !== resolvedStreak) {
+          updateUserData({ streak_count: resolvedStreak });
+        }
         if (typeof streakRes.trophies_earned === 'number') {
           trophiesEarned.value = streakRes.trophies_earned;
         }
@@ -63,6 +74,14 @@ export function useStreakAndTrophies() {
     fetchStats();
   }
 
+  function handleWindowResume() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const todayStr = getLocalCalendarDate(user.value?.timezone || 'America/Sao_Paulo');
+    if (todayStr !== lastFetchedDate || Date.now() - lastFetchMs > 60_000) {
+      fetchStats();
+    }
+  }
+
   onMounted(() => {
     fetchStats();
     if (typeof window !== 'undefined') {
@@ -71,6 +90,8 @@ export function useStreakAndTrophies() {
       window.addEventListener('tati_activity_completed', handleEventUpdate);
       window.addEventListener('learning-trail-step-updated', handleEventUpdate);
       window.addEventListener('storage', handleEventUpdate);
+      window.addEventListener('focus', handleWindowResume);
+      document.addEventListener('visibilitychange', handleWindowResume);
     }
   });
 
@@ -81,6 +102,8 @@ export function useStreakAndTrophies() {
       window.removeEventListener('tati_activity_completed', handleEventUpdate);
       window.removeEventListener('learning-trail-step-updated', handleEventUpdate);
       window.removeEventListener('storage', handleEventUpdate);
+      window.removeEventListener('focus', handleWindowResume);
+      document.removeEventListener('visibilitychange', handleWindowResume);
     }
   });
 

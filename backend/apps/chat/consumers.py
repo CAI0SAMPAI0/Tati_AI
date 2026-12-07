@@ -54,8 +54,13 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                         break
 
         payload = decode_token(token) if token else None
-        if not payload or not payload.get("sub"):
-            logger.warning("[ChatWS] Conexão rejeitada: Token inválido ou expirado.")
+        if (
+            not payload
+            or not payload.get("sub")
+            or payload.get("token_type") == "hub_page_view"
+            or payload.get("type") == "refresh"
+        ):
+            logger.warning("[ChatWS] Conexão rejeitada: Token inválido ou escopo não permitido.")
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
@@ -65,6 +70,14 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             self.user = await aget_user_by_username(self.username)
         finally:
             await sync_to_async(close_old_connections)()
+
+        from apps.authentication.security import _is_token_version_valid
+
+        if not self.user or not _is_token_version_valid(self.user, payload):
+            logger.warning(f"[ChatWS] Conexão rejeitada: usuário ausente ou token revogado ({self.username}).")
+            await self.accept(subprotocol=subprotocol)
+            await self.close(code=4001)
+            return
 
         # Aceita a conexão WebSocket com o subprotocol negociado
         await self.accept(subprotocol=subprotocol)
@@ -123,6 +136,10 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             conv_id = str(conv.id)
         else:
             conv_id = str(conv_id)
+            existing_conv = await Conversation.objects.filter(id=conv_id).only("id", "username").afirst()
+            if existing_conv and existing_conv.username != self.username and not getattr(self.user, "is_teacher", False):
+                await self.send_json({"type": "error", "message": "Acesso não autorizado a esta conversa."})
+                return
 
         # 2. Processamento de Áudio, Arquivos ou Texto
         text_content = ""
@@ -141,7 +158,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         uploaded_files = uploaded_files[:3]
 
         if is_audio:
-            from apps.chat.audio_service import AudioService
+            from apps.chat.services.audio import AudioService
 
             raw_audio = content.get("audio") or ""
             # Confirmação imediata de recebimento do áudio ao frontend para cancelar watchdog de fallback HTTP
@@ -181,7 +198,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         try:
             self.user = await aget_user_by_username(self.username)
 
-            from apps.chat.audio_service import AudioService
+            from apps.chat.services.audio import AudioService
 
             user_pref = None
             if self.user:
@@ -257,7 +274,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             # Geração de título contextual em background (não bloqueia stream/TTS)
             async def generate_title_async():
                 try:
-                    generated_title = await sync_to_async(AIService.generate_conversation_title)(conv_id, text_content)
+                    generated_title = await sync_to_async(AIService.generate_conversation_title)(
+                        conv_id, text_content, user=self.user
+                    )
                     if generated_title and not getattr(self, "_disconnected", False):
                         await self.send_json(
                             {

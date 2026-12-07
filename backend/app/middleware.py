@@ -132,12 +132,14 @@ class RateLimitMiddleware:
         # Bypass para testes de carga autorizados apenas se chave configurada no ambiente
         bypass_secret = (os.getenv("LOAD_TEST_BYPASS_SECRET") or "").strip()
         if bypass_secret and len(bypass_secret) >= 16:
+            import hmac
+
             req_bypass = (
                 headers.get("X-Load-Test-Secret")
                 or headers.get("x-load-test-secret")
                 or meta.get("HTTP_X_LOAD_TEST_SECRET")
             )
-            if req_bypass and req_bypass.strip() == bypass_secret:
+            if req_bypass and hmac.compare_digest(req_bypass.strip(), bypass_secret):
                 return None
 
         # Ignora arquivos estáticos, media, websocket e TODOS os aliases de healthcheck/metrics
@@ -170,7 +172,17 @@ class RateLimitMiddleware:
         # Geral: 240 req/min
         if any(
             auth_p in path
-            for auth_p in ("/auth/login", "/auth/register", "/auth/forgot-password", "/auth/token")
+            for auth_p in (
+                "/auth/login",
+                "/auth/register",
+                "/auth/forgot-password",
+                "/auth/reset-password",
+                "/auth/2fa/",
+                "/auth/refresh",
+                "/auth/google",
+                "/auth/token",
+                "/leveling/public/",
+            )
         ):
             limit = int(os.getenv("RATE_LIMIT_AUTH_PER_MIN", "25"))
             bucket = "auth"
@@ -206,17 +218,14 @@ class RateLimitMiddleware:
         cache_key, limit = rule
 
         try:
-            current_count = cache.get(cache_key, 0)
-            if current_count >= limit:
+            cache.add(cache_key, 0, timeout=65)
+            try:
+                current_count = cache.incr(cache_key)
+            except Exception:
+                current_count = int(cache.get(cache_key, 0)) + 1
+                cache.set(cache_key, current_count, timeout=65)
+            if current_count > limit:
                 return self._rate_limit_exceeded_response()
-
-            if current_count == 0:
-                cache.set(cache_key, 1, timeout=65)
-            else:
-                try:
-                    cache.incr(cache_key)
-                except Exception:
-                    cache.set(cache_key, current_count + 1, timeout=65)
         except Exception as e:
             logger.debug(f"[RateLimit] Erro no cache: {e}")
 
@@ -230,17 +239,14 @@ class RateLimitMiddleware:
         cache_key, limit = rule
 
         try:
-            current_count = await cache.aget(cache_key, 0)
-            if current_count >= limit:
+            await cache.aadd(cache_key, 0, timeout=65)
+            try:
+                current_count = await cache.aincr(cache_key)
+            except Exception:
+                current_count = int(await cache.aget(cache_key, 0)) + 1
+                await cache.aset(cache_key, current_count, timeout=65)
+            if current_count > limit:
                 return self._rate_limit_exceeded_response()
-
-            if current_count == 0:
-                await cache.aset(cache_key, 1, timeout=65)
-            else:
-                try:
-                    await cache.aincr(cache_key)
-                except Exception:
-                    await cache.aset(cache_key, current_count + 1, timeout=65)
         except Exception as e:
             logger.debug(f"[RateLimit] Erro no cache async: {e}")
 
@@ -265,11 +271,9 @@ class RateLimitMiddleware:
             raise
 
     def _get_client_ip(self, request):
-        meta = getattr(request, "META", {})
-        x_forwarded = meta.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded:
-            return x_forwarded.split(",")[0].strip()
-        return meta.get("REMOTE_ADDR", "127.0.0.1")
+        from shared.app_config import get_trusted_client_ip
+
+        return get_trusted_client_ip(request)
 
 
 class StructuredLoggingMiddleware:
@@ -313,11 +317,9 @@ class StructuredLoggingMiddleware:
         return "anonymous", "anonymous"
 
     def _get_client_ip(self, request):
-        meta = getattr(request, "META", {})
-        x_forwarded = meta.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded:
-            return x_forwarded.split(",")[0].strip()
-        return meta.get("REMOTE_ADDR", "127.0.0.1")
+        from shared.app_config import get_trusted_client_ip
+
+        return get_trusted_client_ip(request)
 
     def _log_request(self, request, response, duration_ms, request_id):
         try:
@@ -387,17 +389,21 @@ class StructuredLoggingMiddleware:
             self.http_logger.debug(f"[StructuredLoggingMiddleware] Falha ao registrar log: {exc}")
 
     def _get_or_create_request_id(self, request):
+        import re
         import uuid
+
         headers = getattr(request, "headers", {})
         raw_id = (
             headers.get("X-Request-ID")
             or headers.get("x-request-id")
             or getattr(request, "request_id", None)
-            or str(uuid.uuid4())[:8]
+            or ""
         )
-        request_id = str(raw_id).split(",")[0].strip() if "," in str(raw_id) else str(raw_id).strip()
-        request.request_id = request_id
-        return request_id
+        candidate = str(raw_id).split(",")[0].strip() if raw_id else ""
+        if not re.match(r"^[A-Za-z0-9._-]{1,64}$", candidate):
+            candidate = str(uuid.uuid4())[:8]
+        request.request_id = candidate
+        return candidate
 
     def _attach_request_id(self, response, request_id):
         if response is not None and hasattr(response, "__setitem__"):
