@@ -10,6 +10,7 @@ import { registerServiceWorker, subscribeToPush } from './services/pushNotificat
 import { isApkOrStandalone } from './router';
 import { NotificationWebSocket, setGlobalNotificationSocket } from './ws/notificationSocket';
 import { applyPresenceChange, applyPresenceSync, resetLivePresence } from './utils/livePresence';
+import TatyAgentFloatingWidget from './components/agent/TatyAgentFloatingWidget.vue';
 
 const authStore = useAuthStore();
 const themeStore = useThemeStore();
@@ -206,6 +207,8 @@ onUnmounted(() => {
 
 <template>
   <router-view />
+  <!-- Staff-only (Teacher Tatiana & Programmer) floating Hostinger-style Taty's Agent pop-up widget -->
+  <TatyAgentFloatingWidget />
   <!-- Global persistent upload indicator so tutorial video upload continues smoothly even after leaving Config or logging out -->
   <div
     v-if="setupVideoUpload.isUploading.value"

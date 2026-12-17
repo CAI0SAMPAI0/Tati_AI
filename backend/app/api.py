@@ -210,6 +210,7 @@ from apps.chat.api.simulations import simulation_router
 from apps.payments.api import payments_router
 from apps.notifications.api import notifications_router
 from apps.dashboard.api import dashboard_router
+from apps.dashboard.api.agent_api import agent_router
 
 api.add_router("/auth", auth_router)
 api.add_router("/profile", profile_router)
@@ -225,6 +226,7 @@ api.add_router("/simulation", simulation_router)
 api.add_router("/payments", payments_router)
 api.add_router("/notifications", notifications_router)
 api.add_router("/dashboard", dashboard_router)
+api.add_router("/agent", agent_router)
 api.add_router("/flashcard-assets", flashcard_assets_router)
 api.add_router("/admin/premium", admin_premium_router)
 api.add_router("/cefr/admin", cefr_admin_router)

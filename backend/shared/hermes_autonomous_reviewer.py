@@ -631,6 +631,44 @@ class HermesAutonomousCEFRReviewer:
                 )
             except Exception:
                 pass
+            try:
+                from apps.authentication.models import User
+                from apps.notifications.models import Notification
+                from apps.notifications.realtime.websocket import notify_user
+
+                body_parts = []
+                if summary["flashcards_fixed"]:
+                    body_parts.append(f"{summary['flashcards_fixed']} flashcard(s) melhorado(s)")
+                if summary["flashcard_images_queued"]:
+                    body_parts.append(f"{summary['flashcard_images_queued']} imagem(ns) enviada(s) para geração")
+                if summary["simulations_fixed"]:
+                    body_parts.append(f"{summary['simulations_fixed']} simulação(ões) ajustada(s)")
+                notif_body = (
+                    "Taty's Agent revisou CEFR Materials automaticamente: "
+                    + ", ".join(body_parts)
+                    + ". Edições manuais foram preservadas — abra CEFR Materials para verificar."
+                )
+                for staff in User.objects.filter(role__in=["professor", "teacher", "programador", "admin"]).only("username")[:10]:
+                    notif = Notification.objects.create(
+                        username=staff.username,
+                        category="agent",
+                        title="Taty's Agent aprimorou CEFR Materials",
+                        body=notif_body,
+                    )
+                    notify_user(
+                        staff.username,
+                        "in_app_notification",
+                        {
+                            "id": str(notif.id),
+                            "title": notif.title,
+                            "body": notif.body,
+                            "category": "agent",
+                            "url": "/dashboard?tab=cefr",
+                            "created_at": summary["timestamp"],
+                        },
+                    )
+            except Exception as notif_exc:
+                logger.debug(f"[Hermes Auto-Review] Staff notification skipped: {notif_exc}")
 
         logger.info(
             "[Hermes Auto-Review] Completed (%s): fc_checked=%d fc_fixed=%d fc_manual_skipped=%d "
@@ -645,3 +683,45 @@ class HermesAutonomousCEFRReviewer:
             summary["simulations_skipped_manual"],
         )
         return summary
+
+    @classmethod
+    def is_proactive_enabled_globally(cls) -> bool:
+        """Checks whether staff enabled 24h proactive CEFR orchestration (defaults to True)."""
+        try:
+            from django.contrib.auth import get_user_model
+            from shared.integrations_service import StaffIntegrationsService
+
+            User = get_user_model()
+            staff_users = list(
+                User.objects.filter(role__in=["professor", "teacher", "programador", "admin"]).only("profile")[:10]
+            )
+            if not staff_users:
+                return True
+            flags = []
+            for st in staff_users:
+                prof = st.profile if isinstance(st.profile, dict) else {}
+                store = prof.get(StaffIntegrationsService.PROFILE_KEY)
+                if isinstance(store, dict):
+                    ta = ((store.get("hermes") or {}).get("trail_agent") or {})
+                    if isinstance(ta, dict) and "proactive_cefr_review_enabled" in ta:
+                        flags.append(bool(ta["proactive_cefr_review_enabled"]))
+            return any(flags) if flags else True
+        except Exception:
+            return True
+
+    @classmethod
+    def get_status_summary(cls, limit: int = 8) -> Dict[str, Any]:
+        """Returns live 24h autonomous CEFR reviewer governance & run history for Taty's Agent UI."""
+        state = _load_governance_state()
+        runs = list(reversed((state.get("review_runs") or [])[-limit:]))
+        manual_edits = state.get("manual_edits") or {}
+        reviewed_items = state.get("reviewed_items") or {}
+        return {
+            "ok": True,
+            "enabled": cls.is_proactive_enabled_globally(),
+            "schedule_label": "Automático 24h (a cada 30 min + pós-geração CEFR)",
+            "protected_manual_edits_count": len(manual_edits),
+            "reviewed_items_count": len(reviewed_items),
+            "last_run_at": runs[0].get("timestamp") if runs else None,
+            "recent_runs": runs,
+        }

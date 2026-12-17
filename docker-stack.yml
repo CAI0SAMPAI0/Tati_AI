@@ -286,9 +286,13 @@ services:
       COLAB_CEFR_GPU: "${COLAB_CEFR_GPU:-T4}"
       COLAB_JOB_TIMEOUT_SEC: "${COLAB_JOB_TIMEOUT_SEC:-600}"
       COLAB_CEFR_TIMEOUT_SEC: "${COLAB_CEFR_TIMEOUT_SEC:-900}"
+      HERMES_API_URL: "${HERMES_API_URL:-}"
+      HERMES_API_KEY: "${HERMES_API_KEY:-}"
+      HERMES_HOME_DIR: "${HERMES_HOME_DIR:-/hermes_home}"
     volumes:
       - tati_ai_media_data:/app/media
       - tati_ai_colab_auth:/root/.config/colab-cli
+      - /home/deploy/.hermes:/hermes_home
     healthcheck:
       disable: true
     networks:

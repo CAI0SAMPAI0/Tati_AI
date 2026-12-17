@@ -259,11 +259,55 @@ class HermesExtendedToolExecutor:
         if act in ("tati_create_rag_material", "create_rag_material", "tati_add_rag_note"):
             return cls._create_rag_material(user, action_obj)
 
-        # 5. Learning Trails, Exams, Feedbacks, Bugs, Notifications, Prompts & Student Notes
+        # 5. Learning Trails, Monthly Evaluations, Monthly Report, Exams, Feedbacks, Bugs, Notifications, Prompts & Student Notes
         if act in ("tati_get_student_trail", "get_student_trail"):
             return cls._get_student_trail(action_obj)
         if act in ("tati_toggle_student_trail_lock", "toggle_student_trail_lock", "tati_unlock_student_trail"):
             return cls._toggle_student_trail_lock(user, action_obj)
+        if act in ("tati_get_next_trail_activity", "get_next_trail_activity", "next_trail_activity"):
+            from shared.trail_agent_service import TrailAgentService
+
+            return TrailAgentService.get_next_trail_activity(
+                str(action_obj.get("username") or action_obj.get("student") or "")
+            )
+        if act in ("tati_list_inactive_students", "list_inactive_students", "inactive_students"):
+            from shared.trail_agent_service import TrailAgentService
+
+            return TrailAgentService.list_inactive_students(
+                days=int(action_obj.get("days") or action_obj.get("inactivity_days") or 5),
+                levels=_normalize_level_filters(action_obj.get("levels"), action_obj.get("level")) or None,
+            )
+        if act in ("tati_record_monthly_evaluation", "record_monthly_evaluation", "create_monthly_evaluation"):
+            from shared.trail_agent_service import TrailAgentService
+
+            return TrailAgentService.record_monthly_evaluation(
+                teacher_user=user,
+                username=str(action_obj.get("username") or action_obj.get("student") or ""),
+                month=action_obj.get("month"),
+                score=action_obj.get("score"),
+                summary=str(action_obj.get("summary") or ""),
+                strengths=action_obj.get("strengths") if isinstance(action_obj.get("strengths"), list) else None,
+                blockers=action_obj.get("blockers") if isinstance(action_obj.get("blockers"), list) else None,
+                friendly_feedback=str(action_obj.get("friendly_feedback") or action_obj.get("feedback") or ""),
+                recommend_level_review=bool(action_obj.get("recommend_level_review", False)),
+                recommended_target_level=action_obj.get("recommended_target_level"),
+                adjust_trail_steps=action_obj.get("adjust_trail_steps") if isinstance(action_obj.get("adjust_trail_steps"), list) else None,
+            )
+        if act in ("tati_list_monthly_evaluations", "list_monthly_evaluations"):
+            from shared.trail_agent_service import TrailAgentService
+
+            return TrailAgentService.list_monthly_evaluations(
+                username=action_obj.get("username") or action_obj.get("student"),
+                month=action_obj.get("month"),
+            )
+        if act in ("tati_generate_monthly_teacher_report", "generate_monthly_teacher_report", "monthly_teacher_report"):
+            from shared.trail_agent_service import TrailAgentService
+
+            return TrailAgentService.generate_monthly_teacher_report(
+                month=action_obj.get("month"),
+                levels=_normalize_level_filters(action_obj.get("levels"), action_obj.get("level")) or None,
+                inactivity_days=int(action_obj.get("inactivity_days") or action_obj.get("days") or 5),
+            )
         if act in ("tati_list_feedbacks", "list_feedbacks"):
             return cls._list_feedbacks(action_obj)
         if act in ("tati_reply_feedback", "reply_feedback"):

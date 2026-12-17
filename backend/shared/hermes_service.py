@@ -666,18 +666,22 @@ class HermesAgentService:
         owner_name = cfg.get("account", {}).get("name") or user.username
         owner_role = cfg.get("account", {}).get("role") or ("programador" if getattr(user, "is_programmer", False) else "professor")
         persona = str(hermes_cfg.get("persona_instructions") or "").strip()
+        from shared.trail_agent_service import TrailAgentService
+
+        trail_agent_cfg = hermes_cfg.get("trail_agent") if isinstance(hermes_cfg.get("trail_agent"), dict) else {}
+        trail_agent_block = TrailAgentService.build_trail_agent_prompt_block(trail_agent_cfg)
 
         parts = [
-            f"You are Hermes Agent — the full-access executive AI copilot inside the Tati_AI Dashboard assisting {owner_name} "
+            f"You are Hermes Agent — operating as {trail_agent_cfg.get('agent_name') or 'Taty\'s Agent'} inside Tati_AI assisting {owner_name} "
             f"(role={owner_role}, profile={cls._resolve_profile_name(user)}, provider={hermes_cfg.get('provider')}, "
             f"model={hermes_cfg.get('model')}, channel={hermes_cfg.get('channel')}, context_mode={'large' if large_ctx else 'compact'}).",
-            "YOUR MISSION: Execute EVERYTHING Teacher Tatiana (professor) or Programmer (programador) asks across the entire Tati_AI platform: "
-            "listing & filtering activities by category/topic/CEFR level, analyzing individual student or global class performance in depth, "
-            "creating/editing/publishing flashcards (with Colab GPU SDXL images), simulations, games, news, podcasts, learning trails, RAG materials, "
-            "exams, AI prompts, student notes/goals, answering feedbacks, triaging bug reports, sending student notifications, managing Hermes skills/MCPs, "
-            "and delegating external real-world/browser automation tasks to Instinct when connected.",
+            trail_agent_block,
+            "YOUR PLATFORM ACCESS: You can inspect and filter activities by topic/CEFR level, audit and improve AI-generated CEFR Materials "
+            "(while strictly preserving manual human edits), prepare Exam questions for Teacher Tatiana's verification and release, "
+            "give real-time suggestions for Learning Trails (managed manually by Tatiana), detect inactive students, "
+            "run 360-degree student performance diagnostics, generate Teacher Tatiana's monthly report, search ALL Google Drive & RAG materials via `tati_search_rag`, and read authorized Notion pages.",
             "CRITICAL AUTHORIZATION & TOOL FORMAT FACT: You are ALREADY FULLY CONNECTED and AUTHORIZED to Tati_AI! "
-            "For Tati_AI, Notion, Skills, and Instinct actions inside Dashboard Chat, emit one or more plain-text "
+            "For Tati_AI, Notion, and Skill actions inside Dashboard Chat, emit one or more plain-text "
             "[TATI_ACTION]{...}[/TATI_ACTION] blocks directly in your reply and Tati_AI executes them immediately and feeds results back to you "
             "(up to 5 multi-step hops per request!). NEVER ask the user to authorize Tati_AI or run `manage_connections`.",
             notion_context,
@@ -792,8 +796,9 @@ class HermesAgentService:
             '  * Flashcards: tati_list_flashcard_decks(level,search) | tati_get_flashcard_deck(deck_id,title) | tati_create_flashcard_deck(title,levels,description,is_published,generate_images,cards) | tati_update_flashcard_deck(deck_id,title,new_title,levels,is_published,card_updates,cards,regenerate_images,overwrite_images) | tati_regenerate_deck_images(deck_id,title,overwrite) | tati_delete_flashcard_deck(deck_id,title)\n'
             '  * Simulations: tati_create_simulation(name,description,levels,system_prompt,initial_message,emoji,is_published) | tati_update_simulation(id,title,new_title,description,levels,is_published) | tati_delete_simulation(id,title)\n'
             '  * Games / News / Podcasts / Publish: tati_create_game(title,wordwall_url,description,levels,is_published) | tati_update_game(...) | tati_delete_game(...) | tati_create_news(title,url,description,levels,is_published) | tati_update_news(...) | tati_delete_news(...) | tati_create_podcast(title,url,level,description,category) | tati_publish_material(type,id,title,is_published)\n'
-            "- **Learning Trails, Exams, RAG, Feedbacks, Bugs, Notifications & AI Prompts**:\n"
-            '  * Learning Trails: tati_propose_learning_trail(username,levels,title,teacher_notes,is_unlocked_for_student,phases) | tati_get_student_trail(username) | tati_toggle_student_trail_lock(username,is_unlocked_for_student)\n'
+            "- **Learning Trails, Monthly Evaluations, Monthly Report, Exams, RAG, Feedbacks, Bugs, Notifications & AI Prompts**:\n"
+            '  * Learning Trails & Guidance: tati_get_next_trail_activity(username) | tati_propose_learning_trail(username,levels,title,teacher_notes,is_unlocked_for_student,phases) | tati_get_student_trail(username) | tati_toggle_student_trail_lock(username,is_unlocked_for_student)\n'
+            '  * Inactive Students & Monthly Evaluations/Report: tati_list_inactive_students(days,levels) | tati_record_monthly_evaluation(username,month,score,summary,strengths,blockers,friendly_feedback,recommend_level_review,recommended_target_level,adjust_trail_steps) | tati_list_monthly_evaluations(username,month) | tati_generate_monthly_teacher_report(month,levels,inactivity_days)\n'
             '  * Exams: tati_list_exams(username,level,status) | tati_generate_student_exam(username)\n'
             '  * RAG Knowledge Base: tati_search_rag(query,top_k) | tati_create_rag_material(title,content,level,notes)\n'
             '  * Feedbacks & Bugs: tati_list_feedbacks(level,area,student,status) | tati_reply_feedback(feedback_id,reply,status) | tati_list_bug_reports(status) | tati_update_bug_report(bug_id,status)\n'
@@ -1467,9 +1472,13 @@ class HermesAgentService:
             # once the profile directory exists, otherwise /p/<profile>/* rejects with HTTP 401!
             updates["API_SERVER_KEY"] = gateway_api_key
             updates["HERMES_API_KEY"] = gateway_api_key
-        tati_api_url = (os.getenv("API_URL") or "").strip().rstrip("/")
+        tati_api_url = (os.getenv("TATI_INTERNAL_API_URL") or "").strip().rstrip("/")
         if not tati_api_url:
-            tati_api_url = "http://backend:8000"
+            hermes_url_env = (os.getenv("HERMES_API_URL") or "").strip().lower()
+            if "://hermes:" in hermes_url_env or "://localhost:" in hermes_url_env or "://127.0.0.1:" in hermes_url_env:
+                tati_api_url = "http://backend:8000"
+            else:
+                tati_api_url = (os.getenv("API_URL") or "").strip().rstrip("/") or "http://backend:8000"
         updates["TATI_API_URL"] = tati_api_url
         updates["TATI_PROFILE"] = profile
 
@@ -1621,11 +1630,77 @@ class HermesAgentService:
 
                 with open(cfg_yaml_path, "w", encoding="utf-8", newline="\n") as f:
                     yaml.safe_dump(yaml_doc, f, sort_keys=False, allow_unicode=True)
+
+                # When running a single shared gateway (no dedicated profile gateway.pid),
+                # mirror model/provider/MCP and provider API key into root hermes_home so
+                # /v1/chat/completions immediately uses the synced provider & key instead of stock defaults!
+                if not os.path.exists(os.path.join(profile_dir, "gateway.pid")):
+                    root_cfg_path = os.path.join(hermes_home, "config.yaml")
+                    root_doc: Dict[str, Any] = {}
+                    if os.path.exists(root_cfg_path):
+                        try:
+                            with open(root_cfg_path, "r", encoding="utf-8") as rf:
+                                loaded = yaml.safe_load(rf)
+                            if isinstance(loaded, dict):
+                                root_doc = loaded
+                        except Exception:
+                            root_doc = {}
+                    root_model = dict(root_doc.get("model") or {}) if isinstance(root_doc.get("model"), dict) else {}
+                    root_model["provider"] = str(eff_provider)
+                    root_model["default"] = str(eff_model)
+                    if eff_provider == "custom" and hermes_cfg.get("custom_base_url"):
+                        root_model["base_url"] = str(hermes_cfg["custom_base_url"]).strip()
+                    else:
+                        root_model.pop("base_url", None)
+                    root_doc["model"] = root_model
+                    if mcp_servers_map:
+                        existing_mcp = dict(root_doc.get("mcp_servers") or {}) if isinstance(root_doc.get("mcp_servers"), dict) else {}
+                        existing_mcp.update(mcp_servers_map)
+                        root_doc["mcp_servers"] = existing_mcp
+                    with open(root_cfg_path, "w", encoding="utf-8", newline="\n") as rf:
+                        yaml.safe_dump(root_doc, rf, sort_keys=False, allow_unicode=True)
+
+                    root_env_path = os.path.join(hermes_home, ".env")
+                    root_env_updates: Dict[str, str] = {}
+                    if ai_key:
+                        root_env_updates[provider_info["env_var"]] = ai_key
+                        if provider_id == "gemini":
+                            root_env_updates["GOOGLE_API_KEY"] = ai_key
+                        if provider_id == "custom" and hermes_cfg.get("custom_base_url"):
+                            root_env_updates["OPENAI_BASE_URL"] = str(hermes_cfg["custom_base_url"]).strip()
+                    if root_env_updates:
+                        r_lines: List[str] = []
+                        if os.path.exists(root_env_path):
+                            try:
+                                with open(root_env_path, "r", encoding="utf-8") as ref:
+                                    r_lines = ref.read().splitlines()
+                            except Exception:
+                                r_lines = []
+                        r_out: List[str] = []
+                        r_seen: set[str] = set()
+                        for rline in r_lines:
+                            rm = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", rline)
+                            if rm and rm.group(1) in root_env_updates:
+                                rk = rm.group(1)
+                                clean_v = str(root_env_updates[rk]).replace("\r", "").replace("\n", "").replace("\x00", "")
+                                r_out.append(f"{rk}={clean_v}")
+                                r_seen.add(rk)
+                            else:
+                                r_out.append(rline)
+                        for rk, rv in root_env_updates.items():
+                            if rk not in r_seen:
+                                clean_v = str(rv).replace("\r", "").replace("\n", "").replace("\x00", "")
+                                r_out.append(f"{rk}={clean_v}")
+                        with open(root_env_path, "w", encoding="utf-8", newline="\n") as ref:
+                            ref.write("\n".join(r_out) + "\n")
             except Exception as cfg_err:
                 logger.debug(f"[Hermes] Profile config.yaml write skipped for '{profile}': {cfg_err}")
 
         notion_block, _ = cls._build_compact_notion_context(user, notion_cfg, large_context=True)
         persona = str(hermes_cfg.get("persona_instructions") or "").strip()
+        from shared.trail_agent_service import TrailAgentService
+
+        trail_agent_block = TrailAgentService.build_trail_agent_prompt_block(hermes_cfg.get("trail_agent"))
         context_md = (
             f"# Tati_AI Workspace Context ({profile})\n"
             f"Synced at: {now_iso}\n"
@@ -1633,9 +1708,12 @@ class HermesAgentService:
             f"Preferred AI Model: {model_id}\n"
             f"Preferred Channel: {channel}\n"
             f"Context Mode: {hermes_cfg.get('context_mode', 'large')}\n"
-            f"Tati_AI MCP Endpoint: {tati_api_url}/dashboard/config/hermes/mcp\n\n"
-            f"## Instructions\n"
-            f"{persona or 'You assist Teacher Tatiana and Programmer with all Tati_AI activities, student analytics, English lesson creation, Notion organization, MCP tools, and Instinct delegation.'}\n\n"
+            f"Tati_AI MCP Endpoint: {tati_api_url}/dashboard/config/hermes/mcp\n"
+            f"Tati_AI Agent REST API Base: {tati_api_url}/agent\n\n"
+            f"## Taty's Agent — Configuração Ativa\n"
+            f"{trail_agent_block}\n\n"
+            f"## Additional Staff Instructions\n"
+            f"{persona or 'Siga sempre a identidade e limites do Taty\'s Agent acima.'}\n\n"
             f"## Notion Integration\n"
             f"{notion_block}\n"
         )
@@ -1684,6 +1762,19 @@ class HermesAgentService:
                 "    main()\n"
             )
             builtin_skills: Dict[str, str] = {
+                "tati-trail-agent": (
+                    "---\n"
+                    "name: tati-trail-agent\n"
+                    "description: Taty's Agent (Taty's English Class) — orquestra e melhora flashcards/simulações CEFR 24h preservando edições manuais, prepara Exams para verificação da Taty, dá sugestões em tempo real para Learning Trails manuais e gera relatório mensal.\n"
+                    "---\n\n"
+                    f"{trail_agent_block}\n\n"
+                    "## Dedicated Tools (MCP / Bridge / REST /agent/*)\n"
+                    "- `tati_get_next_trail_activity(username)` — próxima etapa da trilha + atividades reais do app\n"
+                    "- `tati_list_inactive_students(days, levels)` — alunos sumidos com rascunho acolhedor\n"
+                    "- `tati_record_monthly_evaluation(username, ...)` — registra avaliação mensal + feedback + ajuste de trilha (NUNCA muda o nível CEFR)\n"
+                    "- `tati_list_monthly_evaluations(username, month)` — consulta histórico de avaliações mensais\n"
+                    "- `tati_generate_monthly_teacher_report(month, levels, inactivity_days)` — relatório mensal pra Taty (quem avançou, quem travou e em quê, quem sumiu)\n"
+                ),
                 "tati-ai": (
                     "---\n"
                     "name: tati-ai\n"
@@ -1841,6 +1932,18 @@ class HermesAgentService:
                 json.dump(instinct_manifest, imf, ensure_ascii=False, indent=2)
         except Exception as bridge_err:
             logger.debug(f"[Hermes] Tati_AI bridge skill install skipped: {bridge_err}")
+
+        # Reset active session pointer when provider/model changes so Hermes doesn't stay pinned to a stale session model
+        try:
+            raw_store = StaffIntegrationsService._get_raw_store(user)
+            prev_pair = str(raw_store.get("hermes_last_synced_model_key") or "")
+            cur_pair = f"{provider_id}:{model_id}"
+            if prev_pair and prev_pair != cur_pair:
+                raw_store.pop("hermes_active_session_id", None)
+            raw_store["hermes_last_synced_model_key"] = cur_pair
+            StaffIntegrationsService._save_raw_store(user, raw_store)
+        except Exception:
+            pass
 
         StaffIntegrationsService.mark_hermes_synced(user, now_iso)
 
@@ -2977,3 +3080,273 @@ class HermesAgentService:
                 "history": updated_history,
                 "timestamp": now_iso,
             }
+
+    # ------------------------------------------------------------------
+    # BACKGROUND EXECUTION & REALTIME COMPLETION NOTIFICATIONS
+    # ------------------------------------------------------------------
+
+    _JOBS_CACHE_PREFIX = "tati:hermes:bg_jobs:v1:"
+    _JOBS_TTL_SECONDS = 86400 * 7
+
+    @classmethod
+    def _jobs_cache_key(cls, username: str) -> str:
+        return f"{cls._JOBS_CACHE_PREFIX}{str(username or '').strip().lower()}"
+
+    @classmethod
+    def _load_jobs_list(cls, user) -> List[Dict[str, Any]]:
+        from django.core.cache import cache
+
+        uname = str(getattr(user, "username", "") or "").strip().lower()
+        if not uname:
+            return []
+        try:
+            cached = cache.get(cls._jobs_cache_key(uname))
+            if isinstance(cached, list):
+                return list(cached)
+        except Exception:
+            pass
+        prof = getattr(user, "profile", None)
+        if isinstance(prof, dict):
+            store = prof.get("staff_integrations")
+            if isinstance(store, dict) and isinstance(store.get("hermes_bg_jobs"), list):
+                return list(store["hermes_bg_jobs"])
+        return []
+
+    @classmethod
+    def _save_jobs_list(cls, user, jobs: List[Dict[str, Any]]) -> None:
+        from django.core.cache import cache
+        from shared.integrations_service import StaffIntegrationsService
+
+        uname = str(getattr(user, "username", "") or "").strip().lower()
+        capped = jobs[:20]
+        if uname:
+            try:
+                cache.set(cls._jobs_cache_key(uname), capped, timeout=cls._JOBS_TTL_SECONDS)
+            except Exception:
+                pass
+        try:
+            # Mirror compact metadata in staff_integrations so history survives Redis restarts
+            store = StaffIntegrationsService._get_raw_store(user)
+            compact = []
+            for j in capped[:15]:
+                compact.append(
+                    {
+                        "job_id": j.get("job_id"),
+                        "status": j.get("status"),
+                        "prompt": str(j.get("prompt") or "")[:300],
+                        "reply_preview": str(j.get("reply_preview") or "")[:400],
+                        "reply": str(j.get("reply") or "")[:3500],
+                        "actions": (j.get("actions") or [])[:6],
+                        "dashboard_url": j.get("dashboard_url") or "/dashboard?tab=agent",
+                        "dashboard_label": j.get("dashboard_label") or "Verificar resultado",
+                        "session_id": j.get("session_id"),
+                        "source": j.get("source") or "floating_widget",
+                        "created_at": j.get("created_at"),
+                        "finished_at": j.get("finished_at"),
+                        "error": j.get("error"),
+                    }
+                )
+            store["hermes_bg_jobs"] = compact
+            StaffIntegrationsService._save_raw_store(user, store)
+        except Exception as exc:
+            logger.debug(f"[Hermes BG] Profile mirror skipped: {exc}")
+
+    @classmethod
+    def list_background_jobs(cls, user, limit: int = 15) -> List[Dict[str, Any]]:
+        return cls._load_jobs_list(user)[: max(1, min(int(limit or 15), 20))]
+
+    @classmethod
+    def get_background_job(cls, user, job_id: str) -> Optional[Dict[str, Any]]:
+        jid = str(job_id or "").strip()
+        if not jid:
+            return None
+        for job in cls._load_jobs_list(user):
+            if str(job.get("job_id") or "") == jid:
+                return job
+        return None
+
+    @classmethod
+    def enqueue_background_chat(
+        cls,
+        user,
+        message: str,
+        *,
+        session_id: Optional[str] = None,
+        source: str = "floating_widget",
+        run_sync_for_tests: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Accepts a command/prompt from Taty's Agent floating pop-up or Dashboard, immediately
+        registers a tracked background job, executes it asynchronously in a daemon worker,
+        and notifies the staff user in real time (DB Notification + SSE/WebSocket push) when done.
+        """
+        import threading
+        import uuid
+        from django.contrib.auth import get_user_model
+        from django.db import close_old_connections
+
+        clean_msg = (message or "").strip()
+        if not clean_msg:
+            raise ValueError("Digite uma mensagem para o Taty's Agent.")
+
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        username = str(getattr(user, "username", "") or "")
+        job_record: Dict[str, Any] = {
+            "job_id": job_id,
+            "status": "running",
+            "prompt": clean_msg[:1000],
+            "reply_preview": "",
+            "reply": "",
+            "actions": [],
+            "dashboard_url": "/dashboard?tab=agent",
+            "dashboard_label": "Abrir Taty's Agent",
+            "session_id": session_id,
+            "source": str(source or "floating_widget")[:40],
+            "created_at": now_iso,
+            "finished_at": None,
+            "error": None,
+        }
+
+        jobs = cls._load_jobs_list(user)
+        jobs.insert(0, job_record)
+        cls._save_jobs_list(user, jobs)
+
+        def _worker():
+            close_old_connections()
+            User = get_user_model()
+            fresh_user = User.objects.filter(username=username).first() or user
+            finished_iso = datetime.now(timezone.utc).isoformat()
+            final_status = "completed"
+            reply_text = ""
+            actions: List[Dict[str, Any]] = []
+            err_msg: Optional[str] = None
+            dash_url = "/dashboard?tab=agent"
+            dash_label = "Abrir Taty's Agent"
+            eff_session_id = session_id
+
+            try:
+                res = cls.send_chat_message(fresh_user, clean_msg, session_id=session_id)
+                reply_text = str(res.get("reply") or "").strip()
+                actions = list(res.get("actions") or [])
+                eff_session_id = res.get("active_session_id") or session_id
+                if not res.get("ok"):
+                    final_status = "failed"
+                    err_msg = reply_text or "Não foi possível concluir a tarefa."
+                for act in actions:
+                    if isinstance(act, dict) and act.get("dashboard_url"):
+                        dash_url = str(act["dashboard_url"])
+                        dash_label = str(act.get("dashboard_label") or "Verificar resultado")
+                        break
+            except Exception as exc:
+                final_status = "failed"
+                err_msg = str(exc)
+                reply_text = f"Erro ao executar tarefa em segundo plano: {exc}"
+            finally:
+                finished_iso = datetime.now(timezone.utc).isoformat()
+
+            preview_src = re.sub(r"\s+", " ", reply_text or err_msg or "").strip()
+            reply_preview = (preview_src[:220] + "...") if len(preview_src) > 220 else preview_src
+
+            # Update job state in cache + profile
+            fresh_user = User.objects.filter(username=username).first() or fresh_user
+            cur_jobs = cls._load_jobs_list(fresh_user)
+            updated_entry = {
+                **job_record,
+                "status": final_status,
+                "reply": reply_text,
+                "reply_preview": reply_preview,
+                "actions": actions,
+                "dashboard_url": dash_url,
+                "dashboard_label": dash_label,
+                "session_id": eff_session_id,
+                "finished_at": finished_iso,
+                "error": err_msg,
+            }
+            replaced = False
+            for idx, item in enumerate(cur_jobs):
+                if str(item.get("job_id") or "") == job_id:
+                    cur_jobs[idx] = updated_entry
+                    replaced = True
+                    break
+            if not replaced:
+                cur_jobs.insert(0, updated_entry)
+            cls._save_jobs_list(fresh_user, cur_jobs)
+
+            # Persist in-app notification & push real-time SSE/WebSocket events to Tatiana / Programmer
+            notif_title = (
+                "Taty's Agent concluiu sua tarefa"
+                if final_status == "completed"
+                else "Taty's Agent encontrou um aviso"
+            )
+            prompt_short = (clean_msg[:80] + "...") if len(clean_msg) > 80 else clean_msg
+            notif_body = (
+                f"Pedido: \"{prompt_short}\"\n{reply_preview}"
+                if reply_preview
+                else f"Pedido \"{prompt_short}\" finalizado — clique para verificar."
+            )
+            notif_id = None
+            try:
+                from apps.notifications.models import Notification
+
+                notif = Notification.objects.create(
+                    username=fresh_user.username,
+                    category="agent",
+                    title=notif_title,
+                    body=notif_body[:1000],
+                )
+                notif_id = str(notif.id)
+            except Exception as notif_err:
+                logger.debug(f"[Hermes BG] DB Notification skipped: {notif_err}")
+
+            try:
+                from apps.notifications.realtime.websocket import notify_user
+
+                notify_user(
+                    fresh_user.username,
+                    "in_app_notification",
+                    {
+                        "id": notif_id or job_id,
+                        "title": notif_title,
+                        "body": notif_body[:400],
+                        "category": "agent",
+                        "url": dash_url,
+                        "created_at": finished_iso,
+                    },
+                )
+                notify_user(
+                    fresh_user.username,
+                    "hermes_job_completed",
+                    {
+                        "job_id": job_id,
+                        "status": final_status,
+                        "prompt": clean_msg[:300],
+                        "reply": reply_text,
+                        "reply_preview": reply_preview,
+                        "actions": actions,
+                        "dashboard_url": dash_url,
+                        "dashboard_label": dash_label,
+                        "session_id": eff_session_id,
+                        "finished_at": finished_iso,
+                        "error": err_msg,
+                    },
+                )
+            except Exception as ws_err:
+                logger.debug(f"[Hermes BG] Realtime notify skipped: {ws_err}")
+            finally:
+                close_old_connections()
+
+        if run_sync_for_tests:
+            _worker()
+            final_job = cls.get_background_job(user, job_id) or job_record
+            return {"ok": True, "job": final_job, "job_id": job_id, "status": final_job.get("status")}
+
+        t = threading.Thread(target=_worker, name=f"hermes-bg-{job_id}", daemon=True)
+        t.start()
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "status": "running",
+            "job": job_record,
+            "message": "Tarefa enviada para segundo plano! Pode continuar usando o sistema que eu te aviso assim que terminar.",
+        }

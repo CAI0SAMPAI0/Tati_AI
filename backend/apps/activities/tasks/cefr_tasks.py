@@ -427,12 +427,15 @@ def hermes_autonomous_cefr_review_task(
     max_simulations: int = 5,
 ):
     """
-    Revisor autônomo do Hermes Agent para CEFR Materials gerados nos agendamentos.
+    Revisor autônomo do Taty's Agent (Hermes) para CEFR Materials gerados nos agendamentos.
     Audita qualidade pedagógica (alinhamento CEFR, inglês natural, distratores, imagens),
     corrige problemas automaticamente e NUNCA sobrescreve edições manuais de professores/programadores.
     """
     try:
         from shared.hermes_autonomous_reviewer import HermesAutonomousCEFRReviewer
+
+        if trigger == "periodic" and not HermesAutonomousCEFRReviewer.is_proactive_enabled_globally():
+            return {"success": True, "skipped": True, "reason": "proactive_cefr_review_disabled"}
 
         return HermesAutonomousCEFRReviewer.review_recent_cefr_materials(
             trigger=trigger,

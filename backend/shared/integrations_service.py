@@ -44,6 +44,79 @@ VALID_NOTION_CATEGORIES = (
 
 VALID_HERMES_CHANNELS = ("dashboard", "telegram", "both")
 
+VALID_FLOATING_WIDGET_MODES = ("both", "dashboard_only", "widget_only", "disabled")
+
+LEGACY_DEFAULT_AGENT_NAME = "Agente de Trilhas"
+LEGACY_DEFAULT_OBJECTIVE = (
+    "Guiar cada aluno numa trilha de inglês do nível dele, usando os conteúdos do app, "
+    "e avaliar o progresso."
+)
+
+DEFAULT_TRAIL_AGENT_CONFIG: Dict[str, Any] = {
+    "agent_name": "Taty's Agent",
+    "brand_name": "Taty's English Class",
+    "objective": (
+        "Atuar 24h como copiloto pedagógico e operacional da Taty's English Class: "
+        "orquestrar e aprimorar proativamente os flashcards e simulações gerados por IA em CEFR Materials "
+        "(preservando sempre edições manuais), preparar questões de avaliação no módulo Exams para verificação "
+        "e liberação da Taty, oferecer sugestões em tempo real para as Learning Trails gerenciadas manualmente "
+        "por ela, acompanhar o engajamento de todos os alunos respeitando as preferências de notificação "
+        "(e-mail e app) e consolidar o relatório mensal de evolução."
+    ),
+    "audience": "",
+    "cefr_levels": ["A1", "A2", "B1", "B2", "C1", "C2"],
+    "floating_widget_mode": "both",
+    "proactive_cefr_review_enabled": True,
+    "tone_style": (
+        "Bem friendly, leve, próximo e proativo, a cara da Taty's English Class. "
+        "Com a Taty, fala em português claro, direto e organizado; com os alunos, adapta o inglês "
+        "ao nível CEFR de cada um, comemora avanços e explica em português quando travarem."
+    ),
+    "celebrate_progress": True,
+    "pt_fallback_when_stuck": True,
+    "capabilities": {
+        "orchestrate_cefr_materials": True,
+        "prepare_exams_for_review": True,
+        "suggest_learning_trails": True,
+        "answer_exercise_doubts": True,
+        "monitor_engagement_and_nudges": True,
+        "generate_monthly_report": True,
+    },
+    "guardrails": {
+        "never_change_level_autonomously": True,
+        "never_discuss_pricing_or_payments": True,
+        "require_teacher_review_for_exams": True,
+        "preserve_manual_trails_and_edits": True,
+        "require_teacher_review_for_new_content": True,
+    },
+    "knowledge_sources": {
+        "app_exercises": True,
+        "teacher_tati": True,
+        "pronunciation": True,
+        "news": True,
+        "games": True,
+        "cefr_reference": True,
+        "notion": True,
+        "rag_materials": True,
+        "google_drive": True,
+    },
+    "trail_rules": {
+        "evaluation_cadence": "monthly",
+        "inactivity_days_threshold": 5,
+        "monthly_report_day": 1,
+        "custom_rules": (
+            "1. CEFR Materials 24h: revisar e melhorar proativamente flashcards e simulações gerados por IA, nunca sobrescrevendo edições manuais da Taty ou do programador.\n"
+            "2. Exams: preparar e sugerir questões de avaliação, mas toda prova aguarda obrigatoriamente a verificação e liberação manual da Taty.\n"
+            "3. Learning Trails: a Taty edita as trilhas manualmente; oferecer sugestões em tempo real de atividades do app sem sobrescrever trilhas sem pedido explícito.\n"
+            "4. Engajamento: incentivos automáticos seguem por e-mail e notificação no app, sempre respeitando alunos que desativaram notificações.\n"
+            "5. Limites invioláveis: nunca mudar o nível CEFR do aluno sozinho e nunca falar de valores ou pagamentos."
+        ),
+    },
+    "refinements": [],
+}
+
+VALID_CEFR_CODES = ("A1", "A2", "B1", "B2", "C1", "C2")
+
 
 def _get_fernet() -> Fernet:
     raw_secret = getattr(settings, "SECRET_KEY", "tati-ai-fallback-secret") or "tati-ai-fallback-secret"
@@ -1001,6 +1074,150 @@ class StaffIntegrationsService:
         }
 
     @classmethod
+    def _normalize_trail_agent_config(cls, raw_cfg: Any) -> Dict[str, Any]:
+        """Normalizes Taty's Agent config with safe defaults, widget visibility mode, and hard guardrails."""
+        src = raw_cfg if isinstance(raw_cfg, dict) else {}
+        base = DEFAULT_TRAIL_AGENT_CONFIG
+
+        raw_levels = src.get("cefr_levels")
+        if isinstance(raw_levels, list):
+            clean_levels = [
+                lvl for lvl in VALID_CEFR_CODES
+                if lvl in {str(x).strip().upper() for x in raw_levels if x}
+            ]
+        else:
+            clean_levels = list(base["cefr_levels"])
+        if not clean_levels:
+            clean_levels = list(base["cefr_levels"])
+
+        cap_src = src.get("capabilities") if isinstance(src.get("capabilities"), dict) else {}
+        capabilities = {
+            "orchestrate_cefr_materials": bool(cap_src.get("orchestrate_cefr_materials", True)),
+            "prepare_exams_for_review": bool(
+                cap_src.get(
+                    "prepare_exams_for_review",
+                    cap_src.get("apply_monthly_evaluation", True),
+                )
+            ),
+            "suggest_learning_trails": bool(
+                cap_src.get(
+                    "suggest_learning_trails",
+                    cap_src.get("suggest_next_activity", True),
+                )
+            ),
+            "answer_exercise_doubts": bool(cap_src.get("answer_exercise_doubts", True)),
+            "monitor_engagement_and_nudges": bool(
+                cap_src.get(
+                    "monitor_engagement_and_nudges",
+                    cap_src.get("nudge_inactive_students", True),
+                )
+            ),
+            "generate_monthly_report": bool(cap_src.get("generate_monthly_report", True)),
+        }
+
+        grd_src = src.get("guardrails") if isinstance(src.get("guardrails"), dict) else {}
+        guardrails = {
+            # Hard safety guardrails stay True by default (can never be accidentally cleared)
+            "never_change_level_autonomously": bool(grd_src.get("never_change_level_autonomously", True)),
+            "never_discuss_pricing_or_payments": bool(grd_src.get("never_discuss_pricing_or_payments", True)),
+            "require_teacher_review_for_exams": bool(grd_src.get("require_teacher_review_for_exams", True)),
+            "preserve_manual_trails_and_edits": bool(grd_src.get("preserve_manual_trails_and_edits", True)),
+            "require_teacher_review_for_new_content": bool(
+                grd_src.get("require_teacher_review_for_new_content", True)
+            ),
+        }
+
+        ks_src = src.get("knowledge_sources") if isinstance(src.get("knowledge_sources"), dict) else {}
+        knowledge_sources = {
+            k: bool(ks_src.get(k, default_v))
+            for k, default_v in base["knowledge_sources"].items()
+        }
+
+        rules_src = src.get("trail_rules") if isinstance(src.get("trail_rules"), dict) else {}
+        cadence = str(rules_src.get("evaluation_cadence") or "monthly").strip().lower()
+        if cadence not in ("weekly", "biweekly", "monthly", "quarterly"):
+            cadence = "monthly"
+        try:
+            inactivity_days = max(2, min(int(rules_src.get("inactivity_days_threshold") or 5), 30))
+        except (TypeError, ValueError):
+            inactivity_days = 5
+        try:
+            report_day = max(1, min(int(rules_src.get("monthly_report_day") or 1), 28))
+        except (TypeError, ValueError):
+            report_day = 1
+
+        trail_rules = {
+            "evaluation_cadence": cadence,
+            "inactivity_days_threshold": inactivity_days,
+            "monthly_report_day": report_day,
+            "custom_rules": str(
+                rules_src.get("custom_rules")
+                if rules_src.get("custom_rules") is not None
+                else base["trail_rules"]["custom_rules"]
+            ).strip()[:4000],
+        }
+
+        raw_refs = src.get("refinements") if isinstance(src.get("refinements"), list) else []
+        refinements: List[Dict[str, Any]] = []
+        seen_ref_ids: set[str] = set()
+        for item in raw_refs[:60]:
+            if not isinstance(item, dict):
+                continue
+            correction = str(item.get("correction") or "").strip()[:1000]
+            if not correction:
+                continue
+            rid = str(item.get("id") or f"ref_{uuid.uuid4().hex[:8]}").strip()[:40]
+            if rid in seen_ref_ids:
+                rid = f"ref_{uuid.uuid4().hex[:8]}"
+            seen_ref_ids.add(rid)
+            refinements.append(
+                {
+                    "id": rid,
+                    "scenario": str(item.get("scenario") or "Ajuste geral").strip()[:160],
+                    "issue": str(item.get("issue") or "").strip()[:500],
+                    "correction": correction,
+                    "active": bool(item.get("active", True)),
+                    "created_at": str(item.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                }
+            )
+
+        raw_name = str(src.get("agent_name") or "").strip()[:80]
+        if not raw_name or raw_name == LEGACY_DEFAULT_AGENT_NAME:
+            agent_name = base["agent_name"]
+        else:
+            agent_name = raw_name
+
+        raw_obj = str(src.get("objective") or "").strip()[:1500]
+        if not raw_obj or raw_obj == LEGACY_DEFAULT_OBJECTIVE:
+            objective = base["objective"]
+        else:
+            objective = raw_obj
+
+        widget_mode = str(src.get("floating_widget_mode") or "both").strip().lower()
+        if widget_mode not in VALID_FLOATING_WIDGET_MODES:
+            widget_mode = "both"
+
+        return {
+            "agent_name": agent_name,
+            "brand_name": str(src.get("brand_name") or base["brand_name"]).strip()[:100] or base["brand_name"],
+            "objective": objective,
+            "audience": "",
+            "cefr_levels": clean_levels,
+            "floating_widget_mode": widget_mode,
+            "proactive_cefr_review_enabled": bool(src.get("proactive_cefr_review_enabled", True)),
+            "tone_style": str(
+                src.get("tone_style") if src.get("tone_style") is not None else base["tone_style"]
+            ).strip()[:1500] or base["tone_style"],
+            "celebrate_progress": bool(src.get("celebrate_progress", True)),
+            "pt_fallback_when_stuck": bool(src.get("pt_fallback_when_stuck", True)),
+            "capabilities": capabilities,
+            "guardrails": guardrails,
+            "knowledge_sources": knowledge_sources,
+            "trail_rules": trail_rules,
+            "refinements": refinements,
+        }
+
+    @classmethod
     def get_public_config(cls, user, *, use_cache: bool = True) -> Dict[str, Any]:
         """
         Returns the current authenticated staff user's own Notion + Hermes Agent settings
@@ -1079,6 +1296,7 @@ class StaffIntegrationsService:
                     hermes_cfg.get("persona_instructions")
                     or "Help Teacher Tatiana and Programmer manage all Tati_AI activities, analyze student performance, create English CEFR materials, and organize Notion."
                 ),
+                "trail_agent": cls._normalize_trail_agent_config(hermes_cfg.get("trail_agent")),
                 "mcp_servers": cls._normalize_mcp_servers(hermes_cfg.get("mcp_servers")),
                 "custom_skills": cls._normalize_custom_skills(hermes_cfg.get("custom_skills")),
                 "plugins": cls._normalize_plugins(hermes_cfg.get("plugins")),
@@ -1191,6 +1409,15 @@ class StaffIntegrationsService:
                 hermes_cfg["sync_notion_to_hermes"] = bool(hermes_in.get("sync_notion_to_hermes"))
             if "persona_instructions" in hermes_in:
                 hermes_cfg["persona_instructions"] = str(hermes_in.get("persona_instructions") or "").strip()[:4000]
+            if "trail_agent" in hermes_in and isinstance(hermes_in.get("trail_agent"), dict):
+                merged_ta = cls._normalize_trail_agent_config(hermes_cfg.get("trail_agent"))
+                ta_in = hermes_in["trail_agent"]
+                for k, v in ta_in.items():
+                    if k in ("capabilities", "guardrails", "knowledge_sources", "trail_rules") and isinstance(v, dict):
+                        merged_ta[k] = {**merged_ta.get(k, {}), **v}
+                    else:
+                        merged_ta[k] = v
+                hermes_cfg["trail_agent"] = cls._normalize_trail_agent_config(merged_ta)
             if "mcp_servers" in hermes_in and isinstance(hermes_in.get("mcp_servers"), list):
                 hermes_cfg["mcp_servers"] = cls._normalize_mcp_servers(hermes_in.get("mcp_servers"))
             if "custom_skills" in hermes_in and isinstance(hermes_in.get("custom_skills"), list):

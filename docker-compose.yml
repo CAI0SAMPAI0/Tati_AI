@@ -3,6 +3,8 @@ services:
     image: pgvector/pgvector:pg18
     container_name: tati_ai_db_dev
     restart: unless-stopped
+    cpus: '1.0'
+    mem_limit: 512m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tati_ai}
       POSTGRES_USER: ${POSTGRES_USER:-tati_user}
@@ -21,6 +23,8 @@ services:
     image: redis:7-alpine
     container_name: tati_ai_redis
     restart: unless-stopped
+    cpus: '0.5'
+    mem_limit: 256m
     command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     ports:
       - '127.0.0.1:6379:6379'
@@ -43,10 +47,10 @@ services:
       - API_SERVER_HOST=0.0.0.0
       - API_SERVER_PORT=8642
       - API_SERVER_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GOOGLE_API_KEY=${GEMINI_API_KEY:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - HF_TOKEN=${HF_TOKEN:-}
       - WHATSAPP_ENABLED=false
     ports:
@@ -68,6 +72,8 @@ services:
       dockerfile: Dockerfile
     container_name: tati_ai_backend
     restart: unless-stopped
+    cpus: '1.5'
+    mem_limit: 1536m
     command:
       [
         "uvicorn",
@@ -97,7 +103,9 @@ services:
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ENABLE_NOTIFICATION_SCHEDULER=false
       - HERMES_API_URL=http://hermes:8642
+      - HERMES_API_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
       - HERMES_HOME_DIR=/hermes_home
+      - TATI_INTERNAL_API_URL=http://backend:8000
     depends_on:
       db:
         condition: service_healthy
@@ -127,6 +135,8 @@ services:
         VITE_WS_BASE_URL: ws://localhost:8000
     container_name: tati_ai_frontend
     restart: unless-stopped
+    cpus: '1.0'
+    mem_limit: 768m
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3000"]
     depends_on:
       backend:
@@ -174,7 +184,9 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - HERMES_API_URL=http://hermes:8642
+      - HERMES_API_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
       - HERMES_HOME_DIR=/hermes_home
+      - TATI_INTERNAL_API_URL=http://backend:8000
     volumes:
       - ./backend:/app
       - hermes_data:/hermes_home

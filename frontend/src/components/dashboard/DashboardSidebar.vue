@@ -11,7 +11,7 @@ import {
   Zap,
   MessageSquare,
   Settings,
-  SlidersHorizontal,
+  Bot,
   Brain,
   X,
 } from 'lucide-vue-next';
@@ -35,7 +35,7 @@ export type DashSection =
   | 'feedbacks'
   | 'whatsapp'
   | 'learning_trails'
-  | 'config';
+  | 'agent';
 
 defineProps<{
   activeSection: DashSection;
@@ -62,7 +62,7 @@ const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
   { id: 'premium', icon: Zap, label: "Taty's Materials" },
   { id: 'feedbacks', icon: MessageSquare, label: 'Feedbacks' },
   { id: 'whatsapp', icon: WhatsAppIcon, label: 'WhatsApp Config' },
-  { id: 'config', icon: SlidersHorizontal, label: 'Config' },
+  { id: 'agent', icon: Bot, label: "Taty's Agent" },
 ];
 
 function handleSelectSection(id: DashSection) {

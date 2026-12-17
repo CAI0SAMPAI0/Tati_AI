@@ -358,6 +358,83 @@ def chat_with_hermes(request: HttpRequest, payload: HermesChatInput):
         raise HttpError(400, str(e))
 
 
+@dashboard_router.post("/config/hermes/chat/async", auth=auth_required)
+def chat_with_hermes_async(request: HttpRequest, payload: HermesChatInput):
+    """
+    Queues a Taty's Agent command/prompt to run in the background so Teacher Tatiana or Programmer
+    can close the floating pop-up or keep working elsewhere; pushes an in-app notification + SSE event when finished.
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    try:
+        return HermesAgentService.enqueue_background_chat(
+            staff,
+            payload.message,
+            session_id=payload.session_id,
+            source="floating_widget",
+        )
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@dashboard_router.get("/config/hermes/jobs", auth=auth_required)
+def list_hermes_background_jobs(request: HttpRequest, limit: int = 15):
+    """Returns active and recent background Taty's Agent tasks for the authenticated staff user."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    return {"ok": True, "jobs": HermesAgentService.list_background_jobs(staff, limit=limit)}
+
+
+@dashboard_router.get("/config/hermes/jobs/{job_id}", auth=auth_required)
+def get_hermes_background_job(request: HttpRequest, job_id: str):
+    """Returns live status and full result of a specific background Taty's Agent job."""
+    staff = require_staff_user(request)
+    from shared.hermes_service import HermesAgentService
+
+    job = HermesAgentService.get_background_job(staff, job_id)
+    if not job:
+        raise HttpError(404, "Tarefa não encontrada.")
+    return {"ok": True, "job": job}
+
+
+@dashboard_router.get("/config/hermes/cefr-review/status", auth=auth_required)
+def get_hermes_cefr_review_status(request: HttpRequest):
+    """Returns live status & recent autonomous 24h CEFR Materials review runs."""
+    require_staff_user(request)
+    from shared.hermes_autonomous_reviewer import HermesAutonomousCEFRReviewer
+
+    return HermesAutonomousCEFRReviewer.get_status_summary(limit=8)
+
+
+@dashboard_router.post("/config/hermes/cefr-review/run", auth=auth_required)
+def trigger_hermes_cefr_review_now(request: HttpRequest):
+    """Triggers an on-demand autonomous CEFR Materials quality review in the background."""
+    staff = require_staff_user(request)
+    import threading
+    from django.db import close_old_connections
+    from shared.hermes_autonomous_reviewer import HermesAutonomousCEFRReviewer
+
+    def _run():
+        close_old_connections()
+        try:
+            HermesAutonomousCEFRReviewer.review_recent_cefr_materials(
+                trigger=f"manual:{staff.username}",
+                max_groups=6,
+                max_simulations=6,
+            )
+        finally:
+            close_old_connections()
+
+    threading.Thread(target=_run, name="hermes-cefr-review-manual", daemon=True).start()
+    return {
+        "ok": True,
+        "status": "running",
+        "message": "Revisão autônoma de CEFR Materials iniciada em segundo plano! Você será notificada se houver melhorias aplicadas.",
+    }
+
+
 @dashboard_router.delete("/config/hermes/chat", auth=auth_required)
 def clear_hermes_chat(request: HttpRequest):
     """
@@ -367,4 +444,83 @@ def clear_hermes_chat(request: HttpRequest):
     from shared.integrations_service import StaffIntegrationsService
 
     return {"ok": True, "history": StaffIntegrationsService.clear_hermes_chat_history(staff)}
+
+
+@dashboard_router.get("/config/hermes/monthly-report", auth=auth_required)
+def get_hermes_monthly_report(
+    request: HttpRequest,
+    month: Optional[str] = None,
+    levels: Optional[str] = None,
+    inactivity_days: Optional[int] = None,
+):
+    """
+    Generates Teacher Tatiana's Monthly Report directly for the Agente de Trilhas dashboard:
+    who advanced, who got stuck (and in what), and who disappeared.
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+    from shared.trail_agent_service import TrailAgentService
+
+    cfg = StaffIntegrationsService.get_public_config(staff)
+    ta = (cfg.get("hermes") or {}).get("trail_agent") or {}
+    default_days = int((ta.get("trail_rules") or {}).get("inactivity_days_threshold") or 5)
+    lvl_list = [x.strip().upper() for x in (levels or "").split(",") if x.strip()] or None
+
+    return TrailAgentService.generate_monthly_teacher_report(
+        month=month,
+        levels=lvl_list,
+        inactivity_days=int(inactivity_days or default_days),
+    )
+
+
+@dashboard_router.get("/config/hermes/sandbox/scenarios", auth=auth_required)
+def list_hermes_sandbox_scenarios(request: HttpRequest):
+    """Returns curated real-world test scenarios for the 5th pillar (Testes e Ajustes)."""
+    require_staff_user(request)
+    from shared.trail_agent_service import TrailAgentService
+
+    return {"ok": True, "scenarios": TrailAgentService.get_sandbox_scenarios()}
+
+
+@dashboard_router.get("/config/hermes/api-docs", auth=auth_required)
+def get_hermes_agent_api_docs(request: HttpRequest):
+    """
+    Returns clean REST (/agent/*) + MCP (/dashboard/config/hermes/mcp) connection metadata
+    for developers connecting Hermes VPS or external automations to Tati_AI.
+    """
+    staff = require_staff_user(request)
+    from shared.hermes_mcp_server import TATI_MCP_TOOLS
+    from shared.hermes_service import HermesAgentService
+
+    profile = HermesAgentService._resolve_profile_name(staff)
+    api_url = (os.getenv("API_URL") or request.build_absolute_uri("/").rstrip("/")).rstrip("/")
+    api_key_configured = bool(HermesAgentService._get_api_key())
+
+    return {
+        "ok": True,
+        "profile": profile,
+        "api_key_configured": api_key_configured,
+        "rest_base_url": f"{api_url}/agent",
+        "mcp_url": f"{api_url}/dashboard/config/hermes/mcp",
+        "tools_count": len(TATI_MCP_TOOLS),
+        "auth_headers": {
+            "Authorization": "Bearer <HERMES_API_KEY>",
+            "X-Hermes-Profile": profile,
+        },
+        "endpoints": [
+            {"method": "GET", "path": "/agent/health", "summary": "Status da API e regras ativas do Agente"},
+            {"method": "GET", "path": "/agent/config", "summary": "Lê objetivo, tom, fontes, limites e refinamentos"},
+            {"method": "GET", "path": "/agent/students", "summary": "Lista alunos (aceita ?level=A1&inactive_days=5)"},
+            {"method": "GET", "path": "/agent/students/{username}", "summary": "Raio-X 360° do aluno, trilha e avaliações (sem financeiro)"},
+            {"method": "GET", "path": "/agent/students/{username}/next-activity", "summary": "Próxima etapa da trilha + atividades recomendadas do app"},
+            {"method": "GET", "path": "/agent/students/{username}/trail", "summary": "Lê a trilha atual e progresso do aluno"},
+            {"method": "POST", "path": "/agent/students/{username}/trail", "summary": "Cria ou ajusta trilha preservando progresso"},
+            {"method": "GET", "path": "/agent/activities", "summary": "Busca atividades reais (exercícios, jogos, notícias, simulações, CEFR)"},
+            {"method": "GET", "path": "/agent/evaluations", "summary": "Lista avaliações mensais registradas"},
+            {"method": "POST", "path": "/agent/evaluations", "summary": "Grava avaliação mensal + feedback + ajuste de trilha (sem mudar nível)"},
+            {"method": "GET", "path": "/agent/reports/monthly", "summary": "Relatório mensal pra Taty (quem avançou, travou e sumiu)"},
+            {"method": "POST", "path": "/agent/students/{username}/encourage", "summary": "Envia incentivo in-app para aluno inativo"},
+        ],
+    }
+
 

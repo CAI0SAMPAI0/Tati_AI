@@ -30,7 +30,7 @@ import RagMaterialsSection from '@/components/dashboard/RagMaterialsSection.vue'
 import ExamSection from '@/components/dashboard/ExamSection.vue';
 import LearningTrailsSection from '@/components/dashboard/LearningTrailsSection.vue';
 import PremiumSection from '@/components/dashboard/PremiumSection.vue';
-import ConfigSection from '@/components/dashboard/ConfigSection.vue';
+import TrailAgentSection from '@/components/dashboard/agent/TrailAgentSection.vue';
 import SystemHealthCard from '@/components/dashboard/SystemHealthCard.vue';
 import NotificationsDropdown from '@/components/layout/NotificationsDropdown.vue';
 import { useToast } from '@/composables/useToast';
@@ -75,18 +75,20 @@ const validSections: DashSection[] = [
   'feedbacks',
   'whatsapp',
   'learning_trails',
-  'config',
+  'agent',
 ];
 
+function normalizeSectionParam(raw?: string | null): DashSection | null {
+  if (!raw) return null;
+  if (raw === 'config') return 'agent';
+  return validSections.includes(raw as DashSection) ? (raw as DashSection) : null;
+}
+
 function getInitialSection(): DashSection {
-  const queryTab = route.query.tab as DashSection;
-  if (queryTab && validSections.includes(queryTab)) {
-    return queryTab;
-  }
-  const saved = localStorage.getItem('tati_last_dashboard_tab') as DashSection;
-  if (saved && validSections.includes(saved)) {
-    return saved;
-  }
+  const fromQuery = normalizeSectionParam(route.query.tab as string);
+  if (fromQuery) return fromQuery;
+  const fromSaved = normalizeSectionParam(localStorage.getItem('tati_last_dashboard_tab'));
+  if (fromSaved) return fromSaved;
   return 'overview';
 }
 
@@ -110,8 +112,9 @@ function handleOpenStudentExam(username: string) {
 watch(
   () => route.query.tab,
   (newTab) => {
-    if (newTab && validSections.includes(newTab as DashSection) && newTab !== activeSection.value) {
-      activeSection.value = newTab as DashSection;
+    const resolved = normalizeSectionParam(newTab as string);
+    if (resolved && resolved !== activeSection.value) {
+      activeSection.value = resolved;
     }
   }
 );
@@ -388,7 +391,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
   feedbacks: { title: 'Student Feedback', subtitle: 'Opinions and reviews submitted by students' },
   whatsapp: { title: 'WhatsApp Connection', subtitle: 'Connect and manage WhatsApp WAHA sessions' },
   learning_trails: { title: 'Learning Trails & Goals', subtitle: 'Student learning phases, activities, and quarterly exams' },
-  config: { title: 'Config', subtitle: 'Notion, Hermes Agent & live AI system prompts' },
+  agent: { title: "Taty's Agent", subtitle: "Taty's English Class — Assistente 24h, CEFR Materials, Exams, Notion & Prompts" },
 };
 
 
@@ -713,8 +716,11 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
           @open-student-exam="handleOpenStudentExam"
         />
 
-        <!-- 13. CONFIG SECTION (INTEGRATIONS & AI PROMPTS) -->
-        <ConfigSection v-else-if="activeSection === 'config'" />
+        <!-- 13. AGENTE DE TRILHAS (5 PILARES, HERMES, NOTION, API & PROMPTS) -->
+        <TrailAgentSection
+          v-else-if="activeSection === 'agent'"
+          @navigate-section="handleSetSection"
+        />
       </main>
     </div>
 

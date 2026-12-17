@@ -273,6 +273,82 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "tati_get_next_trail_activity",
+        "description": (
+            "Get a student's exact next pending activity on their Learning Trail plus curated "
+            "app activities matching their CEFR level and weakest skill."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {"username": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_list_inactive_students",
+        "description": (
+            "List students who have not studied for N days (default 5), including days inactive, "
+            "next trail step, and a friendly check-in message draft."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "default": 5},
+                "levels": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "name": "tati_record_monthly_evaluation",
+        "description": (
+            "Record a student's monthly evaluation with friendly feedback, strengths, blockers, "
+            "optional trail reinforcement steps, and an optional level-review flag for Teacher Tatiana "
+            "(NEVER alters the student's CEFR level autonomously)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {
+                "username": {"type": "string"},
+                "month": {"type": "string", "description": "YYYY-MM (defaults to current month)."},
+                "score": {"type": "number"},
+                "summary": {"type": "string"},
+                "strengths": {"type": "array", "items": {"type": "string"}},
+                "blockers": {"type": "array", "items": {"type": "string"}},
+                "friendly_feedback": {"type": "string"},
+                "recommend_level_review": {"type": "boolean", "default": False},
+                "recommended_target_level": {"type": "string"},
+                "adjust_trail_steps": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+    },
+    {
+        "name": "tati_list_monthly_evaluations",
+        "description": "List recorded monthly evaluations for a specific student or all students.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string"},
+                "month": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_generate_monthly_teacher_report",
+        "description": (
+            "Generate the Monthly Report for Teacher Tatiana showing who advanced (and level-review candidates), "
+            "who got stuck and in what exact skill/topic, and who disappeared."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "month": {"type": "string", "description": "YYYY-MM (defaults to current month)."},
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "inactivity_days": {"type": "integer", "default": 5},
+            },
+        },
+    },
+    {
         "name": "tati_generate_student_exam",
         "description": "Generate a personalized Trimestral Exam for a student (pending teacher review).",
         "inputSchema": {

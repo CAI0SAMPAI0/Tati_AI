@@ -76,7 +76,8 @@ export default defineConfig({
     proxy: proxyConfig,
     watch: {
       usePolling: true,
-      interval: 100,
+      interval: 1000,
+      ignored: ['**/node_modules/**', '**/.git/**', '**/dist/**'],
     },
   },
   preview: {
