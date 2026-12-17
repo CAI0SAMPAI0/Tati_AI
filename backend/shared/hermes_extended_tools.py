@@ -318,8 +318,23 @@ class HermesExtendedToolExecutor:
             return cls._update_bug_report(action_obj)
         if act in ("tati_list_exams", "list_exams"):
             return cls._list_exams(action_obj)
-        if act in ("tati_send_notification", "send_notification", "tati_notify_student"):
-            return cls._send_notification(action_obj)
+        if act in (
+            "tati_send_notification",
+            "send_notification",
+            "tati_notify_student",
+            "tati_send_email",
+            "send_email",
+            "tati_email_student",
+            "tati_send_student_message",
+            "send_student_message",
+        ):
+            if act in ("tati_send_email", "send_email", "tati_email_student"):
+                default_channels = ["email"]
+            elif act in ("tati_send_student_message", "send_student_message"):
+                default_channels = ["email", "in_app"]
+            else:
+                default_channels = ["in_app"]
+            return cls._send_notification(user, action_obj, default_channels=default_channels, action_name=act)
         if act in ("tati_list_prompts", "list_prompts"):
             return cls._list_prompts(action_obj)
         if act in ("tati_get_prompt", "get_prompt"):
@@ -1731,24 +1746,98 @@ class HermesExtendedToolExecutor:
         }
 
     @classmethod
-    def _send_notification(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from apps.notifications.services import NotificationDispatcher
+    def _send_notification(
+        cls,
+        staff_user,
+        payload: Dict[str, Any],
+        *,
+        default_channels: Optional[List[str]] = None,
+        action_name: str = "tati_send_notification",
+    ) -> Dict[str, Any]:
+        import html as _html
+        from apps.notifications.services import BrevoEmailService, NotificationDispatcher
+        from apps.notifications.services.eligibility import is_notifications_globally_disabled
+        from apps.notifications.services.email_templates import build_standard_email_html
+        from shared.integrations_service import StaffIntegrationsService
 
-        title = str(payload.get("title") or "").strip()[:160]
-        body = str(payload.get("body") or payload.get("message") or "").strip()[:600]
+        title = str(payload.get("subject") or payload.get("title") or "").strip()[:160]
+        raw_body = str(payload.get("body") or payload.get("message") or "").strip()[:4000]
         category = str(payload.get("category") or "general").strip()[:50]
-        url = str(payload.get("url") or "/notifications").strip()[:300]
+        url = str(payload.get("action_url") or payload.get("url") or "/activities").strip()[:300]
+        action_label = str(payload.get("action_label") or "Acessar Taty's English Class").strip()[:80]
         send_push = bool(payload.get("send_push", True))
-        if not title or not body:
-            return {"ok": False, "action": "tati_send_notification", "error": "Both 'title' and 'body' are required."}
+        respect_opt_out = bool(payload.get("respect_opt_out", True))
+
+        if not title or not raw_body:
+            return {
+                "ok": False,
+                "action": action_name,
+                "error": "Both 'title' (or 'subject') and 'body' (or 'message') are required.",
+            }
+
+        # Determine requested delivery channels (email and/or in_app — NEVER conversational WhatsApp)
+        raw_channels = payload.get("channels") or payload.get("channel")
+        parsed_channels: set[str] = set()
+        if isinstance(raw_channels, str) and raw_channels.strip():
+            low = raw_channels.strip().lower()
+            if low in ("both", "all", "ambos", "email+app", "email_and_app"):
+                parsed_channels.update(("email", "in_app"))
+            else:
+                for tok in re.split(r"[,;+|/\s]+", low):
+                    if tok in ("email", "e-mail", "mail"):
+                        parsed_channels.add("email")
+                    elif tok in ("in_app", "app", "system", "sistema", "notification", "push"):
+                        parsed_channels.add("in_app")
+        elif isinstance(raw_channels, (list, tuple, set)):
+            for item in raw_channels:
+                tok = str(item or "").strip().lower()
+                if tok in ("email", "e-mail", "mail"):
+                    parsed_channels.add("email")
+                elif tok in ("in_app", "app", "system", "sistema", "notification", "push"):
+                    parsed_channels.add("in_app")
+
+        if not parsed_channels:
+            parsed_channels = set(default_channels or ["in_app"])
+
+        if "send_email" in payload and payload.get("send_email") is not None:
+            if bool(payload.get("send_email")):
+                parsed_channels.add("email")
+            else:
+                parsed_channels.discard("email")
+        if "send_in_app" in payload and payload.get("send_in_app") is not None:
+            if bool(payload.get("send_in_app")):
+                parsed_channels.add("in_app")
+            else:
+                parsed_channels.discard("in_app")
+
+        want_email = "email" in parsed_channels
+        want_in_app = "in_app" in parsed_channels
+        if not want_email and not want_in_app:
+            return {
+                "ok": False,
+                "action": action_name,
+                "error": "Selecione ao menos um canal: 'email' e/ou 'in_app'.",
+            }
+
+        # Brand metadata from Teacher Tatiana / staff config
+        brand_name = "Taty's English Class"
+        try:
+            if staff_user is not None:
+                cfg = StaffIntegrationsService.get_public_config(staff_user)
+                ta = (cfg.get("hermes") or {}).get("trail_agent") or {}
+                if ta.get("brand_name"):
+                    brand_name = str(ta["brand_name"]).strip()[:100]
+        except Exception:
+            pass
 
         User = get_user_model()
-        targets: List[str] = []
-        if payload.get("username") or payload.get("student"):
-            st = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
+        target_users: List[Any] = []
+        if payload.get("username") or payload.get("student") or payload.get("email"):
+            ident = str(payload.get("username") or payload.get("student") or payload.get("email") or "").strip()
+            st = _resolve_student(ident)
             if not st:
-                return {"ok": False, "action": "tati_send_notification", "error": "Student not found."}
-            targets = [st.username]
+                return {"ok": False, "action": action_name, "error": f"Aluno '{ident}' não encontrado."}
+            target_users = [st]
         elif payload.get("level") or payload.get("levels"):
             lvls = _normalize_level_filters(payload.get("levels"), payload.get("level"))
             qs = User.objects.filter(role="student")
@@ -1757,33 +1846,136 @@ class HermesExtendedToolExecutor:
                 for lv in lvls:
                     q |= Q(level__iexact=lv)
                 qs = qs.filter(q)
-            targets = list(qs.values_list("username", flat=True)[:100])
+            target_users = list(qs[:100])
         else:
-            return {"ok": False, "action": "tati_send_notification", "error": "Specify 'username' or 'level'/'levels'."}
+            return {"ok": False, "action": action_name, "error": "Informe 'username' (aluno) ou 'level'/'levels'."}
 
-        sent_to: List[str] = []
-        for uname in targets:
-            try:
-                NotificationDispatcher.dispatch_to_user(
-                    username=uname,
-                    title=title,
-                    body=body,
-                    category=category,
-                    url=url,
-                    send_push=send_push,
-                    send_whatsapp=False,
+        def _md_to_email_paragraphs(text: str) -> List[str]:
+            blocks = [b.strip() for b in re.split(r"\n{2,}", text.replace("\r\n", "\n")) if b.strip()]
+            out_paras: List[str] = []
+            for blk in blocks:
+                esc = _html.escape(blk)
+                esc = re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", esc)
+                esc = re.sub(r"(^|[\s(])\*([^*\n]+?)\*(?=[\s.,!?;:)]|$)", r"\1<em>\2</em>", esc)
+                esc = esc.replace("\n", "<br>")
+                out_paras.append(esc)
+            return out_paras or [_html.escape(text)]
+
+        def _strip_md_for_notification(text: str) -> str:
+            plain = re.sub(r"\*\*([^*\n]+?)\*\*", r"\1", text)
+            plain = re.sub(r"(^|[\s(])\*([^*\n]+?)\*(?=[\s.,!?;:)]|$)", r"\1\2", plain)
+            plain = re.sub(r"^\s*[-*•]\s+", "• ", plain, flags=re.MULTILINE)
+            return plain.strip()[:600]
+
+        in_app_body = _strip_md_for_notification(raw_body)
+        email_paragraphs = _md_to_email_paragraphs(raw_body)
+
+        in_app_sent: List[str] = []
+        email_sent: List[str] = []
+        email_failures: List[Dict[str, str]] = []
+        in_app_failures: List[Dict[str, str]] = []
+        skipped_opt_out: List[Dict[str, str]] = []
+
+        for stu in target_users:
+            uname = stu.username
+            prof = stu.profile if isinstance(getattr(stu, "profile", None), dict) else {}
+            custom_prefs = prof.get("notification_preferences") if isinstance(prof.get("notification_preferences"), dict) else {}
+
+            if respect_opt_out and is_notifications_globally_disabled(stu):
+                skipped_opt_out.append({"username": uname, "reason": "Aluno desativou notificações do sistema."})
+                continue
+
+            if want_in_app:
+                try:
+                    NotificationDispatcher.dispatch_to_user(
+                        username=uname,
+                        title=title,
+                        body=in_app_body,
+                        category=category,
+                        url=url,
+                        send_push=send_push,
+                        send_whatsapp=False,
+                    )
+                    in_app_sent.append(uname)
+                except Exception as exc:
+                    logger.warning(f"[HermesTools] In-app notification to {uname} failed: {exc}")
+                    in_app_failures.append({"username": uname, "error": str(exc)})
+
+            if want_email:
+                if respect_opt_out and custom_prefs.get("email_enabled") is False:
+                    skipped_opt_out.append({"username": uname, "reason": "Aluno desativou e-mails nas preferências."})
+                    continue
+
+                student_email = str(getattr(stu, "email", "") or "").strip()
+                if not student_email or "@" not in student_email:
+                    email_failures.append({"username": uname, "error": "Aluno sem e-mail cadastrado."})
+                    continue
+
+                first_name = (getattr(stu, "name", "") or uname).strip().split()[0].capitalize()
+                custom_greeting = payload.get("greeting")
+                greeting_val = (
+                    str(custom_greeting).strip()
+                    if custom_greeting is not None
+                    else f"Olá, <strong>{_html.escape(first_name)}</strong>!"
                 )
-                sent_to.append(uname)
-            except Exception as exc:
-                logger.warning(f"[HermesTools] Notification to {uname} failed: {exc}")
+                html_body = build_standard_email_html(
+                    recipient_name=first_name,
+                    body_paragraphs=email_paragraphs,
+                    action_url=url,
+                    action_label=action_label,
+                    title_header=title,
+                    subtitle_header=brand_name,
+                    greeting=greeting_val,
+                    accent_color="#825e8a",
+                    footer_note="Você recebeu esta mensagem da equipe pedagógica da Taty's English Class.",
+                )
+                try:
+                    mail_res = BrevoEmailService.send_email_detailed(
+                        to_email=student_email,
+                        subject=title,
+                        html_content=html_body,
+                        recipient_name=getattr(stu, "name", None) or uname,
+                    )
+                    if mail_res.get("success"):
+                        email_sent.append(f"{uname} ({student_email})")
+                    else:
+                        err_detail = str(mail_res.get("error") or mail_res.get("message") or "Falha no provedor de e-mail (SMTP/Brevo).")
+                        email_failures.append({"username": uname, "email": student_email, "error": err_detail[:300]})
+                except Exception as exc:
+                    logger.warning(f"[HermesTools] Email to {uname} ({student_email}) failed: {exc}")
+                    email_failures.append({"username": uname, "email": student_email, "error": str(exc)[:300]})
+
+        any_delivered = len(email_sent) > 0 or len(in_app_sent) > 0
+        parts: List[str] = []
+        if email_sent:
+            parts.append(f"E-mail enviado ({len(email_sent)})")
+        if in_app_sent:
+            parts.append(f"Notificação no app enviada ({len(in_app_sent)})")
+        if not parts:
+            if skipped_opt_out:
+                parts.append("Bloqueado: aluno desativou notificações")
+            elif email_failures:
+                parts.append(f"Falha ao enviar e-mail: {email_failures[0].get('error')}")
+            else:
+                parts.append("Nenhuma mensagem entregue")
 
         return {
-            "ok": True,
-            "action": "tati_send_notification",
+            "ok": any_delivered,
+            "action": action_name,
+            "needs_followup": True,
             "title": title,
-            "sent_count": len(sent_to),
-            "recipients": sent_to[:20],
-            "status_label": f"Sent to {len(sent_to)} student(s)",
+            "channels_requested": sorted(parsed_channels),
+            "email_sent_count": len(email_sent),
+            "email_recipients": email_sent[:20],
+            "email_failures": email_failures[:10],
+            "in_app_sent_count": len(in_app_sent),
+            "in_app_recipients": in_app_sent[:20],
+            "in_app_failures": in_app_failures[:10],
+            "skipped_opt_out": skipped_opt_out[:10],
+            "sent_count": len(set(in_app_sent) | {e.split(" ")[0] for e in email_sent}),
+            "status_label": " · ".join(parts),
+            "dashboard_url": "/dashboard?tab=students",
+            "dashboard_label": "Ver Alunos no Painel",
         }
 
     @classmethod

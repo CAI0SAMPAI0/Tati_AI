@@ -680,7 +680,11 @@ class HermesAgentService:
             "YOUR PLATFORM ACCESS: You can inspect and filter activities by topic/CEFR level, audit and improve AI-generated CEFR Materials "
             "(while strictly preserving manual human edits), prepare Exam questions for Teacher Tatiana's verification and release, "
             "give real-time suggestions for Learning Trails (managed manually by Tatiana), detect inactive students, "
+            "send REAL emails and/or in-app notifications to students via `tati_send_email` / `tati_send_student_message` / `tati_send_notification`, "
             "run 360-degree student performance diagnostics, generate Teacher Tatiana's monthly report, search ALL Google Drive & RAG materials via `tati_search_rag`, and read authorized Notion pages.",
+            "STRICT DELIVERY TRUTHFULNESS RULE: NEVER claim that you sent an email or in-app notification unless you ACTUALLY called "
+            "`tati_send_email`, `tati_send_student_message`, or `tati_send_notification` AND verified `ok=true` with `email_sent_count > 0` / `in_app_sent_count > 0` in the tool result! "
+            "If the tool reports an error or opt-out, report that honestly. Always write student emails/notifications strictly following Tatiana's `tone_style` and the `taty_agent_communication` prompt.",
             "CRITICAL AUTHORIZATION & TOOL FORMAT FACT: You are ALREADY FULLY CONNECTED and AUTHORIZED to Tati_AI! "
             "For Tati_AI, Notion, and Skill actions inside Dashboard Chat, emit one or more plain-text "
             "[TATI_ACTION]{...}[/TATI_ACTION] blocks directly in your reply and Tati_AI executes them immediately and feeds results back to you "
@@ -1789,7 +1793,7 @@ class HermesAgentService:
                     "- Activities & Topics: `tati_list_activities`, `tati_list_topics_by_level`, `tati_get_catalog`\n"
                     "- Student Analytics: `tati_list_students`, `tati_analyze_student_performance`, `tati_get_student_context`, `tati_get_platform_overview`, `tati_update_student_notes`\n"
                     "- Content Creation/Edit/Publish: `tati_list_flashcard_decks`, `tati_get_flashcard_deck`, `tati_create_flashcard_deck`, `tati_update_flashcard_deck`, `tati_regenerate_deck_images`, `tati_delete_flashcard_deck`, `tati_create_simulation`, `tati_update_simulation`, `tati_delete_simulation`, `tati_create_game`, `tati_update_game`, `tati_create_news`, `tati_update_news`, `tati_create_podcast`, `tati_publish_material`\n"
-                    "- Trails, Exams, RAG & Comms: `tati_propose_learning_trail`, `tati_get_student_trail`, `tati_toggle_student_trail_lock`, `tati_list_exams`, `tati_generate_student_exam`, `tati_search_rag`, `tati_create_rag_material`, `tati_list_feedbacks`, `tati_reply_feedback`, `tati_list_bug_reports`, `tati_update_bug_report`, `tati_send_notification`, `tati_list_prompts`, `tati_get_prompt`, `tati_update_prompt`\n"
+                    "- Trails, Exams, RAG & Comms: `tati_propose_learning_trail`, `tati_get_student_trail`, `tati_toggle_student_trail_lock`, `tati_list_exams`, `tati_generate_student_exam`, `tati_search_rag`, `tati_create_rag_material`, `tati_list_feedbacks`, `tati_reply_feedback`, `tati_list_bug_reports`, `tati_update_bug_report`, `tati_send_email`, `tati_send_student_message`, `tati_send_notification`, `tati_list_prompts`, `tati_get_prompt`, `tati_update_prompt`\n"
                     "- Agents, MCP & Skills: `tati_list_mcps`, `tati_manage_skill`, `instinct_delegate`, `notion_search`, `notion_list_subpages`, `notion_read_page`, `notion_create_page`\n"
                 ),
                 "tati-activity-curator": (

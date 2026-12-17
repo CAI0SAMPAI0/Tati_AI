@@ -111,6 +111,16 @@ if [ -n "${PREV_HEAD:-}" ] && git diff --name-only "$PREV_HEAD" HEAD | grep -qE 
     fi
 fi
 
+# 8.1.2 Se houve mudança nas ferramentas MCP do Hermes, reinicia hermes-gateway para redescobrir novas tools
+if [ -n "${PREV_HEAD:-}" ] && git diff --name-only "$PREV_HEAD" HEAD | grep -qE '^backend/shared/hermes_(mcp_server|extended_tools|tati_tools)\.py$'; then
+    echo "Recarregando hermes-gateway (se ativo) para descobrir novas ferramentas MCP..."
+    if [ "$(id -un)" = "deploy" ]; then
+        XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user restart hermes-gateway 2>/dev/null || true
+    else
+        su - deploy -c 'XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user restart hermes-gateway' 2>/dev/null || true
+    fi
+fi
+
 # 8.2 Limpa tags antigas mantendo sempre as 5 mais recentes para rollback seguro e economia de disco
 OLD_TAGS="$(docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -v '^latest$' | grep -v '^<none>$' | tail -n +6 || true)"
 if [ -n "$OLD_TAGS" ]; then

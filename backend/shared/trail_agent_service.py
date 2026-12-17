@@ -362,6 +362,20 @@ class TrailAgentService:
         ]
         if rules.get("custom_rules"):
             lines.append(f"- REGRAS OPERACIONAIS:\n{rules['custom_rules']}")
+
+        # Inject Teacher Tatiana's editable communication prompt for emails & in-app student messages
+        try:
+            from shared.prompt_manager import PromptManager
+
+            comm_prompt = PromptManager.get_prompt("taty_agent_communication")
+            if comm_prompt and comm_prompt.strip():
+                lines.append(
+                    "- FORMATO OFICIAL DE E-MAIL E MENSAGENS NO SISTEMA (prompt editável `taty_agent_communication` — SEGUIR SEMPRE):\n"
+                    + comm_prompt.strip()[:2200]
+                )
+        except Exception:
+            pass
+
         if active_refs:
             lines.append("- AJUSTES E REFINAMENTOS DA TATY (PRIORIDADE MÁXIMA — APLICAR SEMPRE):")
             for r in active_refs[:20]:

@@ -81,6 +81,10 @@ PROMPT_METADATA: Dict[str, Dict[str, str]] = {
         "category": "Vocabulary",
         "description": "Interactive word lookup dictionary & example generator in chat.",
     },
+    "taty_agent_communication": {
+        "category": "Taty's Agent",
+        "description": "Formato, estrutura e tom das mensagens enviadas pelo Taty's Agent aos alunos por e-mail e notificação no sistema.",
+    },
 }
 
 

@@ -429,19 +429,77 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "tati_send_notification",
-        "description": "Send an in-app and optional push notification to a specific student or all students of a CEFR level.",
+        "description": (
+            "Send an in-app notification (and optionally an email) to a specific student or all students of a CEFR level. "
+            "Follows Teacher Tatiana's tone_style and taty_agent_communication prompt; respects student opt-out."
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["title", "body"],
             "properties": {
-                "username": {"type": "string"},
+                "username": {"type": "string", "description": "Student username, name, or email."},
                 "level": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
-                "title": {"type": "string"},
-                "body": {"type": "string"},
+                "title": {"type": "string", "description": "Notification title / email subject."},
+                "body": {"type": "string", "description": "Warm, personalized message body."},
+                "channels": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["email", "in_app"]},
+                    "description": "Delivery channels: ['in_app'], ['email'], or ['email', 'in_app'].",
+                },
+                "send_email": {"type": "boolean", "default": False},
+                "send_in_app": {"type": "boolean", "default": True},
                 "category": {"type": "string", "default": "general"},
-                "url": {"type": "string", "default": "/notifications"},
+                "url": {"type": "string", "default": "/activities"},
+                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
                 "send_push": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_send_email",
+        "description": (
+            "ACTUALLY send a branded HTML email (and optionally an in-app notification) to a student via Tati_AI's "
+            "real SMTP/Brevo mailer. ALWAYS call this tool (or tati_send_student_message) before telling the teacher an email was sent, "
+            "and strictly follow Teacher Tatiana's tone_style and taty_agent_communication prompt."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "subject", "body"],
+            "properties": {
+                "username": {"type": "string", "description": "Student username, full name, or email."},
+                "subject": {"type": "string", "description": "Warm, human email subject line."},
+                "body": {"type": "string", "description": "Email body paragraphs in Tatiana's tone_style."},
+                "send_in_app": {"type": "boolean", "default": False, "description": "Also send an in-app notification."},
+                "url": {"type": "string", "default": "/activities", "description": "Target app route for CTA button."},
+                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
+                "category": {"type": "string", "default": "nudge"},
+            },
+        },
+    },
+    {
+        "name": "tati_send_student_message",
+        "description": (
+            "Send a real message to a student via email, in-app system notification, or both channels at once. "
+            "Follows Teacher Tatiana's communication style and taty_agent_communication prompt, respects student opt-out, "
+            "and returns exact delivery status (email_sent_count, in_app_sent_count, failures)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "title", "body"],
+            "properties": {
+                "username": {"type": "string", "description": "Student username, name, or email."},
+                "title": {"type": "string", "description": "Email subject & notification title."},
+                "body": {"type": "string", "description": "Message body following Tatiana's tone_style and prompt."},
+                "channels": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["email", "in_app"]},
+                    "default": ["email", "in_app"],
+                    "description": "Choose ['email'], ['in_app'], or ['email', 'in_app'].",
+                },
+                "url": {"type": "string", "default": "/activities"},
+                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
+                "category": {"type": "string", "default": "nudge"},
             },
         },
     },

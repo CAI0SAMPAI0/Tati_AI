@@ -103,6 +103,9 @@ class AgentEncourageInput(BaseModel):
     title: str = "Taty's English Class"
     message: str
     url: str = "/activities"
+    action_label: str = "Acessar Taty's English Class"
+    send_email: bool = False
+    send_in_app: bool = True
     send_push: bool = True
 
 
@@ -355,12 +358,15 @@ def agent_encourage_student(request: HttpRequest, username: str, payload: AgentE
     res = HermesTatiToolExecutor.execute(
         user=staff,
         action_obj={
-            "action": "tati_send_notification",
+            "action": "tati_send_student_message",
             "username": username,
             "title": payload.title,
             "body": payload.message,
             "category": "nudge",
             "url": payload.url or "/activities",
+            "action_label": payload.action_label or "Acessar Taty's English Class",
+            "send_email": bool(payload.send_email),
+            "send_in_app": bool(payload.send_in_app),
             "send_push": bool(payload.send_push),
         },
     )
