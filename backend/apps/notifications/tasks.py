@@ -91,3 +91,82 @@ def close_monthly_competition_task():
     except Exception as e:
         logger.error(f"[Celery Task] Erro ao fechar competição mensal: {e}")
         return {"error": str(e)}
+
+
+WAHA_DOWN_ALERT_CACHE_KEY = "waha_down_alert_sent_v1"
+WAHA_DOWN_ALERT_TTL_SECONDS = 6 * 3600  # Máximo 1 alerta a cada 6 horas enquanto estiver fora
+
+
+@shared_task(name="apps.notifications.tasks.check_waha_health_task")
+def check_waha_health_task(session_name: str = "professor", wait_seconds: float = 4.0):
+    """
+    Tarefa Celery agendada (a cada 30 min): verifica se o WAHA / sessão do WhatsApp
+    está ativa. Se estiver em FAILED/STOPPED, tenta auto-reiniciar; se continuar
+    desconectada ou exigir novo QR Code, notifica a Tatiana (e o programador)
+    diretamente no sistema (in-app + push, sem spam via cooldown de 6h).
+    """
+    from shared.cache import sync_cache_delete, sync_cache_get, sync_cache_set
+
+    from .services.push_dispatcher import NotificationDispatcher
+    from .services.waha_client import WahaService
+
+    result = WahaService.check_and_recover_session(
+        session_name=session_name,
+        wait_seconds=wait_seconds,
+    )
+
+    if result.get("ok"):
+        # Limpa o cooldown para alertar imediatamente caso volte a cair no futuro
+        sync_cache_delete(WAHA_DOWN_ALERT_CACHE_KEY)
+        return {**result, "notified": False}
+
+    # Evita spam no sininho caso continue desconectado por várias horas
+    if sync_cache_get(WAHA_DOWN_ALERT_CACHE_KEY):
+        return {**result, "notified": False, "skipped_cooldown": True}
+
+    status = str(result.get("status") or "UNKNOWN")
+    needs_qr = bool(result.get("needs_qr"))
+    if needs_qr:
+        title = "WhatsApp precisa de novo QR Code"
+        body = (
+            "A sessão do WhatsApp (WAHA) foi desconectada e aguarda leitura de um novo QR Code. "
+            "Abra WhatsApp Config no painel para reconectar."
+        )
+    elif status == "UNREACHABLE":
+        title = "WhatsApp (WAHA) fora do ar"
+        body = (
+            "O servidor do WhatsApp não respondeu à verificação automática. "
+            "Acesse WhatsApp Config no painel ou avise o suporte técnico."
+        )
+    else:
+        title = "WhatsApp desconectado"
+        body = (
+            f"A sessão do WhatsApp está em estado '{status}' e não reconectou automaticamente. "
+            "Acesse WhatsApp Config no painel para reiniciar ou ler um novo QR Code."
+        )
+
+    recipients = list(
+        User.objects.filter(role__in=["teacher", "professor", "programador", "programmer", "admin"])
+        .values_list("username", flat=True)
+        .distinct()
+    )
+    notified_users = []
+    for uname in recipients:
+        try:
+            NotificationDispatcher.dispatch_to_user(
+                username=uname,
+                title=title,
+                body=body,
+                category="waha_alert",
+                url="/dashboard?tab=whatsapp",
+                send_push=True,
+                send_whatsapp=False,
+            )
+            notified_users.append(uname)
+        except Exception as exc:
+            logger.warning(f"[WAHA Health] Falha ao notificar '{uname}': {exc}")
+
+    if notified_users:
+        sync_cache_set(WAHA_DOWN_ALERT_CACHE_KEY, status, ttl=WAHA_DOWN_ALERT_TTL_SECONDS)
+
+    return {**result, "notified": bool(notified_users), "notified_users": notified_users}

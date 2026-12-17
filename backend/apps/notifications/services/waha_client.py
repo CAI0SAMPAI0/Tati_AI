@@ -54,13 +54,15 @@ class WahaService(WahaHttpClient):
         return WahaHttpClient.get_headers()
 
     @classmethod
-    def get_sessions(cls) -> list[dict[str, Any]]:
-        url = cls.build_url("/api/sessions")
+    def get_sessions(cls, include_all: bool = False) -> list[dict[str, Any]]:
+        path = "/api/sessions?all=true" if include_all else "/api/sessions"
+        url = cls.build_url(path)
         try:
             with cls.client(timeout=5.0) as client:
                 res = client.get(url, headers=cls._get_headers())
                 if res.status_code == 200:
-                    return res.json()
+                    data = res.json()
+                    return data if isinstance(data, list) else []
         except Exception as e:
             logger.warning(f"[WAHA] Error listing sessions: {e}")
         return [{"name": "default", "status": "STOPPED"}]
@@ -234,6 +236,125 @@ class WahaService(WahaHttpClient):
         if working:
             return working[0]
         return preferred
+
+    @classmethod
+    def check_and_recover_session(
+        cls,
+        session_name: str = "professor",
+        wait_seconds: float = 4.0,
+    ) -> dict[str, Any]:
+        """
+        Monitora a sessão principal do WAHA (`professor`).
+        - Se estiver WORKING/CONNECTED: retorna ok=True.
+        - Se estiver FAILED/STOPPED: tenta um soft `/restart` (sem logout) para reconectar
+          automaticamente sem exigir novo QR Code.
+        - Se continuar fora do ar ou pedir novo QR (`SCAN_QR_CODE`): retorna ok=False
+          para que o sistema notifique a Tatiana no painel.
+        """
+        api_url = cls._get_api_url()
+        headers = cls._get_headers()
+        clean_name = cls._clean_session(session_name)
+
+        try:
+            with cls.client(timeout=8.0) as client:
+                res = client.get(f"{api_url}/api/sessions?all=true", headers=headers)
+                if res.status_code != 200:
+                    return {
+                        "ok": False,
+                        "session": clean_name,
+                        "status": f"HTTP_{res.status_code}",
+                        "recovered": False,
+                        "needs_qr": False,
+                    }
+                sessions = res.json() if isinstance(res.json(), list) else []
+        except Exception as exc:
+            logger.warning(f"[WAHA Health] Servidor WAHA inacessível: {exc}")
+            return {
+                "ok": False,
+                "session": clean_name,
+                "status": "UNREACHABLE",
+                "recovered": False,
+                "needs_qr": False,
+                "error": str(exc),
+            }
+
+        target = next((s for s in sessions if s.get("name") == clean_name), None)
+        if not target and sessions:
+            target = next((s for s in sessions if s.get("name") == "default"), sessions[0])
+
+        if not target:
+            return {
+                "ok": False,
+                "session": clean_name,
+                "status": "MISSING",
+                "recovered": False,
+                "needs_qr": True,
+            }
+
+        resolved_name = cls._clean_session(str(target.get("name") or clean_name))
+        status = str(target.get("status") or "UNKNOWN").upper()
+
+        if status in ("WORKING", "CONNECTED"):
+            return {
+                "ok": True,
+                "session": resolved_name,
+                "status": status,
+                "recovered": False,
+                "needs_qr": False,
+            }
+
+        if status == "SCAN_QR_CODE":
+            return {
+                "ok": False,
+                "session": resolved_name,
+                "status": status,
+                "recovered": False,
+                "needs_qr": True,
+            }
+
+        # Tenta auto-recuperar sessão em FAILED / STOPPED com soft restart (sem perder credenciais)
+        if status in ("FAILED", "STOPPED"):
+            logger.warning(f"[WAHA Health] Sessão '{resolved_name}' em {status}. Tentando /restart automático...")
+            try:
+                with cls.client(timeout=12.0) as client:
+                    client.post(f"{api_url}/api/sessions/{resolved_name}/restart", headers=headers)
+                if wait_seconds > 0:
+                    time.sleep(wait_seconds)
+                with cls.client(timeout=8.0) as client:
+                    recheck = client.get(f"{api_url}/api/sessions/{resolved_name}", headers=headers)
+                    if recheck.status_code == 200:
+                        new_status = str((recheck.json() or {}).get("status") or status).upper()
+                    else:
+                        new_status = status
+            except Exception as exc:
+                logger.warning(f"[WAHA Health] Falha no auto-restart de '{resolved_name}': {exc}")
+                new_status = status
+
+            if new_status in ("WORKING", "CONNECTED", "STARTING"):
+                logger.info(f"[WAHA Health] Sessão '{resolved_name}' recuperada automaticamente ({new_status}).")
+                return {
+                    "ok": True,
+                    "session": resolved_name,
+                    "status": new_status,
+                    "recovered": True,
+                    "needs_qr": False,
+                }
+
+            return {
+                "ok": False,
+                "session": resolved_name,
+                "status": new_status,
+                "recovered": False,
+                "needs_qr": new_status == "SCAN_QR_CODE",
+            }
+
+        return {
+            "ok": status == "STARTING",
+            "session": resolved_name,
+            "status": status,
+            "recovered": False,
+            "needs_qr": False,
+        }
 
 
 __all__ = ["WahaHttpClient", "WahaService"]

@@ -62,6 +62,9 @@ def resolve_notification_target_url(
     cat = (category or "").strip().lower()
     text = f"{title or ''} {body or ''}".lower()
 
+    if cat in ("waha_alert", "whatsapp_alert"):
+        return "/dashboard?tab=whatsapp"
+
     if cat in ("student_feedback", "feedback", "bug_report"):
         return "/dashboard?tab=feedbacks" if is_staff else "/profile?tab=feedbacks"
 

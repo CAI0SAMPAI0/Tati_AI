@@ -386,6 +386,10 @@ CELERY_BEAT_SCHEDULE = {
             hour=9, minute=0, day_of_month=1
         ),  # Todo dia 1 às 09:00 Horário de Brasília
     },
+    "check-waha-health-every-30-mins": {
+        "task": "apps.notifications.tasks.check_waha_health_task",
+        "schedule": 1800.0,  # A cada 30 min verifica WAHA, tenta auto-restart e notifica a Tatiana no sistema se cair
+    },
 }
 
 # Django Channels e camada de WebSockets
