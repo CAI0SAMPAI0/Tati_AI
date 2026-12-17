@@ -2337,10 +2337,11 @@ class HermesAgentService:
                 if selected_ids
                 else all_items
             )
+            match_suffix = f' matching "{arg}"' if arg else ""
             if not items:
-                return _respond(f"No authorized Notion pages or Wikis found{f' matching \"{arg}\"' if arg else ''}.")
+                return _respond(f"No authorized Notion pages or Wikis found{match_suffix}.")
             scope_lbl = f" — scoped to {len(selected_ids)} selected page(s) + automatic subpages" if selected_ids else ""
-            lines = [f"**Connected Notion Pages & Wikis ({len(items)}{f' matching \"{arg}\"' if arg else ''}{scope_lbl}):**"]
+            lines = [f"**Connected Notion Pages & Wikis ({len(items)}{match_suffix}{scope_lbl}):**"]
             for it in items[:15]:
                 tag = "WIKI" if it.get("is_wiki") else (it.get("resource_type") or "page").upper()
                 crumb = f"{it['parent_title']} › {it['title']}" if it.get("parent_title") else it["title"]
@@ -2433,7 +2434,8 @@ class HermesAgentService:
             )
             by_lvl = res.get("by_level") or {}
             if not by_lvl:
-                return _respond(f"No topics found{f' for \"{arg}\"' if arg else ''}.")
+                for_suffix = f' for "{arg}"' if arg else ""
+                return _respond(f"No topics found{for_suffix}.")
             lines = [f"**Tati_AI Topics by CEFR Level ({res.get('total_topics', 0)} total):**"]
             for lv, info in by_lvl.items():
                 topic_names = ", ".join(t["title"] for t in (info.get("topics") or [])[:8])
@@ -2533,7 +2535,8 @@ class HermesAgentService:
             res = HermesTatiToolExecutor.execute(user=user, action_obj=payload_obj)
             stus = res.get("students") or []
             if not stus:
-                return _respond(f"No students found{f' for \"{arg}\"' if arg else ''}.")
+                for_suffix = f' for "{arg}"' if arg else ""
+                return _respond(f"No students found{for_suffix}.")
             lines = [f"**Tati_AI Students ({len(stus)}):**"]
             for s in stus[:15]:
                 lines.append(
