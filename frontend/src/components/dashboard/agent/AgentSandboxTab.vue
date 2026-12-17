@@ -26,6 +26,7 @@ import type {
   SandboxScenario,
   TrailAgentRefinement,
 } from './types';
+import { renderAgentMarkdown } from '@/utils/agentMarkdown';
 
 const props = defineProps<{
   chatHistory: HermesChatTurn[];
@@ -311,10 +312,10 @@ defineExpose({ scrollToBottom });
               :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="max-w-[86%] rounded-2xl px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap"
+                class="max-w-[86%] rounded-2xl px-4 py-3 text-xs leading-relaxed break-words"
                 :class="
                   msg.role === 'user'
-                    ? 'bg-primary text-white rounded-br-sm'
+                    ? 'bg-primary text-white rounded-br-sm whitespace-pre-wrap'
                     : 'bg-surface border border-border text-text rounded-bl-sm'
                 "
               >
@@ -332,7 +333,12 @@ defineExpose({ scrollToBottom });
                   </button>
                 </div>
 
-                <div>{{ msg.content }}</div>
+                <div v-if="msg.role === 'user'">{{ msg.content }}</div>
+                <div
+                  v-else
+                  class="agent-md-content [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+                  v-html="renderAgentMarkdown(msg.content)"
+                />
 
                 <div
                   v-if="msg.actions && msg.actions.length > 0"

@@ -20,6 +20,7 @@ import TatiLogo from '@/components/ui/TatiLogo.vue';
 import { useTatyAgentWidget } from '@/composables/useTatyAgentWidget';
 import { useSetupVideoUpload } from '@/composables/useSetupVideoUpload';
 import { useAuthStore } from '@/stores/auth';
+import { renderAgentMarkdown } from '@/utils/agentMarkdown';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -31,7 +32,6 @@ const {
   agentName,
   isOpen,
   messages,
-  runningJobs,
   runningJobsCount,
   unreadCompletedCount,
   isSubmitting,
@@ -275,10 +275,10 @@ onMounted(() => {
               :class="msg.role === 'user' ? 'items-end' : 'items-start'"
             >
               <div
-                class="max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[0.8rem] leading-relaxed whitespace-pre-wrap break-words"
+                class="max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[0.8rem] leading-relaxed break-words"
                 :class="
                   msg.role === 'user'
-                    ? 'bg-primary text-white rounded-br-sm'
+                    ? 'bg-primary text-white rounded-br-sm whitespace-pre-wrap'
                     : msg.status === 'error'
                       ? 'bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200 rounded-bl-sm'
                       : 'bg-bg-secondary border border-border text-text rounded-bl-sm'
@@ -288,7 +288,12 @@ onMounted(() => {
                   <AlertCircle class="w-3.5 h-3.5" />
                   Aviso
                 </div>
-                {{ msg.content }}
+                <template v-if="msg.role === 'user'">{{ msg.content }}</template>
+                <div
+                  v-else
+                  class="agent-md-content [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+                  v-html="renderAgentMarkdown(msg.content)"
+                />
 
                 <!-- Action Verification Links -->
                 <div v-if="msg.actions && msg.actions.length > 0" class="mt-2.5 pt-2 border-t border-border/60 flex flex-wrap gap-1.5">
@@ -307,10 +312,9 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- Live Running Job Bubble -->
+            <!-- Live Running Job Bubble (clean & concise) -->
             <div
-              v-for="job in runningJobs"
-              :key="job.job_id"
+              v-if="runningJobsCount > 0"
               class="flex items-start"
             >
               <div class="max-w-[88%] rounded-2xl rounded-bl-sm bg-bg-secondary border border-primary/35 px-3.5 py-2.5 text-xs text-text space-y-1">
@@ -318,11 +322,8 @@ onMounted(() => {
                   <Loader2 class="w-3.5 h-3.5 animate-spin" />
                   Processando em segundo plano...
                 </div>
-                <p v-if="job.prompt" class="text-[0.7rem] text-text font-medium line-clamp-2">
-                  "{{ job.prompt }}"
-                </p>
                 <p class="text-[0.72rem] text-text-muted leading-snug">
-                  Mesmo se você fechar o pop-up ou sair do sistema, continuo executando e salvo tudo no seu histórico com notificação ao finalizar.
+                  Pode fechar o pop-up ou sair do sistema tranquilamente — eu continuo executando e te aviso quando terminar.
                 </p>
               </div>
             </div>
