@@ -112,6 +112,22 @@ export const ENDPOINTS = {
   DASHBOARD_CONFIG_INTEGRATIONS: '/dashboard/config/integrations',
   DASHBOARD_CONFIG_NOTION_TEST: '/dashboard/config/integrations/notion/test',
   DASHBOARD_CONFIG_NOTION_PAGES: '/dashboard/config/integrations/notion/pages',
+  DASHBOARD_CONFIG_CALENDAR_TEST: '/dashboard/config/integrations/calendar/test',
+  DASHBOARD_CONFIG_CALENDAR_UPCOMING: '/dashboard/config/integrations/calendar/upcoming',
+  DASHBOARD_CONFIG_CONNECTIONS_MANUAL: '/dashboard/config/integrations/manual',
+  DASHBOARD_CONFIG_AGENT_APPROVALS: '/dashboard/config/agent/approvals',
+  DASHBOARD_CONFIG_AGENT_APPROVAL_DETAIL: (id: string) =>
+    `/dashboard/config/agent/approvals/${encodeURIComponent(id)}`,
+  DASHBOARD_CONFIG_AGENT_APPROVAL_APPROVE: (id: string) =>
+    `/dashboard/config/agent/approvals/${encodeURIComponent(id)}/approve`,
+  DASHBOARD_CONFIG_AGENT_APPROVAL_REJECT: (id: string) =>
+    `/dashboard/config/agent/approvals/${encodeURIComponent(id)}/reject`,
+  DASHBOARD_CONFIG_AGENT_BRIEFING: (username: string) =>
+    `/dashboard/config/agent/briefing/${encodeURIComponent(username)}`,
+  DASHBOARD_CONFIG_AGENT_POST_CLASS: '/dashboard/config/agent/post-class',
+  DASHBOARD_CONFIG_AGENT_CO_CREATE_TRAIL: '/dashboard/config/agent/co-create-trail',
+  DASHBOARD_CONFIG_AGENT_GOALS: (username: string) =>
+    `/dashboard/config/agent/goals/${encodeURIComponent(username)}`,
   DASHBOARD_CONFIG_SETUP_VIDEO: '/dashboard/config/setup-video',
   DASHBOARD_CONFIG_SETUP_VIDEO_UPLOAD: '/dashboard/config/setup-video/upload',
   DASHBOARD_CONFIG_SETUP_VIDEO_SIGNATURE: '/dashboard/config/setup-video/upload-signature',

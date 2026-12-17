@@ -1462,10 +1462,11 @@ class HermesAgentService:
             updates["NOTION_TOKEN"] = notion_key
 
         tg_cfg = hermes_cfg.get("telegram") or {}
+        tg_released = bool(tg_cfg.get("release_enabled", False))
         tg_token = StaffIntegrationsService.get_decrypted_secret(user, "telegram_bot_token")
-        if channel in ("telegram", "both") and tg_token:
+        if tg_released and channel in ("telegram", "both") and tg_token:
             updates["TELEGRAM_BOT_TOKEN"] = tg_token
-        if channel in ("telegram", "both") and tg_cfg.get("chat_id"):
+        if tg_released and channel in ("telegram", "both") and tg_cfg.get("chat_id"):
             updates["TELEGRAM_HOME_CHANNEL"] = str(tg_cfg["chat_id"]).strip()
             updates["TELEGRAM_ALLOWED_USERS"] = str(
                 tg_cfg.get("allowed_users") or tg_cfg["chat_id"]

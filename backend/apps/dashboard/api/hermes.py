@@ -530,3 +530,193 @@ def get_hermes_agent_api_docs(request: HttpRequest):
     }
 
 
+# ==============================================================================
+# PHASE 2: INBOX DE APROVAÇÕES, CO-CRIAÇÃO DE TRILHAS, PÓS-AULA 30s, BRIEFING & OBJETIVOS
+# ==============================================================================
+
+
+@dashboard_router.get("/config/agent/approvals", auth=auth_required)
+def list_agent_approvals(
+    request: HttpRequest,
+    status: Optional[str] = None,
+    item_type: Optional[str] = None,
+    student_username: Optional[str] = None,
+    limit: int = 50,
+):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import AgentApprovalInboxService
+
+    return AgentApprovalInboxService.list_items(
+        staff,
+        status=status,
+        item_type=item_type,
+        student_username=student_username,
+        limit=limit,
+    )
+
+
+@dashboard_router.post("/config/agent/approvals", auth=auth_required)
+def create_agent_approval_item(request: HttpRequest, payload: ApprovalItemCreateInput):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import AgentApprovalInboxService
+
+    return AgentApprovalInboxService.queue_item(
+        staff,
+        item_type=payload.item_type,
+        title=payload.title,
+        summary=payload.summary or "",
+        student_username=payload.student_username or "",
+        payload=payload.payload or {},
+        dashboard_url=payload.dashboard_url or "",
+        created_by_source=payload.created_by_source or "manual",
+    )
+
+
+@dashboard_router.put("/config/agent/approvals/{item_id}", auth=auth_required)
+def update_agent_approval_item(request: HttpRequest, item_id: str, payload: ApprovalItemUpdateInput):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import AgentApprovalInboxService
+
+    try:
+        return AgentApprovalInboxService.update_item(
+            staff,
+            item_id,
+            title=payload.title,
+            summary=payload.summary,
+            payload=payload.payload,
+        )
+    except LookupError as exc:
+        raise HttpError(404, str(exc))
+
+
+@dashboard_router.post("/config/agent/approvals/{item_id}/approve", auth=auth_required)
+def approve_agent_approval_item(
+    request: HttpRequest,
+    item_id: str,
+    payload: Optional[ApprovalActionInput] = None,
+):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import AgentApprovalInboxService
+
+    try:
+        return AgentApprovalInboxService.approve_item(
+            staff,
+            item_id,
+            overrides=payload.overrides if payload else None,
+        )
+    except LookupError as exc:
+        raise HttpError(404, str(exc))
+
+
+@dashboard_router.post("/config/agent/approvals/{item_id}/reject", auth=auth_required)
+def reject_agent_approval_item(
+    request: HttpRequest,
+    item_id: str,
+    payload: Optional[ApprovalActionInput] = None,
+):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import AgentApprovalInboxService
+
+    try:
+        return AgentApprovalInboxService.reject_item(
+            staff,
+            item_id,
+            reason=payload.reason if payload and payload.reason else "",
+        )
+    except LookupError as exc:
+        raise HttpError(404, str(exc))
+
+
+@dashboard_router.get("/config/agent/briefing/{username}", auth=auth_required)
+@dashboard_router.post("/config/agent/briefing/{username}", auth=auth_required)
+def generate_agent_pre_class_briefing(request: HttpRequest, username: str):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import PreClassBriefingService
+
+    res = PreClassBriefingService.generate_briefing(staff, username)
+    if not res.get("ok"):
+        raise HttpError(404, res.get("error") or "Aluno não encontrado.")
+    return res
+
+
+@dashboard_router.post("/config/agent/post-class", auth=auth_required)
+def run_agent_post_class_workflow(request: HttpRequest, payload: PostClassWorkflowInput):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import PostClassWorkflowService
+
+    res = PostClassWorkflowService.run_post_class(
+        staff,
+        username=payload.username,
+        class_notes=payload.class_notes,
+        difficulties=payload.difficulties,
+        vocabulary_points=payload.vocabulary_points,
+        grammar_points=payload.grammar_points,
+        create_flashcards=bool(payload.create_flashcards),
+        generate_images=bool(payload.generate_images),
+        create_simulation=bool(payload.create_simulation),
+        simulation_title=payload.simulation_title,
+        draft_student_message=bool(payload.draft_student_message),
+        message_subject=payload.message_subject,
+        message_body=payload.message_body,
+        message_channels=payload.message_channels,
+        update_notes_and_goals=bool(payload.update_notes_and_goals),
+        next_step_suggestion=payload.next_step_suggestion,
+    )
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível executar o fluxo pós-aula.")
+    return res
+
+
+@dashboard_router.post("/config/agent/co-create-trail", auth=auth_required)
+def run_agent_co_create_trail(request: HttpRequest, payload: TrailCoCreateInput):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import TrailCoCreationService
+
+    res = TrailCoCreationService.co_create_trail(
+        staff,
+        username=payload.username,
+        teacher_brief=payload.teacher_brief,
+        weeks=int(payload.weeks or 4),
+        focus_topics=payload.focus_topics,
+        use_drive_rag=bool(payload.use_drive_rag),
+        include_games=bool(payload.include_games),
+        queue_for_approval=bool(payload.queue_for_approval),
+    )
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível gerar o rascunho da trilha.")
+    return res
+
+
+@dashboard_router.get("/config/agent/goals/{username}", auth=auth_required)
+def get_agent_student_goals(request: HttpRequest, username: str):
+    require_staff_user(request)
+    from shared.agent_phase2_service import StudentGoalsService
+
+    res = StudentGoalsService.get_student_goals(username)
+    if not res.get("ok"):
+        raise HttpError(404, res.get("error") or "Aluno não encontrado.")
+    return res
+
+
+@dashboard_router.put("/config/agent/goals/{username}", auth=auth_required)
+def update_agent_student_goals(request: HttpRequest, username: str, payload: StudentGoalsUpdateInput):
+    staff = require_staff_user(request)
+    from shared.agent_phase2_service import StudentGoalsService
+
+    res = StudentGoalsService.set_student_goals(
+        staff_user=staff,
+        username=username,
+        macro_objective=payload.macro_objective,
+        target_date=payload.target_date,
+        weekly_sessions_target=payload.weekly_sessions_target,
+        weekly_minutes_target=payload.weekly_minutes_target,
+        focus_skills=payload.focus_skills,
+        study_goals=payload.study_goals,
+        custom_prompt=payload.custom_prompt,
+        teacher_notes=payload.teacher_notes,
+    )
+    if not res.get("ok"):
+        raise HttpError(404, res.get("error") or "Aluno não encontrado.")
+    return res
+
+

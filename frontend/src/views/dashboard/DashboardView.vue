@@ -86,26 +86,46 @@ function normalizeSectionParam(raw?: string | null): DashSection | null {
 
 function getInitialSection(): DashSection {
   const fromQuery = normalizeSectionParam(route.query.tab as string);
-  if (fromQuery) return fromQuery;
-  const fromSaved = normalizeSectionParam(localStorage.getItem('tati_last_dashboard_tab'));
-  if (fromSaved) return fromSaved;
+  if (fromQuery) {
+    if (fromQuery === 'rag_materials' && !isProgramadorOnly(user.value)) {
+      return 'overview';
+    }
+    return fromQuery;
+  }
   return 'overview';
 }
 
 const activeSection = ref<DashSection>(getInitialSection());
-const isSidebarOpen = ref(true);
+const isSidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
 const examTargetStudent = ref<string | null>((route.query.student as string) || null);
 
 function handleSetSection(section: DashSection) {
+  if (section === 'rag_materials' && !isProgramador.value) {
+    toast.info('A gestão de RAG & Knowledge é restrita ao Programador.');
+    section = 'overview';
+  }
   activeSection.value = section;
-  localStorage.setItem('tati_last_dashboard_tab', section);
-  router.replace({ query: { ...route.query, tab: section } });
+  const nextQuery: Record<string, any> = { ...route.query, tab: section };
+  if (section !== 'agent') {
+    delete nextQuery.agent_tab;
+  }
+  router.replace({ query: nextQuery });
 }
+
+watch(
+  [isLoaded, isProgramador, activeSection],
+  ([loaded, isProg, current]) => {
+    if (loaded && !isProg && current === 'rag_materials') {
+      activeSection.value = 'overview';
+      router.replace({ query: { ...route.query, tab: 'overview' } });
+    }
+  },
+  { immediate: true },
+);
 
 function handleOpenStudentExam(username: string) {
   examTargetStudent.value = username;
   activeSection.value = 'exams';
-  localStorage.setItem('tati_last_dashboard_tab', 'exams');
   router.replace({ query: { ...route.query, tab: 'exams', student: username } });
 }
 
@@ -317,7 +337,7 @@ function handleDashboardUpdated(event: any) {
 }
 
 onMounted(() => {
-  if (window.innerWidth < 768) {
+  if (window.innerWidth < 1024) {
     isSidebarOpen.value = false;
   }
   loadDashboardData();
@@ -403,6 +423,7 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
     <DashboardSidebar
       :active-section="activeSection"
       :is-open="isSidebarOpen"
+      :is-programador="isProgramador"
       @set-section="handleSetSection"
       @close="isSidebarOpen = false"
     />
@@ -695,8 +716,8 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
         <!-- 8. CEFR MATERIALS SECTION -->
         <CefrSection v-else-if="activeSection === 'cefr'" />
 
-        <!-- 8.2 RAG & KNOWLEDGE MANAGEMENT SECTION -->
-        <RagMaterialsSection v-else-if="activeSection === 'rag_materials'" />
+        <!-- 8.2 RAG & KNOWLEDGE MANAGEMENT SECTION (Programador only) -->
+        <RagMaterialsSection v-else-if="activeSection === 'rag_materials' && isProgramador" />
 
         <!-- 8.5 EXAMS VERIFICATION & STUDENT ANSWERS SECTION -->
         <ExamSection v-else-if="activeSection === 'exams'" :initial-student="examTargetStudent" />

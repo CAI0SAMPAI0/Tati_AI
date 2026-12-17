@@ -923,15 +923,6 @@ onUnmounted(() => {
         </div>
         <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
-            v-if="canAccessPlans(authUser)"
-            type="button"
-            @click="router.push('/profile?tab=plans')"
-            class="px-6 py-3 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-wider shadow-md hover:bg-primary-hover active:scale-95 transition-all cursor-pointer inline-flex items-center gap-2"
-          >
-            <Crown class="w-4 h-4" />
-            Ver Planos no Perfil
-          </button>
-          <button
             type="button"
             @click="activeMainTab = 'weekly'"
             class="px-5 py-3 rounded-2xl border border-border bg-bg-secondary text-text text-xs font-bold hover:border-primary/40 transition-all cursor-pointer inline-flex items-center gap-2"

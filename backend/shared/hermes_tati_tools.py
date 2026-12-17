@@ -511,6 +511,132 @@ class HermesTatiToolExecutor:
             res["action"] = "notion_append_blocks"
             return res
 
+        # === PHASE 2 TOOLS (GOALS, CO-CREATE TRAIL, POST-CLASS 30S, PRE-CLASS BRIEFING, CALENDAR, INBOX) ===
+
+        if act in ("tati_manage_student_goals", "manage_student_goals"):
+            from shared.agent_phase2_service import StudentGoalsService
+
+            uname = str(action_obj.get("username") or "").strip()
+            mode = str(action_obj.get("mode") or "").strip().lower()
+            has_write_fields = any(
+                action_obj.get(k) is not None
+                for k in (
+                    "macro_objective",
+                    "target_date",
+                    "weekly_sessions_target",
+                    "weekly_minutes_target",
+                    "focus_skills",
+                    "study_goals",
+                    "teacher_notes",
+                    "custom_prompt",
+                )
+            )
+            if mode == "set" or (mode != "get" and has_write_fields):
+                res = StudentGoalsService.set_student_goals(
+                    staff_user=user,
+                    username=uname,
+                    macro_objective=action_obj.get("macro_objective"),
+                    target_date=action_obj.get("target_date"),
+                    weekly_sessions_target=action_obj.get("weekly_sessions_target"),
+                    weekly_minutes_target=action_obj.get("weekly_minutes_target"),
+                    focus_skills=action_obj.get("focus_skills"),
+                    study_goals=action_obj.get("study_goals"),
+                    teacher_notes=action_obj.get("teacher_notes"),
+                    custom_prompt=action_obj.get("custom_prompt"),
+                )
+            else:
+                res = StudentGoalsService.get_student_goals(uname)
+            res["action"] = "tati_manage_student_goals"
+            return res
+
+        if act in ("tati_co_create_learning_trail", "co_create_learning_trail"):
+            from shared.agent_phase2_service import TrailCoCreationService
+
+            res = TrailCoCreationService.co_create_trail(
+                user,
+                username=str(action_obj.get("username") or ""),
+                teacher_brief=str(action_obj.get("teacher_brief") or action_obj.get("brief") or ""),
+                weeks=int(action_obj.get("weeks") or 4),
+                focus_topics=action_obj.get("focus_topics"),
+                use_drive_rag=bool(action_obj.get("use_drive_rag", True)),
+                include_games=bool(action_obj.get("include_games", True)),
+                queue_for_approval=bool(action_obj.get("queue_for_approval", True)),
+            )
+            res["action"] = "tati_co_create_learning_trail"
+            return res
+
+        if act in ("tati_post_class_workflow", "post_class_workflow"):
+            from shared.agent_phase2_service import PostClassWorkflowService
+
+            res = PostClassWorkflowService.run_post_class(
+                user,
+                username=str(action_obj.get("username") or ""),
+                class_notes=str(action_obj.get("class_notes") or action_obj.get("notes") or ""),
+                difficulties=action_obj.get("difficulties"),
+                vocabulary_points=action_obj.get("vocabulary_points"),
+                grammar_points=action_obj.get("grammar_points"),
+                cards=action_obj.get("cards"),
+                create_flashcards=bool(action_obj.get("create_flashcards", True)),
+                generate_images=bool(action_obj.get("generate_images", True)),
+                create_simulation=bool(action_obj.get("create_simulation", True)),
+                simulation_title=action_obj.get("simulation_title"),
+                simulation_prompt=action_obj.get("simulation_prompt"),
+                draft_student_message=bool(action_obj.get("draft_student_message", True)),
+                message_subject=action_obj.get("message_subject"),
+                message_body=action_obj.get("message_body"),
+                message_channels=action_obj.get("message_channels"),
+                update_notes_and_goals=bool(action_obj.get("update_notes_and_goals", True)),
+                next_step_suggestion=action_obj.get("next_step_suggestion"),
+            )
+            res["action"] = "tati_post_class_workflow"
+            return res
+
+        if act in ("tati_generate_pre_class_briefing", "generate_pre_class_briefing", "pre_class_briefing"):
+            from shared.agent_phase2_service import PreClassBriefingService
+
+            res = PreClassBriefingService.generate_briefing(user, str(action_obj.get("username") or ""))
+            res["action"] = "tati_generate_pre_class_briefing"
+            return res
+
+        if act in ("tati_list_upcoming_classes", "list_upcoming_classes"):
+            from shared.integrations_service import StaffIntegrationsService
+
+            res = StaffIntegrationsService.get_upcoming_calendar_classes(
+                user,
+                days_ahead=int(action_obj.get("days_ahead") or 7),
+            )
+            res["action"] = "tati_list_upcoming_classes"
+            return res
+
+        if act in ("tati_queue_approval_item", "queue_approval_item"):
+            from shared.agent_phase2_service import AgentApprovalInboxService
+
+            res = AgentApprovalInboxService.queue_item(
+                user,
+                item_type=str(action_obj.get("item_type") or "learning_trail"),
+                title=str(action_obj.get("title") or "Item para revisão"),
+                summary=str(action_obj.get("summary") or ""),
+                student_username=str(action_obj.get("student_username") or ""),
+                payload=action_obj.get("payload") if isinstance(action_obj.get("payload"), dict) else {},
+                dashboard_url=str(action_obj.get("dashboard_url") or ""),
+                created_by_source="agent_chat",
+            )
+            res["action"] = "tati_queue_approval_item"
+            return res
+
+        if act in ("tati_list_approval_items", "list_approval_items"):
+            from shared.agent_phase2_service import AgentApprovalInboxService
+
+            res = AgentApprovalInboxService.list_items(
+                user,
+                status=action_obj.get("status") or "pending",
+                item_type=action_obj.get("item_type"),
+                student_username=action_obj.get("student_username"),
+                limit=int(action_obj.get("limit") or 30),
+            )
+            res["action"] = "tati_list_approval_items"
+            return res
+
         return {"ok": False, "action": act, "error": f"Unknown tool action: '{act}'"}
 
     @classmethod

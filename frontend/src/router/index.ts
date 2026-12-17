@@ -215,13 +215,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'payment',
         name: 'payment',
-        redirect: '/profile?tab=plans',
+        redirect: '/profile',
       },
       {
         path: 'plans',
         alias: ['planos'],
         name: 'plans',
-        redirect: '/profile?tab=plans',
+        redirect: '/profile',
       },
       {
         path: 'receipt',

@@ -24,6 +24,10 @@ import {
   Save,
   RefreshCw,
   HardDrive,
+  Calendar,
+  BookOpenCheck,
+  Lock,
+  ShieldCheck,
 } from 'lucide-vue-next';
 import { API_BASE } from '@/api/client';
 import { useToast } from '@/composables/useToast';
@@ -35,6 +39,9 @@ import type {
   HermesPluginItem,
   SetupTutorialVideo,
   RagDriveConfigSummary,
+  GoogleCalendarConfigSummary,
+  ConnectionManualSection,
+  UpcomingCalendarClass,
 } from './types';
 
 const props = defineProps<{
@@ -56,6 +63,13 @@ const props = defineProps<{
   telegramBotTokenMasked: string;
   telegramChatId: string;
   telegramAllowedUsers: string;
+  telegramReleaseEnabled: boolean;
+  telegramVoiceNotesEnabled: boolean;
+  googleCalendar: GoogleCalendarConfigSummary;
+  googleCalendarIcalUrlInput: string;
+  isTestingCalendar: boolean;
+  upcomingClassesPreview: UpcomingCalendarClass[];
+  connectionsManual: ConnectionManualSection[];
   hermesMcpServers: HermesMcpServerItem[];
   hermesCustomSkills: HermesCustomSkillItem[];
   hermesPlugins: HermesPluginItem[];
@@ -89,6 +103,13 @@ const emit = defineEmits<{
   (e: 'update:telegramBotTokenInput', v: string): void;
   (e: 'update:telegramChatId', v: string): void;
   (e: 'update:telegramAllowedUsers', v: string): void;
+  (e: 'update:telegramReleaseEnabled', v: boolean): void;
+  (e: 'update:telegramVoiceNotesEnabled', v: boolean): void;
+  (e: 'update:googleCalendarEnabled', v: boolean): void;
+  (e: 'update:googleCalendarName', v: string): void;
+  (e: 'update:googleCalendarBriefingMinutes', v: number): void;
+  (e: 'update:googleCalendarIcalUrlInput', v: string): void;
+  (e: 'test-calendar'): void;
   (e: 'clear-secret', field: string): void;
   (e: 'add-mcp', preset?: 'github' | 'playwright' | 'fetch'): void;
   (e: 'remove-mcp', id: string): void;
@@ -111,6 +132,9 @@ const toast = useToast();
 const showAdvancedEngine = ref(props.isProgrammerSandbox || !props.hermesAiKeyConfigured);
 const showRestEndpoints = ref(false);
 const showExtensions = ref(false);
+const showCalendarConfig = ref(false);
+const showConnectionsManual = ref(true);
+const showCalendarIcal = ref(false);
 const useCustomModelInput = ref(false);
 const showHermesAiKey = ref(false);
 const showTelegramToken = ref(false);
@@ -237,7 +261,7 @@ function submitVideo() {
 <template>
   <div class="space-y-6">
     <!-- Resumo das Conexões Ativas -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
       <!-- 1. API do App & MCP -->
       <div class="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-between gap-4">
         <div class="space-y-2">
@@ -311,6 +335,7 @@ function submitVideo() {
         </div>
         <div class="flex items-center gap-2">
           <button
+            v-if="isProgrammerSandbox"
             type="button"
             @click="emit('go-rag')"
             class="flex-1 inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary transition-colors cursor-pointer"
@@ -324,10 +349,11 @@ function submitVideo() {
             @click="emit('sync-drive')"
             :disabled="isSyncingDrive || Boolean(ragDriveConfig?.job?.running)"
             class="inline-flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-primarySoft dark:bg-bg-secondary border border-primary/40 text-xs font-bold text-primary hover:border-primary disabled:opacity-50 transition-colors cursor-pointer"
+            :class="{ 'flex-1': !isProgrammerSandbox }"
             title="Sincronizar pasta do Google Drive agora"
           >
             <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isSyncingDrive || ragDriveConfig?.job?.running }" />
-            Sync
+            {{ isProgrammerSandbox ? 'Sync' : 'Sincronizar Drive' }}
           </button>
         </div>
       </div>
@@ -369,7 +395,44 @@ function submitVideo() {
         </button>
       </div>
 
-      <!-- 3. WhatsApp (WAHA — Somente notificações já configuradas) -->
+      <!-- 4. Google Calendar (Somente leitura iCal) -->
+      <div class="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="w-9 h-9 rounded-xl bg-violet-100/80 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 flex items-center justify-center">
+              <Calendar class="w-4.5 h-4.5" />
+            </div>
+            <span
+              class="px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold"
+              :class="
+                googleCalendar.ical_url_configured
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
+              "
+            >
+              {{ googleCalendar.ical_url_configured ? 'Agenda conectada' : 'Opcional (.ics)' }}
+            </span>
+          </div>
+          <h3 class="text-sm font-display font-bold text-text">Google Calendar</h3>
+          <p class="text-xs text-text-muted leading-relaxed">
+            <template v-if="googleCalendar.ical_url_configured">
+              {{ googleCalendar.calendar_name || 'Agenda de aulas' }} — {{ googleCalendar.last_upcoming_count || 0 }} aula(s) próxima(s) para Briefing Pré-aula automático.
+            </template>
+            <template v-else>
+              Cole seu link secreto iCal (.ics) somente leitura para listar suas próximas aulas e gerar o Briefing de 1 minuto.
+            </template>
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="showCalendarConfig = !showCalendarConfig"
+          class="w-full py-2 px-3 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary transition-colors cursor-pointer"
+        >
+          {{ showCalendarConfig ? 'Fechar agenda' : 'Configurar Calendar' }}
+        </button>
+      </div>
+
+      <!-- 5. WhatsApp (WAHA / Futura Evolution API — Somente notificações) -->
       <div class="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-between gap-4">
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2">
@@ -380,9 +443,9 @@ function submitVideo() {
               Apenas notificações
             </span>
           </div>
-          <h3 class="text-sm font-display font-bold text-text">WhatsApp (WAHA)</h3>
+          <h3 class="text-sm font-display font-bold text-text">WhatsApp (WAHA / Evolution)</h3>
           <p class="text-xs text-text-muted leading-relaxed">
-            Mantido exclusivamente para as notificações já configuradas no sistema. Sem conversa automática pelo agente até autorização da Tatiana.
+            Mantido exclusivamente para notificações configuradas (em avaliação possível migração WAHA → Evolution API). Sem conversa automática do agente.
           </p>
         </div>
         <button
@@ -395,6 +458,102 @@ function submitVideo() {
         </button>
       </div>
     </div>
+
+    <!-- Painel Google Calendar (.ics) -->
+    <section v-if="showCalendarConfig" class="bg-surface border border-primary/40 rounded-2xl p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <Calendar class="w-5 h-5 text-primary" />
+          <div>
+            <h3 class="text-sm font-display font-bold text-text">Configurar Google Calendar (Link Secreto iCal .ics)</h3>
+            <p class="text-xs text-text-muted">Somente leitura — o agente apenas consulta suas próximas aulas para preparar briefings pré-aula.</p>
+          </div>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-text cursor-pointer">
+          <input
+            type="checkbox"
+            :checked="googleCalendar.enabled"
+            @change="emit('update:googleCalendarEnabled', ($event.target as HTMLInputElement).checked)"
+            class="rounded text-primary"
+          />
+          Ativar leitura da agenda
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="md:col-span-2 space-y-1">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold text-text">Endereço secreto no formato iCal (.ics)</label>
+            <button
+              v-if="googleCalendar.ical_url_configured"
+              type="button"
+              @click="emit('clear-secret', 'google_calendar_ical_url')"
+              class="text-[0.68rem] font-semibold text-rose-500 hover:underline cursor-pointer"
+            >
+              Remover link
+            </button>
+          </div>
+          <div class="relative">
+            <input
+              :value="googleCalendarIcalUrlInput"
+              @input="emit('update:googleCalendarIcalUrlInput', ($event.target as HTMLInputElement).value)"
+              :type="showCalendarIcal ? 'text' : 'password'"
+              :placeholder="googleCalendar.ical_url_configured ? `Salvo (${googleCalendar.ical_url_masked}) — deixe vazio para manter` : 'https://calendar.google.com/calendar/ical/.../basic.ics'"
+              autocomplete="off"
+              class="w-full pl-3 pr-9 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+            />
+            <button
+              type="button"
+              @click="showCalendarIcal = !showCalendarIcal"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text cursor-pointer"
+            >
+              <EyeOff v-if="showCalendarIcal" class="w-3.5 h-3.5" />
+              <Eye v-else class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-text">Antecedência do Briefing (min)</label>
+          <input
+            :value="googleCalendar.pre_class_briefing_minutes"
+            @input="emit('update:googleCalendarBriefingMinutes', Number(($event.target as HTMLInputElement).value) || 15)"
+            type="number"
+            min="5"
+            max="120"
+            class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text"
+          />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span class="text-[0.72rem] text-text-muted">
+          Dica: coloque o nome do aluno no título do evento (ex.: <em>"Aula Maria - B1"</em>) para vincular automaticamente.
+        </span>
+        <button
+          type="button"
+          @click="emit('test-calendar')"
+          :disabled="isTestingCalendar"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isTestingCalendar }" />
+          {{ isTestingCalendar ? 'Testando agenda...' : 'Testar agenda (.ics)' }}
+        </button>
+      </div>
+
+      <div v-if="upcomingClassesPreview.length > 0" class="rounded-xl border border-border bg-bg-secondary/50 p-3.5 space-y-2">
+        <div class="text-xs font-bold text-text">Próximas aulas detectadas ({{ upcomingClassesPreview.length }}):</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div v-for="ev in upcomingClassesPreview.slice(0, 6)" :key="ev.uid + ev.start" class="p-2.5 rounded-lg bg-surface border border-border text-xs">
+            <div class="font-bold text-primary">{{ ev.start_label }}</div>
+            <div class="font-semibold text-text truncate">{{ ev.summary }}</div>
+            <div v-if="ev.matched_student" class="text-[0.68rem] text-emerald-600 dark:text-emerald-400">
+              Vinculado a {{ ev.matched_student.name }} ({{ ev.matched_student.level }})
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Detalhes da API REST /agent/* & MCP (Ponto-chave pro Caio) -->
     <section v-if="showRestEndpoints" class="bg-surface border border-primary/40 rounded-2xl p-6 space-y-4">
@@ -466,16 +625,42 @@ function submitVideo() {
       </div>
     </section>
 
-    <!-- Canal do Hermes (Dashboard / Telegram) -->
+    <!-- Canal do Hermes (Dashboard / Telegram — preparado, bloqueado até liberação) -->
     <section class="bg-surface border border-border rounded-2xl p-6 space-y-4">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-primarySoft dark:bg-bg-secondary text-primary flex items-center justify-center shrink-0">
-          <Radio class="w-4.5 h-4.5" />
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-primarySoft dark:bg-bg-secondary text-primary flex items-center justify-center shrink-0">
+            <Radio class="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-base font-display font-bold text-text">Canal de conversa com o Hermes</h2>
+              <span
+                v-if="!telegramReleaseEnabled"
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200"
+              >
+                <Lock class="w-3 h-3" />
+                Telegram em preparo (não liberado)
+              </span>
+            </div>
+            <p class="text-xs text-text-muted">
+              Escolha o canal de acesso ao agente. O Telegram já está estruturado com suporte a áudio/celular, mas permanece bloqueado até confirmação final com a Tatiana.
+            </p>
+          </div>
         </div>
-        <div>
-          <h2 class="text-base font-display font-bold text-text">Canal de conversa com o Hermes</h2>
-          <p class="text-xs text-text-muted">Escolha se prefere falar com o agente só pelo Dashboard ou também no Telegram.</p>
-        </div>
+
+        <label
+          v-if="isProgrammerSandbox"
+          class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text cursor-pointer"
+        >
+          <input
+            type="checkbox"
+            :checked="telegramReleaseEnabled"
+            @change="emit('update:telegramReleaseEnabled', ($event.target as HTMLInputElement).checked)"
+            class="rounded text-primary"
+          />
+          Liberar Telegram (Dev)
+        </label>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -483,17 +668,21 @@ function submitVideo() {
           v-for="opt in CHANNEL_OPTIONS"
           :key="opt.id"
           type="button"
+          :disabled="opt.id !== 'dashboard' && !telegramReleaseEnabled"
           @click="emit('update:hermesChannel', opt.id)"
-          class="text-left p-4 rounded-xl border transition-colors cursor-pointer"
-          :class="
+          class="text-left p-4 rounded-xl border transition-colors"
+          :class="[
+            opt.id !== 'dashboard' && !telegramReleaseEnabled ? 'opacity-55 cursor-not-allowed bg-bg-secondary/30 border-border' : 'cursor-pointer',
             hermesChannel === opt.id
               ? 'bg-primarySoft/60 dark:bg-bg-secondary border-primary'
-              : 'bg-bg-secondary/40 border-border hover:border-primary/50'
-          "
+              : 'bg-bg-secondary/40 border-border hover:border-primary/50',
+          ]"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-text">{{ opt.title }}</span>
+            <Lock v-if="opt.id !== 'dashboard' && !telegramReleaseEnabled" class="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span
+              v-else
               class="w-3.5 h-3.5 rounded-full border-2 shrink-0"
               :class="hermesChannel === opt.id ? 'border-primary bg-primary' : 'border-text-subtle'"
             />
@@ -502,14 +691,25 @@ function submitVideo() {
         </button>
       </div>
 
-      <!-- Campos Telegram (exibidos apenas quando selecionado) -->
+      <!-- Campos Telegram (visíveis para o Programador pré-configurar ou quando liberado) -->
       <div
-        v-if="hermesChannel === 'telegram' || hermesChannel === 'both'"
+        v-if="telegramReleaseEnabled || isProgrammerSandbox"
         class="rounded-xl border border-border bg-bg-secondary/60 p-4 space-y-3"
       >
-        <div class="text-xs font-bold text-text flex items-center gap-2">
-          <Send class="w-4 h-4 text-sky-500" />
-          Credenciais do Bot Telegram
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-bold text-text flex items-center gap-2">
+            <Send class="w-4 h-4 text-sky-500" />
+            Credenciais do Bot Telegram {{ !telegramReleaseEnabled ? '(pré-configuração bloqueada até liberação)' : '' }}
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-[0.72rem] font-semibold text-text-muted cursor-pointer">
+            <input
+              type="checkbox"
+              :checked="telegramVoiceNotesEnabled"
+              @change="emit('update:telegramVoiceNotesEnabled', ($event.target as HTMLInputElement).checked)"
+              class="rounded text-primary"
+            />
+            Aceitar notas de voz (áudio)
+          </label>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="space-y-1">
@@ -554,7 +754,7 @@ function submitVideo() {
             />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-text">IDs permitidos (opcional)</label>
+            <label class="text-xs font-semibold text-text">IDs permitidos (segurança)</label>
             <input
               :value="telegramAllowedUsers"
               @input="emit('update:telegramAllowedUsers', ($event.target as HTMLInputElement).value)"
@@ -564,6 +764,53 @@ function submitVideo() {
             />
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- Manual Passo a Passo de Conexões para a Tatiana -->
+    <section class="bg-surface border border-border rounded-2xl p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-primarySoft dark:bg-bg-secondary text-primary flex items-center justify-center shrink-0">
+            <BookOpenCheck class="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <h2 class="text-base font-display font-bold text-text">Manual de Conexões — Passo a Passo para a Tatiana</h2>
+            <p class="text-xs text-text-muted">Guia direto de como conectar Google Calendar, Notion, Google Drive, E-mail/App e preparar o Telegram.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          @click="showConnectionsManual = !showConnectionsManual"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-bg-secondary text-xs font-semibold text-text hover:border-primary cursor-pointer"
+        >
+          <ChevronUp v-if="showConnectionsManual" class="w-3.5 h-3.5" />
+          <ChevronDown v-else class="w-3.5 h-3.5" />
+          {{ showConnectionsManual ? 'Recolher manual' : 'Abrir manual' }}
+        </button>
+      </div>
+
+      <div v-if="showConnectionsManual" class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border">
+        <article
+          v-for="sec in connectionsManual"
+          :key="sec.id"
+          class="rounded-xl border border-border bg-bg-secondary/40 p-4 space-y-2.5"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="text-xs font-display font-bold text-text">{{ sec.title }}</h3>
+            <span class="px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-surface border border-border text-text-muted shrink-0">
+              {{ sec.status_hint }}
+            </span>
+          </div>
+          <p class="text-[0.73rem] text-text-muted leading-relaxed">{{ sec.why }}</p>
+          <ol class="space-y-1 text-[0.73rem] text-text list-decimal list-inside">
+            <li v-for="(step, idx) in sec.steps" :key="idx" class="leading-relaxed">{{ step }}</li>
+          </ol>
+          <div class="flex items-start gap-1.5 pt-1 text-[0.68rem] text-emerald-700 dark:text-emerald-300">
+            <ShieldCheck class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{{ sec.security_note }}</span>
+          </div>
+        </article>
       </div>
     </section>
 

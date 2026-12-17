@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import {
   Bot,
   Save,
@@ -13,6 +14,8 @@ import {
   BarChart3,
   FileCode2,
   RefreshCw,
+  Inbox,
+  Wand2,
 } from 'lucide-vue-next';
 import { apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
@@ -23,6 +26,8 @@ import { useTatyAgentWidget } from '@/composables/useTatyAgentWidget';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 
 import AgentObjectiveTab from './AgentObjectiveTab.vue';
+import AgentApprovalsTab from './AgentApprovalsTab.vue';
+import AgentWorkflowsTab from './AgentWorkflowsTab.vue';
 import AgentKnowledgeTab from './AgentKnowledgeTab.vue';
 import AgentConnectionsTab from './AgentConnectionsTab.vue';
 import AgentSandboxTab from './AgentSandboxTab.vue';
@@ -48,12 +53,17 @@ import {
   type FloatingWidgetMode,
   type CefrAutonomousReviewStatus,
   type RagDriveConfigSummary,
+  type GoogleCalendarConfigSummary,
+  type ConnectionManualSection,
+  type UpcomingCalendarClass,
 } from './types';
 
 const emit = defineEmits<{
   (e: 'navigate-section', section: 'whatsapp' | 'rag_materials'): void;
 }>();
 
+const route = useRoute();
+const router = useRouter();
 const toast = useToast();
 const { user: authUser } = useAuth();
 const floatingWidget = useTatyAgentWidget();
@@ -61,12 +71,36 @@ const cefrReviewStatus = ref<CefrAutonomousReviewStatus | null>(null);
 const isRunningCefrReview = ref(false);
 const ragDriveConfig = ref<RagDriveConfigSummary | null>(null);
 const isSyncingDrive = ref(false);
+const pendingApprovalsCount = ref(0);
+const approvalsTabRef = ref<InstanceType<typeof AgentApprovalsTab> | null>(null);
 
-type AgentTabId = 'objective' | 'knowledge' | 'connections' | 'sandbox' | 'report' | 'prompts';
-const activeTab = ref<AgentTabId>('objective');
+type AgentTabId = 'objective' | 'approvals' | 'workflows' | 'knowledge' | 'connections' | 'sandbox' | 'report' | 'prompts';
+const VALID_AGENT_TABS: AgentTabId[] = [
+  'objective',
+  'approvals',
+  'workflows',
+  'knowledge',
+  'connections',
+  'sandbox',
+  'report',
+  'prompts',
+];
+const AGENT_SUBTAB_STORAGE_KEY = 'tati_last_agent_subtab';
+
+function resolveInitialAgentTab(): AgentTabId {
+  const fromQuery = String(route.query.agent_tab || '').trim();
+  if (VALID_AGENT_TABS.includes(fromQuery as AgentTabId)) {
+    return fromQuery as AgentTabId;
+  }
+  return 'objective';
+}
+
+const activeTab = ref<AgentTabId>(resolveInitialAgentTab());
 
 const TABS: Array<{ id: AgentTabId; label: string; icon: any }> = [
   { id: 'objective', label: 'Objetivo e Tom', icon: Target },
+  { id: 'approvals', label: 'Inbox de Aprovações', icon: Inbox },
+  { id: 'workflows', label: 'Assistente de Aulas', icon: Wand2 },
   { id: 'knowledge', label: 'Conhecimento', icon: BookOpen },
   { id: 'connections', label: 'Conexões', icon: Plug },
   { id: 'sandbox', label: 'Testes e Ajustes', icon: FlaskConical },
@@ -141,6 +175,22 @@ const telegramBotTokenConfigured = ref(false);
 const telegramBotTokenMasked = ref('');
 const telegramChatId = ref('');
 const telegramAllowedUsers = ref('');
+const telegramReleaseEnabled = ref(false);
+const telegramVoiceNotesEnabled = ref(true);
+
+const googleCalendar = ref<GoogleCalendarConfigSummary>({
+  enabled: false,
+  calendar_name: '',
+  pre_class_briefing_minutes: 15,
+  ical_url_configured: false,
+  ical_url_masked: '',
+  last_tested_at: null,
+  last_upcoming_count: 0,
+});
+const googleCalendarIcalUrlInput = ref('');
+const isTestingCalendar = ref(false);
+const upcomingClassesPreview = ref<UpcomingCalendarClass[]>([]);
+const connectionsManual = ref<ConnectionManualSection[]>([]);
 
 const hermesMcpServers = ref<HermesMcpServerItem[]>([]);
 const hermesCustomSkills = ref<HermesCustomSkillItem[]>([]);
@@ -246,6 +296,19 @@ function hydrateIntegrations(res: any) {
   telegramBotTokenMasked.value = tg.bot_token_masked || '';
   telegramChatId.value = tg.chat_id || '';
   telegramAllowedUsers.value = tg.allowed_users || '';
+  telegramReleaseEnabled.value = Boolean(tg.release_enabled);
+  telegramVoiceNotesEnabled.value = tg.voice_notes_enabled !== false;
+
+  const gcal = res.google_calendar || {};
+  googleCalendar.value = {
+    enabled: Boolean(gcal.enabled),
+    calendar_name: gcal.calendar_name || '',
+    pre_class_briefing_minutes: Number(gcal.pre_class_briefing_minutes) || 15,
+    ical_url_configured: Boolean(gcal.ical_url_configured),
+    ical_url_masked: gcal.ical_url_masked || '',
+    last_tested_at: gcal.last_tested_at || null,
+    last_upcoming_count: Number(gcal.last_upcoming_count || 0),
+  };
 
   hermesMcpServers.value = Array.isArray(h.mcp_servers)
     ? h.mcp_servers.map((m: any) => ({
@@ -423,6 +486,8 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
         persona_instructions: hermesPersona.value.trim(),
         trail_agent: trailAgent.value,
         telegram: {
+          release_enabled: telegramReleaseEnabled.value,
+          voice_notes_enabled: telegramVoiceNotesEnabled.value,
           chat_id: telegramChatId.value.trim(),
           allowed_users: telegramAllowedUsers.value.trim(),
         },
@@ -455,6 +520,11 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
             target_agents: p.target_agents.length ? p.target_agents : ['hermes'],
           })),
       },
+      google_calendar: {
+        enabled: googleCalendar.value.enabled,
+        calendar_name: googleCalendar.value.calendar_name,
+        pre_class_briefing_minutes: googleCalendar.value.pre_class_briefing_minutes,
+      },
       secrets: {} as Record<string, string>,
       clear_secrets: Array.from(secretsToClear.value),
     };
@@ -462,6 +532,9 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     if (notionApiKeyInput.value.trim()) payload.secrets.notion_api_key = notionApiKeyInput.value.trim();
     if (hermesAiKeyInput.value.trim()) payload.secrets.hermes_ai_api_key = hermesAiKeyInput.value.trim();
     if (telegramBotTokenInput.value.trim()) payload.secrets.telegram_bot_token = telegramBotTokenInput.value.trim();
+    if (googleCalendarIcalUrlInput.value.trim()) {
+      payload.secrets.google_calendar_ical_url = googleCalendarIcalUrlInput.value.trim();
+    }
 
     const updated = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS, payload);
     setActivityCache(getIntegrationsCacheKey(), updated, TTL_1_DAY_MS);
@@ -469,6 +542,7 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     notionApiKeyInput.value = '';
     hermesAiKeyInput.value = '';
     telegramBotTokenInput.value = '';
+    googleCalendarIcalUrlInput.value = '';
     secretsToClear.value = new Set();
 
     if (alsoSyncHermes) {
@@ -610,6 +684,11 @@ function markClearSecret(field: string) {
     telegramBotTokenConfigured.value = false;
     telegramBotTokenMasked.value = '';
     telegramBotTokenInput.value = '';
+  } else if (field === 'google_calendar_ical_url') {
+    googleCalendar.value.ical_url_configured = false;
+    googleCalendar.value.ical_url_masked = '';
+    googleCalendarIcalUrlInput.value = '';
+    upcomingClassesPreview.value = [];
   }
   toast.info('Chave marcada para remoção — clique em Salvar para confirmar.');
 }
@@ -922,31 +1001,103 @@ async function handleResetPrompt(name: string) {
   }
 }
 
+async function loadPendingApprovalsCount() {
+  try {
+    const res = await apiGet<any>(`${ENDPOINTS.DASHBOARD_CONFIG_AGENT_APPROVALS}?status=pending&limit=1`);
+    pendingApprovalsCount.value = Number(res?.pending_count || 0);
+  } catch {
+    // non-blocking
+  }
+}
+
+async function loadConnectionsManual() {
+  try {
+    const res = await apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_CONNECTIONS_MANUAL);
+    if (Array.isArray(res?.sections)) {
+      connectionsManual.value = res.sections;
+    }
+  } catch {
+    // non-blocking
+  }
+}
+
+async function handleTestGoogleCalendar() {
+  isTestingCalendar.value = true;
+  try {
+    const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_CALENDAR_TEST, {
+      ical_url: googleCalendarIcalUrlInput.value.trim() || null,
+      days_ahead: 7,
+    });
+    if (res?.ok) {
+      if (res.calendar_name) googleCalendar.value.calendar_name = res.calendar_name;
+      googleCalendar.value.last_upcoming_count = Number(res.count || 0);
+      upcomingClassesPreview.value = Array.isArray(res.events) ? res.events : [];
+      toast.success(`Google Calendar conectado! ${res.count || 0} aula(s) encontrada(s) nos próximos 7 dias.`);
+    } else {
+      toast.error(res?.error || 'Não foi possível validar o link .ics do Google Calendar.');
+    }
+  } catch (err: any) {
+    toast.error(err?.message || 'Erro ao testar Google Calendar.');
+  } finally {
+    isTestingCalendar.value = false;
+  }
+}
+
 function switchTab(tab: AgentTabId) {
+  if (!VALID_AGENT_TABS.includes(tab)) tab = 'objective';
   activeTab.value = tab;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(AGENT_SUBTAB_STORAGE_KEY, tab);
+  }
+  if (route.query.agent_tab !== tab) {
+    router.replace({ query: { ...route.query, tab: 'agent', agent_tab: tab } });
+  }
   if (tab === 'sandbox') {
     loadHermesStatus(false);
     sandboxTabRef.value?.scrollToBottom();
   } else if (tab === 'prompts' && promptsList.value.length === 0) {
     loadPrompts(false);
+  } else if (tab === 'approvals') {
+    approvalsTabRef.value?.reload();
   }
 }
+
+watch(
+  () => route.query.agent_tab,
+  (nextSubtab) => {
+    const raw = String(nextSubtab || '').trim();
+    if (VALID_AGENT_TABS.includes(raw as AgentTabId) && raw !== activeTab.value) {
+      activeTab.value = raw as AgentTabId;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(AGENT_SUBTAB_STORAGE_KEY, raw);
+      }
+    }
+  },
+);
 
 function handleWsUpdate(event?: any) {
   const sec = event?.detail?.section;
   if (sec === 'config') {
     loadIntegrations(true);
     if (activeTab.value === 'sandbox') loadHermesStatus(true);
+  } else if (sec === 'agent') {
+    loadPendingApprovalsCount();
+    if (activeTab.value === 'approvals') approvalsTabRef.value?.reload();
   } else if (sec === 'prompts') {
     loadPrompts(true);
   }
 }
 
 onMounted(() => {
+  if (route.query.agent_tab !== activeTab.value) {
+    router.replace({ query: { ...route.query, tab: 'agent', agent_tab: activeTab.value } });
+  }
   loadIntegrations(false);
   loadHermesStatus(false);
   loadMetaEndpoints();
   loadPrompts(false);
+  loadPendingApprovalsCount();
+  loadConnectionsManual();
   window.addEventListener('dashboard-updated', handleWsUpdate);
 });
 
@@ -1041,6 +1192,20 @@ onUnmounted(() => {
         <component :is="tab.icon" class="w-4 h-4 shrink-0" />
         <span>{{ tab.label }}</span>
         <span
+          v-if="tab.id === 'workflows'"
+          class="px-1.5 py-0.5 rounded-full text-[0.62rem] font-extrabold"
+          :class="activeTab === tab.id ? 'bg-white/25 text-white' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'"
+        >
+          Em breve
+        </span>
+        <span
+          v-if="tab.id === 'approvals' && pendingApprovalsCount > 0"
+          class="px-1.5 py-0.5 rounded-full text-[0.65rem] font-extrabold"
+          :class="activeTab === tab.id ? 'bg-white/25 text-white' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'"
+        >
+          {{ pendingApprovalsCount }}
+        </span>
+        <span
           v-if="tab.id === 'sandbox' && trailAgent.refinements.length > 0"
           class="px-1.5 py-0.5 rounded-full text-[0.65rem] font-extrabold"
           :class="activeTab === tab.id ? 'bg-white/20 text-white' : 'bg-bg-secondary text-primary'"
@@ -1050,7 +1215,7 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <div v-if="isLoadingConfig && activeTab !== 'report' && activeTab !== 'prompts'" class="py-16 flex justify-center">
+    <div v-if="isLoadingConfig && !['report', 'prompts', 'approvals', 'workflows'].includes(activeTab)" class="py-16 flex justify-center">
       <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
     </div>
 
@@ -1066,6 +1231,20 @@ onUnmounted(() => {
         @widget-mode-changed="handleWidgetModeChanged"
         @preview-floating-widget="handlePreviewFloatingWidget"
         @run-cefr-review-now="handleRunCefrReviewNow"
+      />
+
+      <AgentApprovalsTab
+        v-else-if="activeTab === 'approvals'"
+        ref="approvalsTabRef"
+        @pending-count="pendingApprovalsCount = $event"
+      />
+
+      <AgentWorkflowsTab
+        v-else-if="activeTab === 'workflows'"
+        :calendar-configured="googleCalendar.ical_url_configured"
+        @open-approvals="switchTab('approvals')"
+        @open-connections="switchTab('connections')"
+        @approval-created="loadPendingApprovalsCount"
       />
 
       <AgentKnowledgeTab
@@ -1117,6 +1296,13 @@ onUnmounted(() => {
         :telegram-bot-token-masked="telegramBotTokenMasked"
         :telegram-chat-id="telegramChatId"
         :telegram-allowed-users="telegramAllowedUsers"
+        :telegram-release-enabled="telegramReleaseEnabled"
+        :telegram-voice-notes-enabled="telegramVoiceNotesEnabled"
+        :google-calendar="googleCalendar"
+        :google-calendar-ical-url-input="googleCalendarIcalUrlInput"
+        :is-testing-calendar="isTestingCalendar"
+        :upcoming-classes-preview="upcomingClassesPreview"
+        :connections-manual="connectionsManual"
         :hermes-mcp-servers="hermesMcpServers"
         :hermes-custom-skills="hermesCustomSkills"
         :hermes-plugins="hermesPlugins"
@@ -1147,6 +1333,13 @@ onUnmounted(() => {
         @update:telegram-bot-token-input="telegramBotTokenInput = $event"
         @update:telegram-chat-id="telegramChatId = $event"
         @update:telegram-allowed-users="telegramAllowedUsers = $event"
+        @update:telegram-release-enabled="telegramReleaseEnabled = $event"
+        @update:telegram-voice-notes-enabled="telegramVoiceNotesEnabled = $event"
+        @update:google-calendar-enabled="googleCalendar.enabled = $event"
+        @update:google-calendar-name="googleCalendar.calendar_name = $event"
+        @update:google-calendar-briefing-minutes="googleCalendar.pre_class_briefing_minutes = $event"
+        @update:google-calendar-ical-url-input="googleCalendarIcalUrlInput = $event"
+        @test-calendar="handleTestGoogleCalendar"
         @clear-secret="markClearSecret"
         @add-mcp="addMcpServer"
         @remove-mcp="hermesMcpServers = hermesMcpServers.filter((s) => s.id !== $event)"

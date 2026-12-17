@@ -9,7 +9,7 @@ import ToastContainer from '../ui/ToastContainer.vue';
 const route = useRoute();
 const router = useRouter();
 const { isLoaded, isAuthenticated } = useAuth();
-const isSidebarOpen = ref(true);
+const isSidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
 
 watch(
   [isLoaded, isAuthenticated],

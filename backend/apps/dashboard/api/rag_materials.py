@@ -28,7 +28,7 @@ def list_rag_materials(
     Lista todos os materiais de RAG & Conhecimento cadastrados (CEFR, Drive, Notion, Uploads)
     com estatísticas agregadas e cache invalidado automaticamente.
     """
-    staff = require_staff_user(request)
+    staff = require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     return RagMaterialsService.list_materials(
@@ -54,7 +54,7 @@ def create_rag_material(
     Adiciona um novo material ao RAG (upload de PDF/TXT/MD/PPTX/DOCX ou nota textual)
     e vetoriza imediatamente seus chunks no VectorStore.
     """
-    staff = require_staff_user(request)
+    staff = require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     try:
@@ -83,7 +83,7 @@ def sync_rag_materials(
     Sincroniza materiais existentes (VectorStore, CEFR References & Modules, Google Drive mirror
     e páginas selecionadas do Notion) para a base de gestão RAG.
     """
-    staff = require_staff_user(request)
+    staff = require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     include_notion = payload.include_notion if payload is not None else True
@@ -102,7 +102,7 @@ def test_rag_query(request: HttpRequest, payload: RagTestQueryIn):
     Testa uma pergunta de aluno diretamente no índice vetorial RAG e retorna
     os chunks recuperados com scores de similaridade e citações.
     """
-    require_staff_user(request)
+    require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     return RagMaterialsService.test_query(query=payload.query, top_k=payload.top_k)
@@ -125,7 +125,7 @@ def load_rag_drive_folders(request: HttpRequest, payload: RagDriveFoldersIn):
     Lista ao vivo as subpastas de uma pasta pública do Google Drive (bloqueando PESSOAIS automaticamente)
     e persiste a seleção escolhida para indexação streaming.
     """
-    require_staff_user(request)
+    require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     try:
@@ -176,7 +176,7 @@ def update_rag_material(
     """
     Edita título, origem, metadados, conteúdo textual ou ativa/pausa um material no índice RAG.
     """
-    staff = require_staff_user(request)
+    staff = require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     try:
@@ -204,7 +204,7 @@ def reindex_rag_material(request: HttpRequest, material_id: str):
     """
     Remove chunks antigos e re-indexa os vetores de um material específico no RAG.
     """
-    staff = require_staff_user(request)
+    staff = require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     try:
@@ -219,7 +219,7 @@ def delete_rag_material(request: HttpRequest, material_id: str):
     """
     Remove um material RAG da base de gestão e expulsa seus vetores correspondentes do VectorStore.
     """
-    require_staff_user(request)
+    require_programmer_user(request)
     from apps.dashboard.rag import RagMaterialsService
 
     try:

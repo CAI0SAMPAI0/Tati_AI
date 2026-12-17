@@ -252,3 +252,36 @@ def reset_config_prompt(request: HttpRequest, prompt_name: str):
     except ValueError as e:
         raise HttpError(400, str(e))
 
+
+@dashboard_router.post("/config/integrations/calendar/test", auth=auth_required)
+def test_config_google_calendar(request: HttpRequest, payload: Optional[CalendarTestInput] = None):
+    """Tests the staff user's private Google Calendar iCal (.ics) link and returns upcoming classes."""
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    override_url = payload.ical_url if payload else None
+    days_ahead = int(payload.days_ahead or 7) if payload else 7
+    return StaffIntegrationsService.test_google_calendar_connection(
+        staff,
+        override_url=override_url,
+        days_ahead=days_ahead,
+    )
+
+
+@dashboard_router.get("/config/integrations/calendar/upcoming", auth=auth_required)
+def list_config_google_calendar_upcoming(request: HttpRequest, days_ahead: int = 7):
+    """Returns upcoming scheduled classes from the connected Google Calendar with matched students."""
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    return StaffIntegrationsService.get_upcoming_calendar_classes(staff, days_ahead=days_ahead)
+
+
+@dashboard_router.get("/config/integrations/manual", auth=auth_required)
+def get_config_connections_manual(request: HttpRequest):
+    """Returns the step-by-step connection manual for Teacher Tatiana."""
+    require_staff_user(request)
+    from shared.agent_phase2_service import build_connections_manual
+
+    return {"ok": True, "sections": build_connections_manual()}
+

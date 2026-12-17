@@ -22,6 +22,7 @@ SECRET_FIELDS = (
     "hermes_ai_api_key",
     "telegram_bot_token",
     "instinct_api_key",
+    "google_calendar_ical_url",
 )
 
 VALID_MCP_TRANSPORTS = ("http", "sse", "stdio")
@@ -1241,6 +1242,7 @@ class StaffIntegrationsService:
         secrets_map = store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
         notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
         hermes_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
+        gcal_cfg = store.get("google_calendar") if isinstance(store.get("google_calendar"), dict) else {}
 
         masked_secrets: Dict[str, Dict[str, Any]] = {}
         for field in SECRET_FIELDS:
@@ -1310,12 +1312,23 @@ class StaffIntegrationsService:
                     "api_key_masked": masked_secrets["instinct_api_key"]["masked"],
                 },
                 "telegram": {
+                    "release_enabled": bool(tg_cfg.get("release_enabled", False)),
+                    "voice_notes_enabled": bool(tg_cfg.get("voice_notes_enabled", True)),
                     "bot_token_configured": masked_secrets["telegram_bot_token"]["configured"],
                     "bot_token_masked": masked_secrets["telegram_bot_token"]["masked"],
                     "chat_id": str(tg_cfg.get("chat_id") or ""),
                     "allowed_users": str(tg_cfg.get("allowed_users") or ""),
                 },
                 "last_synced_at": hermes_cfg.get("last_synced_at"),
+            },
+            "google_calendar": {
+                "enabled": bool(gcal_cfg.get("enabled", masked_secrets["google_calendar_ical_url"]["configured"])),
+                "calendar_name": str(gcal_cfg.get("calendar_name") or ""),
+                "pre_class_briefing_minutes": max(5, min(int(gcal_cfg.get("pre_class_briefing_minutes") or 15), 120)),
+                "ical_url_configured": masked_secrets["google_calendar_ical_url"]["configured"],
+                "ical_url_masked": masked_secrets["google_calendar_ical_url"]["masked"],
+                "last_tested_at": gcal_cfg.get("last_tested_at"),
+                "last_upcoming_count": int(gcal_cfg.get("last_upcoming_count") or 0),
             },
             "providers_catalog": HERMES_PROVIDERS_CATALOG,
             "secrets": masked_secrets,
@@ -1338,6 +1351,7 @@ class StaffIntegrationsService:
         secrets_map = dict(store.get("secrets") or {}) if isinstance(store.get("secrets"), dict) else {}
         notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
         hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
+        gcal_cfg = dict(store.get("google_calendar") or {}) if isinstance(store.get("google_calendar"), dict) else {}
 
         # 1. Update secrets safely
         clear_keys = set(payload.get("clear_secrets") or [])
@@ -1345,6 +1359,7 @@ class StaffIntegrationsService:
 
         notion_in = payload.get("notion") if isinstance(payload.get("notion"), dict) else {}
         hermes_in = payload.get("hermes") if isinstance(payload.get("hermes"), dict) else {}
+        gcal_in = payload.get("google_calendar") if isinstance(payload.get("google_calendar"), dict) else {}
 
         if "api_key" in notion_in and notion_in.get("api_key") is not None:
             incoming_secrets["notion_api_key"] = notion_in.get("api_key")
@@ -1354,6 +1369,8 @@ class StaffIntegrationsService:
             incoming_secrets["telegram_bot_token"] = hermes_in["telegram"].get("bot_token")
         if isinstance(hermes_in.get("instinct"), dict) and hermes_in["instinct"].get("api_key") is not None:
             incoming_secrets["instinct_api_key"] = hermes_in["instinct"].get("api_key")
+        if "ical_url" in gcal_in and gcal_in.get("ical_url") is not None:
+            incoming_secrets["google_calendar_ical_url"] = gcal_in.get("ical_url")
 
         for field in SECRET_FIELDS:
             if field in clear_keys:
@@ -1448,19 +1465,43 @@ class StaffIntegrationsService:
             if isinstance(hermes_in.get("telegram"), dict):
                 tg_in = hermes_in["telegram"]
                 tg_cur = dict(hermes_cfg.get("telegram") or {}) if isinstance(hermes_cfg.get("telegram"), dict) else {}
+                if "release_enabled" in tg_in and getattr(user, "is_programmer", False):
+                    tg_cur["release_enabled"] = bool(tg_in.get("release_enabled"))
+                if "voice_notes_enabled" in tg_in:
+                    tg_cur["voice_notes_enabled"] = bool(tg_in.get("voice_notes_enabled"))
                 if "chat_id" in tg_in:
                     tg_cur["chat_id"] = str(tg_in.get("chat_id") or "").strip()[:80]
                 if "allowed_users" in tg_in:
                     tg_cur["allowed_users"] = str(tg_in.get("allowed_users") or "").strip()[:200]
                 hermes_cfg["telegram"] = tg_cur
 
+            # Guard: keep channel locked to 'dashboard' while Telegram is not yet released
+            tg_state = hermes_cfg.get("telegram") if isinstance(hermes_cfg.get("telegram"), dict) else {}
+            if not bool(tg_state.get("release_enabled", False)):
+                hermes_cfg["channel"] = "dashboard"
+
             # Remove legacy WhatsApp Hermes channel settings (Hermes uses Dashboard and/or Telegram only)
             hermes_cfg.pop("whatsapp", None)
+
+        # 4. Update Google Calendar (read-only iCal feed)
+        if gcal_in:
+            if "enabled" in gcal_in:
+                gcal_cfg["enabled"] = bool(gcal_in.get("enabled"))
+            if "calendar_name" in gcal_in:
+                gcal_cfg["calendar_name"] = str(gcal_in.get("calendar_name") or "").strip()[:140]
+            if "pre_class_briefing_minutes" in gcal_in:
+                try:
+                    gcal_cfg["pre_class_briefing_minutes"] = max(
+                        5, min(int(gcal_in.get("pre_class_briefing_minutes") or 15), 120)
+                    )
+                except (TypeError, ValueError):
+                    gcal_cfg["pre_class_briefing_minutes"] = 15
 
         now_iso = datetime.now(timezone.utc).isoformat()
         store["secrets"] = secrets_map
         store["notion"] = notion_cfg
         store["hermes"] = hermes_cfg
+        store["google_calendar"] = gcal_cfg
         # Clean up removed legacy keys if present
         store.pop("other", None)
         store["updated_at"] = now_iso
@@ -1655,3 +1696,50 @@ class StaffIntegrationsService:
                 "error": f"Connection error: {e}",
                 "discovered_pages": [],
             }
+
+    @classmethod
+    def test_google_calendar_connection(
+        cls,
+        user,
+        *,
+        override_url: Optional[str] = None,
+        days_ahead: int = 7,
+    ) -> Dict[str, Any]:
+        from shared.agent_phase2_service import GoogleCalendarIcsService
+
+        url = (override_url or "").strip()
+        if not url or "••••" in url:
+            url = cls.get_decrypted_secret(user, "google_calendar_ical_url")
+        if not url:
+            return {
+                "ok": False,
+                "error": "Cole o link secreto iCal (.ics) do seu Google Calendar antes de testar.",
+                "events": [],
+            }
+
+        res = GoogleCalendarIcsService.fetch_upcoming_classes(url, days_ahead=days_ahead)
+        if res.get("ok"):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                store = cls._get_raw_store(user)
+                gcal_cfg = dict(store.get("google_calendar") or {}) if isinstance(store.get("google_calendar"), dict) else {}
+                gcal_cfg["last_tested_at"] = now_iso
+                gcal_cfg["last_upcoming_count"] = int(res.get("count") or 0)
+                if not gcal_cfg.get("calendar_name") and res.get("calendar_name"):
+                    gcal_cfg["calendar_name"] = str(res["calendar_name"])[:140]
+                store["google_calendar"] = gcal_cfg
+                cls._save_raw_store(user, store)
+            except Exception:
+                pass
+        return res
+
+    @classmethod
+    def get_upcoming_calendar_classes(cls, user, *, days_ahead: int = 7) -> Dict[str, Any]:
+        from shared.agent_phase2_service import GoogleCalendarIcsService
+
+        url = cls.get_decrypted_secret(user, "google_calendar_ical_url")
+        if not url:
+            return {"ok": True, "configured": False, "calendar_name": "", "count": 0, "events": []}
+        res = GoogleCalendarIcsService.fetch_upcoming_classes(url, days_ahead=days_ahead)
+        res["configured"] = True
+        return res

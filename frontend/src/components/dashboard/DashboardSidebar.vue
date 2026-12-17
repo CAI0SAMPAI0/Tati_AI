@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import {
   PieChart,
   Users,
@@ -37,9 +38,10 @@ export type DashSection =
   | 'learning_trails'
   | 'agent';
 
-defineProps<{
+const props = defineProps<{
   activeSection: DashSection;
   isOpen: boolean;
+  isProgramador?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -47,7 +49,7 @@ const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
-const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
+const allNavItems: Array<{ id: DashSection; icon: any; label: string; programmerOnly?: boolean }> = [
   { id: 'overview', icon: PieChart, label: 'Overview' },
   { id: 'students', icon: Users, label: 'Students' },
   { id: 'reports', icon: LineChart, label: 'Reports' },
@@ -56,7 +58,7 @@ const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
   { id: 'games', icon: Gamepad2, label: 'Games' },
   { id: 'news', icon: Newspaper, label: 'News' },
   { id: 'cefr', icon: BookOpen, label: 'CEFR Materials' },
-  { id: 'rag_materials', icon: Brain, label: 'RAG & Knowledge' },
+  { id: 'rag_materials', icon: Brain, label: 'RAG & Knowledge', programmerOnly: true },
   { id: 'exams', icon: ExamIcon, label: 'Exams' },
   { id: 'learning_trails', icon: Compass, label: 'Learning Trails' },
   { id: 'premium', icon: Zap, label: "Taty's Materials" },
@@ -64,6 +66,10 @@ const navItems: Array<{ id: DashSection; icon: any; label: string }> = [
   { id: 'whatsapp', icon: WhatsAppIcon, label: 'WhatsApp Config' },
   { id: 'agent', icon: Bot, label: "Taty's Agent" },
 ];
+
+const navItems = computed(() =>
+  allNavItems.filter((item) => !item.programmerOnly || Boolean(props.isProgramador)),
+);
 
 function handleSelectSection(id: DashSection) {
   emit('setSection', id);

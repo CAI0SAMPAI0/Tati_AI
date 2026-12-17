@@ -620,6 +620,142 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "tati_manage_student_goals",
+        "description": (
+            "Read or update a student's structured study goals (macro_objective, target_date, "
+            "weekly_sessions_target, weekly_minutes_target, focus_skills, teacher_notes, custom_prompt). "
+            "Automatically syncs with Teacher Tati AI tutor context."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {
+                "username": {"type": "string"},
+                "mode": {"type": "string", "enum": ["get", "set"], "default": "get"},
+                "macro_objective": {"type": "string"},
+                "target_date": {"type": "string"},
+                "weekly_sessions_target": {"type": "integer"},
+                "weekly_minutes_target": {"type": "integer"},
+                "focus_skills": {"type": "array", "items": {"type": "string"}},
+                "study_goals": {"type": "array", "items": {"type": "string"}},
+                "teacher_notes": {"type": "string"},
+                "custom_prompt": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_co_create_learning_trail",
+        "description": (
+            "Co-create a draft Learning Trail from Teacher Tatiana's instructions by combining "
+            "Google Drive/RAG materials, real published app activities, and student weaknesses. "
+            "Saves LOCKED draft and queues in Approval Inbox for Tatiana's 1-click review."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "teacher_brief"],
+            "properties": {
+                "username": {"type": "string"},
+                "teacher_brief": {"type": "string"},
+                "weeks": {"type": "integer", "default": 4},
+                "focus_topics": {"type": "array", "items": {"type": "string"}},
+                "use_drive_rag": {"type": "boolean", "default": True},
+                "include_games": {"type": "boolean", "default": True},
+                "queue_for_approval": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_post_class_workflow",
+        "description": (
+            "Run the 30-second Post-Class workflow after a live lesson: drafts student notes/goals update, "
+            "unpublished flashcard deck (with Colab SDXL images), unpublished roleplay simulation, "
+            "trail next-step suggestion, and follow-up student message — all queued in Approval Inbox."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "class_notes"],
+            "properties": {
+                "username": {"type": "string"},
+                "class_notes": {"type": "string"},
+                "difficulties": {"type": "array", "items": {"type": "string"}},
+                "vocabulary_points": {"type": "array", "items": {"type": "string"}},
+                "grammar_points": {"type": "array", "items": {"type": "string"}},
+                "cards": {"type": "array", "items": {"type": "object"}},
+                "create_flashcards": {"type": "boolean", "default": True},
+                "generate_images": {"type": "boolean", "default": True},
+                "create_simulation": {"type": "boolean", "default": True},
+                "draft_student_message": {"type": "boolean", "default": True},
+                "message_subject": {"type": "string"},
+                "message_body": {"type": "string"},
+                "message_channels": {"type": "array", "items": {"type": "string"}},
+                "update_notes_and_goals": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "tati_generate_pre_class_briefing",
+        "description": (
+            "Generate a crisp 1-minute Pre-Class Briefing for a student: recent performance, "
+            "recurring grammar errors, pronunciation accuracy, structured goals, teacher notes, "
+            "and 3 warm-up suggestions pulled from Google Drive/RAG."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {"username": {"type": "string"}},
+        },
+    },
+    {
+        "name": "tati_list_upcoming_classes",
+        "description": "Read upcoming scheduled lessons from Teacher Tatiana's connected Google Calendar (.ics) with automatic student matching.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"days_ahead": {"type": "integer", "default": 7}},
+        },
+    },
+    {
+        "name": "tati_queue_approval_item",
+        "description": "Queue a draft action (learning_trail, student_goals, flashcard_deck, simulation, student_message, feedback_reply, exam) in Tatiana's Approval Inbox for 1-click review.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_type", "title"],
+            "properties": {
+                "item_type": {
+                    "type": "string",
+                    "enum": [
+                        "learning_trail",
+                        "student_goals",
+                        "flashcard_deck",
+                        "simulation",
+                        "exam",
+                        "student_message",
+                        "feedback_reply",
+                        "post_class_bundle",
+                        "cefr_review",
+                    ],
+                },
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
+                "student_username": {"type": "string"},
+                "payload": {"type": "object"},
+                "dashboard_url": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_list_approval_items",
+        "description": "List pending or reviewed items in Teacher Tatiana's Approval Inbox.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["pending", "approved", "rejected", "failed", "all"], "default": "pending"},
+                "item_type": {"type": "string"},
+                "student_username": {"type": "string"},
+                "limit": {"type": "integer", "default": 30},
+            },
+        },
+    },
+    {
         "name": "notion_search",
         "description": "Search pages, databases, and Wikis inside the user's connected Notion workspace (respects selected page scope).",
         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},

@@ -103,3 +103,68 @@ class RagDriveConfig(models.Model):
 
     def __str__(self):
         return f"DriveConfig({self.folder_id})"
+
+
+class AgentApprovalItemType(models.TextChoices):
+    LEARNING_TRAIL = "learning_trail", "Learning Trail (Rascunho)"
+    STUDENT_GOALS = "student_goals", "Objetivos & Metas do Aluno"
+    FLASHCARD_DECK = "flashcard_deck", "Flashcard Deck (Rascunho)"
+    SIMULATION = "simulation", "Simulação de Conversação (Rascunho)"
+    EXAM = "exam", "Exam / Avaliação Trimestral"
+    STUDENT_MESSAGE = "student_message", "Mensagem / E-mail para Aluno"
+    FEEDBACK_REPLY = "feedback_reply", "Resposta de Feedback"
+    POST_CLASS_BUNDLE = "post_class_bundle", "Pacote Pós-aula (30s)"
+    CEFR_REVIEW = "cefr_review", "Revisão CEFR Materials"
+
+
+class AgentApprovalStatus(models.TextChoices):
+    PENDING = "pending", "Aguardando Aprovação"
+    APPROVED = "approved", "Aprovado e Aplicado"
+    REJECTED = "rejected", "Descartado"
+    FAILED = "failed", "Erro ao Aplicar"
+
+
+class AgentApprovalItem(models.Model):
+    """
+    Inbox central de aprovações do Taty's Agent ("Inbox da Tati").
+    Tudo que o agente cria ou propõe em segundo plano (trilhas, objetivos, pacotes pós-aula,
+    flashcards, simulações, e-mails/mensagens e revisões) passa por aqui para revisão,
+    edição opcional e aprovação com 1 clique da Tatiana.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner_profile = models.CharField(max_length=64, default="tatiana", db_index=True)
+    item_type = models.CharField(
+        max_length=40,
+        choices=AgentApprovalItemType.choices,
+        default=AgentApprovalItemType.LEARNING_TRAIL,
+        db_index=True,
+    )
+    status = models.CharField(
+        max_length=24,
+        choices=AgentApprovalStatus.choices,
+        default=AgentApprovalStatus.PENDING,
+        db_index=True,
+    )
+    student_username = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    title = models.CharField(max_length=255)
+    summary = models.TextField(blank=True, default="")
+    payload = models.JSONField(default=dict, blank=True)
+    result_info = models.JSONField(default=dict, blank=True)
+    dashboard_url = models.CharField(max_length=500, blank=True, default="")
+    created_by_source = models.CharField(max_length=64, blank=True, default="agent_chat")
+    reviewed_by = models.CharField(max_length=150, blank=True, default="")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "agent_approval_items"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["owner_profile", "status", "-created_at"]),
+            models.Index(fields=["student_username", "status"]),
+        ]
+
+    def __str__(self):
+        return f"[{self.status}] {self.item_type}: {self.title}"

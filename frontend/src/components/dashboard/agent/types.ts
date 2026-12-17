@@ -47,6 +47,74 @@ export interface RagDriveConfigSummary {
   } | null;
 }
 
+export interface GoogleCalendarConfigSummary {
+  enabled: boolean;
+  calendar_name: string;
+  pre_class_briefing_minutes: number;
+  ical_url_configured: boolean;
+  ical_url_masked: string;
+  last_tested_at?: string | null;
+  last_upcoming_count?: number;
+}
+
+export interface UpcomingCalendarClass {
+  uid: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  start: string;
+  end: string;
+  start_label: string;
+  minutes_until: number;
+  matched_student?: {
+    username: string;
+    name: string;
+    level: string;
+  } | null;
+}
+
+export interface ConnectionManualSection {
+  id: string;
+  title: string;
+  status_hint: string;
+  why: string;
+  steps: string[];
+  security_note: string;
+}
+
+export interface AgentApprovalItem {
+  id: string;
+  owner_profile: string;
+  item_type: string;
+  item_type_label: string;
+  status: 'pending' | 'approved' | 'rejected' | 'failed';
+  status_label: string;
+  student_username: string;
+  title: string;
+  summary: string;
+  payload: Record<string, any>;
+  result_info: Record<string, any>;
+  dashboard_url: string;
+  created_by_source: string;
+  reviewed_by: string;
+  reviewed_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface StructuredStudentGoals {
+  macro_objective: string;
+  target_date: string;
+  weekly_sessions_target: number;
+  weekly_minutes_target: number;
+  focus_skills: string[];
+  study_goals: string[];
+  custom_prompt: string;
+  teacher_notes: string;
+  updated_at?: string | null;
+  updated_by?: string;
+}
+
 export interface TrailAgentConfig {
   agent_name: string;
   brand_name: string;

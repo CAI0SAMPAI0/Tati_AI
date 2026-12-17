@@ -29,10 +29,44 @@ const router = useRouter();
 const toast = useToast();
 const { user, accent } = useAuth();
 
-const isSidebarOpen = ref(true);
+function getLocalDateStamp(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getLogoIntroStorageKey(username?: string | null): string {
+  const clean = String(username || '').trim().toLowerCase() || 'guest';
+  return `tati_logo_intro_seen_day:${clean}`;
+}
+
+function shouldShowLogoIntroToday(username?: string | null): boolean {
+  if (typeof window === 'undefined') return false;
+  if (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return false;
+  }
+  try {
+    const key = getLogoIntroStorageKey(username);
+    const today = getLocalDateStamp();
+    if (localStorage.getItem(key) === today) {
+      return false;
+    }
+    localStorage.setItem(key, today);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isSidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
 const isLevelingModalOpen = ref(false);
 const isStartingLeveling = ref(false);
-const showLogoIntro = ref(true);
+const showLogoIntro = ref(shouldShowLogoIntroToday(user.value?.username));
 let logoIntroTimer: ReturnType<typeof setTimeout> | null = null;
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 
@@ -396,19 +430,13 @@ function handleSwitchToVoice() {
 }
 
 onMounted(() => {
-  if (window.innerWidth < 768) {
+  if (window.innerWidth < 1024) {
     isSidebarOpen.value = false;
   }
-  const prefersReduced =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (prefersReduced) {
-    showLogoIntro.value = false;
-  } else {
+  if (showLogoIntro.value) {
     logoIntroTimer = setTimeout(() => {
       showLogoIntro.value = false;
-    }, 950);
+    }, 860);
   }
 });
 
@@ -422,15 +450,16 @@ onUnmounted(() => {
 
 <template>
   <div class="flex h-screen bg-bg overflow-hidden relative">
-    <!-- Tatiana Logo Signature Entrance -->
+    <!-- Tatiana Logo Signature Entrance (once per day, 60fps GPU-composited) -->
     <div
       v-if="showLogoIntro"
-      class="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center bg-bg/75 backdrop-blur-md tati-logo-splash-overlay"
+      class="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center bg-bg/95 tati-logo-splash-overlay"
       aria-hidden="true"
     >
       <div class="relative flex items-center justify-center tati-logo-entrance">
         <div
-          class="absolute -inset-4 rounded-full bg-primary/25 blur-2xl"
+          class="absolute -inset-6 rounded-full"
+          style="background: radial-gradient(circle, var(--primary-dim) 0%, transparent 70%);"
         />
         <div
           class="absolute -inset-1.5 rounded-full p-[2.5px] tati-logo-halo-spin"
@@ -438,11 +467,11 @@ onUnmounted(() => {
         >
           <div class="w-full h-full rounded-full bg-bg" />
         </div>
-        <div class="relative w-24 h-24 rounded-full border-2 border-primary/50 shadow-glow overflow-hidden bg-surface flex items-center justify-center">
+        <div class="relative w-24 h-24 rounded-full border-2 border-primary/50 overflow-hidden bg-surface flex items-center justify-center">
           <TatiLogo :size="96" class="w-full h-full object-cover rounded-full" />
         </div>
       </div>
-      <p class="mt-4 font-display text-sm font-bold tracking-wide text-primary tati-page-enter">
+      <p class="mt-4 font-display text-sm font-bold tracking-wide text-primary">
         Teacher Tati AI
       </p>
     </div>

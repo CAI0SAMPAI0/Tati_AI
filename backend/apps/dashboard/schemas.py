@@ -249,8 +249,74 @@ class ExamTeacherGradeInput(BaseModel):
 class IntegrationsUpdateInput(BaseModel):
     notion: Optional[Dict[str, Any]] = None
     hermes: Optional[Dict[str, Any]] = None
+    google_calendar: Optional[Dict[str, Any]] = None
     secrets: Optional[Dict[str, Optional[str]]] = None
     clear_secrets: Optional[List[str]] = None
+
+
+class CalendarTestInput(BaseModel):
+    ical_url: Optional[str] = None
+    days_ahead: Optional[int] = 7
+
+
+class ApprovalItemCreateInput(BaseModel):
+    item_type: str = "learning_trail"
+    title: str
+    summary: Optional[str] = ""
+    student_username: Optional[str] = ""
+    payload: Optional[Dict[str, Any]] = None
+    dashboard_url: Optional[str] = ""
+    created_by_source: Optional[str] = "manual"
+
+
+class ApprovalItemUpdateInput(BaseModel):
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
+
+
+class ApprovalActionInput(BaseModel):
+    reason: Optional[str] = ""
+    overrides: Optional[Dict[str, Any]] = None
+
+
+class StudentGoalsUpdateInput(BaseModel):
+    macro_objective: Optional[str] = None
+    target_date: Optional[str] = None
+    weekly_sessions_target: Optional[int] = None
+    weekly_minutes_target: Optional[int] = None
+    focus_skills: Optional[List[str]] = None
+    study_goals: Optional[List[str]] = None
+    custom_prompt: Optional[str] = None
+    teacher_notes: Optional[str] = None
+
+
+class TrailCoCreateInput(BaseModel):
+    username: str
+    teacher_brief: str
+    weeks: Optional[int] = 4
+    focus_topics: Optional[List[str]] = None
+    use_drive_rag: Optional[bool] = True
+    include_games: Optional[bool] = True
+    queue_for_approval: Optional[bool] = True
+
+
+class PostClassWorkflowInput(BaseModel):
+    username: str
+    class_notes: str
+    difficulties: Optional[List[str]] = None
+    vocabulary_points: Optional[List[str]] = None
+    grammar_points: Optional[List[str]] = None
+    create_flashcards: Optional[bool] = True
+    generate_images: Optional[bool] = True
+    create_simulation: Optional[bool] = True
+    simulation_title: Optional[str] = None
+    draft_student_message: Optional[bool] = True
+    message_subject: Optional[str] = None
+    message_body: Optional[str] = None
+    message_channels: Optional[List[str]] = None
+    update_notes_and_goals: Optional[bool] = True
+    next_step_suggestion: Optional[str] = None
 
 
 class NotionTestInput(BaseModel):

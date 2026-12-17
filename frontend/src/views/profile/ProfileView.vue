@@ -30,14 +30,12 @@ import {
   AlertTriangle,
   ChevronRight,
   Bell,
-  Crown,
   Mail,
   SlidersHorizontal,
   X,
   Check,
 } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
-import { canAccessPlans } from '@/utils';
 import { useToast } from '@/composables/useToast';
 import { apiGet, apiPut, apiPost, apiDelete, apiUpload } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
@@ -47,13 +45,13 @@ import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
-import PlansView from '@/views/plans/PlansView.vue';
 
-type Tab = 'personal' | 'plans' | 'achievements' | 'feedbacks' | 'security';
+type Tab = 'personal' | 'achievements' | 'feedbacks' | 'security';
+const VALID_PROFILE_TABS: Tab[] = ['personal', 'achievements', 'feedbacks', 'security'];
+const PROFILE_TAB_STORAGE_KEY = 'tati_last_profile_tab';
 
 const TABS: { id: Tab; label: string; icon: any }[] = [
   { id: 'personal', label: 'Personal Info', icon: UserIcon },
-  { id: 'plans', label: 'Plans & Billing', icon: Crown },
   { id: 'achievements', label: 'Achievements', icon: Trophy },
   { id: 'feedbacks', label: "Tatiana's Replies", icon: MessageSquareHeart },
   { id: 'security', label: 'Security', icon: Lock },
@@ -64,29 +62,50 @@ const route = useRoute();
 const toast = useToast();
 const { user, logout, updateUserData } = useAuth();
 
-const canSeePlans = computed(() => canAccessPlans(user.value));
-const visibleTabs = computed(() =>
-  TABS.filter((t) => t.id !== 'plans' || canSeePlans.value)
-);
+const visibleTabs = computed(() => TABS);
 
-const tab = ref<Tab>('personal');
-
-function syncTabFromQuery() {
-  const qTab = route.query.tab as string;
-  if (qTab && ['personal', 'plans', 'achievements', 'feedbacks', 'security'].includes(qTab)) {
-    if (qTab === 'plans' && !canSeePlans.value) {
-      tab.value = 'personal';
-      return;
+function resolveInitialProfileTab(): Tab {
+  const qTab = String(route.query.tab || '').trim();
+  if (VALID_PROFILE_TABS.includes(qTab as Tab)) {
+    return qTab as Tab;
+  }
+  if (typeof window !== 'undefined') {
+    const saved = String(localStorage.getItem(PROFILE_TAB_STORAGE_KEY) || '').trim();
+    if (VALID_PROFILE_TABS.includes(saved as Tab)) {
+      return saved as Tab;
     }
-    tab.value = qTab as Tab;
+  }
+  return 'personal';
+}
+
+const tab = ref<Tab>(resolveInitialProfileTab());
+
+function selectProfileTab(nextTab: Tab) {
+  if (!VALID_PROFILE_TABS.includes(nextTab)) nextTab = 'personal';
+  tab.value = nextTab;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(PROFILE_TAB_STORAGE_KEY, nextTab);
+  }
+  if (route.query.tab !== nextTab) {
+    router.replace({ query: { ...route.query, tab: nextTab } });
   }
 }
 
-watch(canSeePlans, (allowed) => {
-  if (!allowed && tab.value === 'plans') {
-    tab.value = 'personal';
+function syncTabFromQuery() {
+  const qTab = String(route.query.tab || '').trim();
+  if (VALID_PROFILE_TABS.includes(qTab as Tab)) {
+    tab.value = qTab as Tab;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(PROFILE_TAB_STORAGE_KEY, qTab);
+    }
+  } else if (qTab === 'plans' || !qTab) {
+    const fallback = resolveInitialProfileTab();
+    tab.value = fallback;
+    if (route.query.tab !== fallback) {
+      router.replace({ query: { ...route.query, tab: fallback } });
+    }
   }
-});
+}
 
 // Verifica os parâmetros da URL para definir a aba ativa
 onMounted(() => {
@@ -534,18 +553,9 @@ onBeforeRouteLeave(() => {
 
 onMounted(() => {
   fetchUserProfile();
-  if (tab.value === 'plans' && canSeePlans.value) {
-    // Prioriza chamadas de planos/assinatura e carrega stats/2FA em seguida sem congestionar
-    setTimeout(() => {
-      load2faStatus();
-      fetchStats();
-      fetchNotificationPrefs();
-    }, 250);
-  } else {
-    load2faStatus();
-    fetchStats();
-    fetchNotificationPrefs();
-  }
+  load2faStatus();
+  fetchStats();
+  fetchNotificationPrefs();
   if (tab.value === 'feedbacks') {
     fetchFeedbacks();
   }
@@ -753,7 +763,6 @@ async function handleDeleteAccount() {
           <h1 class="text-xl md:text-2xl font-display font-bold text-text">My Profile</h1>
           <p class="text-xs text-text-muted">
             <span v-if="tab === 'personal'">Personal Information</span>
-            <span v-else-if="tab === 'plans'">Plans, Renewal Date & 7-Day Guarantee</span>
             <span v-else-if="tab === 'achievements'">Competition Score & Achievements</span>
             <span v-else-if="tab === 'feedbacks'">Teacher Tatiana's Replies</span>
             <span v-else-if="tab === 'security'">Security & Account Management</span>
@@ -834,12 +843,12 @@ async function handleDeleteAccount() {
       </div>
 
       <!-- Navigation Tabs -->
-      <div class="flex gap-1 p-1 bg-surface border border-border rounded-2xl overflow-x-auto scrollbar-none">
-        <button v-for="t in visibleTabs" :key="t.id" type="button" @click="tab = t.id"
-          class="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer"
+      <div class="flex gap-2 p-1.5 bg-surface border border-border rounded-2xl overflow-x-auto scrollbar-none">
+        <button v-for="t in visibleTabs" :key="t.id" type="button" @click="selectProfileTab(t.id)"
+          class="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border"
           :class="tab === t.id
-              ? 'bg-primary text-white shadow-glow'
-              : 'text-text-muted hover:text-text hover:bg-surface-hover'
+              ? 'bg-primary text-white border-primary shadow-glow'
+              : 'bg-bg-secondary/50 text-text-muted border-border/60 hover:text-text hover:bg-surface-hover'
             ">
           <component :is="t.icon" class="w-4 h-4" />
           <span>{{ t.label }}</span>
@@ -1375,11 +1384,6 @@ async function handleDeleteAccount() {
             </Button>
           </div>
         </section>
-      </div>
-
-      <!-- TAB 2: PLANS & BILLING (Beta: caio.sampaio & programador only) -->
-      <div v-if="tab === 'plans' && canSeePlans" class="space-y-6">
-        <PlansView embedded />
       </div>
     </div>
 
