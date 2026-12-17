@@ -23,6 +23,7 @@ export interface TatyAgentBgJob {
 }
 
 const STORAGE_MODE_KEY = 'tati_agent_floating_mode';
+const STORAGE_CHAT_PREFIX = 'tati_agent_chat_v1:';
 
 function readStoredMode(): FloatingWidgetMode {
   try {
@@ -34,6 +35,27 @@ function readStoredMode(): FloatingWidgetMode {
     // ignore
   }
   return 'both';
+}
+
+function readStoredChat(username: string): HermesChatTurn[] {
+  if (!username) return [];
+  try {
+    const raw = localStorage.getItem(`${STORAGE_CHAT_PREFIX}${username}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(-80) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredChat(username: string, turns: HermesChatTurn[]) {
+  if (!username) return;
+  try {
+    localStorage.setItem(`${STORAGE_CHAT_PREFIX}${username}`, JSON.stringify(turns.slice(-80)));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 // Module-level singleton state so background tasks & chat survive route transitions
@@ -56,6 +78,7 @@ export function useTatyAgentWidget() {
   const authStore = useAuthStore();
   const toast = useToast();
 
+  const currentUsername = computed(() => String(authStore.user?.username || '').trim().toLowerCase());
   const isStaff = computed(() => Boolean(authStore.isAuthenticated && canAccessDashboard(authStore.user)));
 
   const isWidgetVisible = computed(() => {
@@ -71,6 +94,35 @@ export function useTatyAgentWidget() {
     if (orbMoodOverride.value) return orbMoodOverride.value;
     return 'idle';
   });
+
+  function setMessages(next: HermesChatTurn[]) {
+    messages.value = next.slice(-80);
+    if (currentUsername.value) {
+      writeStoredChat(currentUsername.value, messages.value);
+    }
+  }
+
+  function mergeServerHistoryWithRunningJobs(serverHistory: HermesChatTurn[], jobList: TatyAgentBgJob[]) {
+    const merged: HermesChatTurn[] = Array.isArray(serverHistory) ? [...serverHistory] : [];
+    // Ensure any still-running background job prompts appear in the chat even after page reload or re-login
+    for (const job of jobList) {
+      if (job.status !== 'running' || !job.prompt) continue;
+      const alreadyShown = merged.some(
+        (m) => m.role === 'user' && m.content.trim() === job.prompt.trim() && m.id === `job_user_${job.job_id}`,
+      );
+      const lastMsg = merged[merged.length - 1];
+      const matchesLast = lastMsg && lastMsg.role === 'user' && lastMsg.content.trim() === job.prompt.trim();
+      if (!alreadyShown && !matchesLast) {
+        merged.push({
+          id: `job_user_${job.job_id}`,
+          role: 'user',
+          content: job.prompt,
+          created_at: job.created_at || new Date().toISOString(),
+        });
+      }
+    }
+    setMessages(merged);
+  }
 
   function setWidgetMode(mode: FloatingWidgetMode) {
     widgetMode.value = mode;
@@ -98,9 +150,43 @@ export function useTatyAgentWidget() {
     }, 6500);
   }
 
+  async function refreshJobsAndHistory() {
+    if (!isStaff.value) return;
+    try {
+      const res = await apiGet<{ ok: boolean; jobs: TatyAgentBgJob[]; history?: HermesChatTurn[] }>(
+        ENDPOINTS.DASHBOARD_CONFIG_HERMES_JOBS,
+      );
+      if (res?.ok) {
+        const previouslyRunning = new Set(
+          jobs.value.filter((j) => j.status === 'running').map((j) => j.job_id),
+        );
+        if (Array.isArray(res.jobs)) {
+          jobs.value = res.jobs;
+        }
+        if (Array.isArray(res.history)) {
+          mergeServerHistoryWithRunningJobs(res.history, jobs.value);
+        }
+        for (const j of jobs.value) {
+          if (previouslyRunning.has(j.job_id) && j.status !== 'running') {
+            handleJobFinishedNotification(j);
+          }
+        }
+        if (runningJobsCount.value > 0) {
+          ensurePollingRunningJobs();
+        } else {
+          stopPollingIfIdle();
+        }
+      }
+    } catch {
+      // Non-blocking (e.g. during staggered backend rollout)
+    }
+  }
+
   function openWidget() {
     isOpen.value = true;
     unreadCompletedCount.value = 0;
+    // Always sync latest persisted history & background tasks when reopening
+    void refreshJobsAndHistory();
   }
 
   function closeWidget() {
@@ -130,19 +216,20 @@ export function useTatyAgentWidget() {
     const msgId = `job_reply_${job.job_id}`;
     if (messages.value.some((m) => m.id === msgId)) return;
 
-    const actions: HermesChatAction[] = Array.isArray(job.actions) && job.actions.length > 0
-      ? job.actions
-      : job.dashboard_url
-        ? [
-            {
-              ok: job.status === 'completed',
-              dashboard_url: job.dashboard_url,
-              dashboard_label: job.dashboard_label || 'Verificar no painel',
-            },
-          ]
-        : [];
+    const actions: HermesChatAction[] =
+      Array.isArray(job.actions) && job.actions.length > 0
+        ? job.actions
+        : job.dashboard_url
+          ? [
+              {
+                ok: job.status === 'completed',
+                dashboard_url: job.dashboard_url,
+                dashboard_label: job.dashboard_label || 'Verificar no painel',
+              },
+            ]
+          : [];
 
-    messages.value = [
+    setMessages([
       ...messages.value,
       {
         id: msgId,
@@ -152,7 +239,7 @@ export function useTatyAgentWidget() {
         actions,
         created_at: job.finished_at || new Date().toISOString(),
       },
-    ];
+    ]);
   }
 
   function stopPollingIfIdle() {
@@ -164,29 +251,12 @@ export function useTatyAgentWidget() {
 
   function ensurePollingRunningJobs() {
     if (pollTimer || runningJobsCount.value === 0) return;
-    pollTimer = setInterval(async () => {
+    pollTimer = setInterval(() => {
       if (!isStaff.value || runningJobsCount.value === 0) {
         stopPollingIfIdle();
         return;
       }
-      try {
-        const res = await apiGet<{ ok: boolean; jobs: TatyAgentBgJob[] }>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_JOBS);
-        if (res?.ok && Array.isArray(res.jobs)) {
-          const previouslyRunning = new Set(
-            jobs.value.filter((j) => j.status === 'running').map((j) => j.job_id),
-          );
-          jobs.value = res.jobs;
-          for (const j of res.jobs) {
-            if (previouslyRunning.has(j.job_id) && j.status !== 'running') {
-              handleJobFinishedNotification(j);
-            }
-          }
-        }
-      } catch {
-        // non-blocking
-      } finally {
-        stopPollingIfIdle();
-      }
+      void refreshJobsAndHistory();
     }, 5000);
   }
 
@@ -220,6 +290,7 @@ export function useTatyAgentWidget() {
   async function initForCurrentStaff(force = false) {
     bindGlobalListeners();
     if (!isStaff.value) {
+      // Keep localStorage intact for next login, only clear in-memory state on logout
       initializedForUser.value = null;
       isOpen.value = false;
       messages.value = [];
@@ -227,15 +298,24 @@ export function useTatyAgentWidget() {
       stopPollingIfIdle();
       return;
     }
-    const uname = String(authStore.user?.username || '').toLowerCase();
+    const uname = currentUsername.value;
     if (!force && initializedForUser.value === uname) return;
 
     initializedForUser.value = uname;
+
+    // Instant restore from localStorage so reopening/refreshing never flashes empty
+    const cachedTurns = readStoredChat(uname);
+    if (cachedTurns.length > 0 && messages.value.length === 0) {
+      messages.value = cachedTurns;
+    }
+
     isLoadingInitial.value = true;
     try {
       const [cfgRes, jobsRes] = await Promise.all([
         apiGet<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS).catch(() => null),
-        apiGet<{ ok: boolean; jobs: TatyAgentBgJob[] }>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_JOBS).catch(() => null),
+        apiGet<{ ok: boolean; jobs: TatyAgentBgJob[]; history?: HermesChatTurn[] }>(
+          ENDPOINTS.DASHBOARD_CONFIG_HERMES_JOBS,
+        ).catch(() => null),
       ]);
 
       const ta = cfgRes?.hermes?.trail_agent;
@@ -247,14 +327,24 @@ export function useTatyAgentWidget() {
           setAgentName(ta.agent_name);
         }
       }
-      if (Array.isArray(cfgRes?.hermes_chat_history)) {
-        messages.value = cfgRes.hermes_chat_history;
-      }
+
       if (jobsRes?.ok && Array.isArray(jobsRes.jobs)) {
         jobs.value = jobsRes.jobs;
-        if (runningJobsCount.value > 0) {
-          ensurePollingRunningJobs();
-        }
+      }
+
+      const authoritativeHistory =
+        Array.isArray(jobsRes?.history)
+          ? jobsRes.history
+          : Array.isArray(cfgRes?.hermes_chat_history)
+            ? cfgRes.hermes_chat_history
+            : null;
+
+      if (authoritativeHistory) {
+        mergeServerHistoryWithRunningJobs(authoritativeHistory, jobs.value);
+      }
+
+      if (runningJobsCount.value > 0) {
+        ensurePollingRunningJobs();
       }
     } finally {
       isLoadingInitial.value = false;
@@ -272,39 +362,68 @@ export function useTatyAgentWidget() {
       content: clean,
       created_at: new Date().toISOString(),
     };
-    messages.value = [...messages.value, optimisticUserMsg];
+    setMessages([...messages.value, optimisticUserMsg]);
 
     try {
-      const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT_ASYNC, {
-        message: clean,
-      });
-      if (res?.ok && res.job) {
-        upsertJob(res.job as TatyAgentBgJob);
-        ensurePollingRunningJobs();
-        return true;
+      try {
+        const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT_ASYNC, {
+          message: clean,
+        });
+        if (res?.ok && res.job) {
+          upsertJob(res.job as TatyAgentBgJob);
+          ensurePollingRunningJobs();
+          return true;
+        }
+        setMessages([
+          ...messages.value,
+          {
+            id: `err_${Date.now()}`,
+            role: 'assistant',
+            content: res?.message || 'Não foi possível iniciar a tarefa em segundo plano.',
+            status: 'error',
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        return false;
+      } catch (asyncErr: any) {
+        const status = Number(asyncErr?.status || asyncErr?.response?.status || 0);
+        const msgStr = String(asyncErr?.message || '');
+        const isNotFound = status === 404 || msgStr.includes('404') || msgStr.toLowerCase().includes('not found');
+        if (!isNotFound) throw asyncErr;
+
+        // Graceful fallback to synchronous /chat if frontend deploys ahead of backend VPS rollout
+        const syncRes = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT, {
+          message: clean,
+        });
+        if (Array.isArray(syncRes?.history)) {
+          setMessages(syncRes.history);
+        } else {
+          setMessages([
+            ...messages.value,
+            {
+              id: `sync_rep_${Date.now()}`,
+              role: 'assistant',
+              content: syncRes?.reply || '(Sem resposta)',
+              status: syncRes?.ok ? 'ok' : 'error',
+              actions: syncRes?.actions || [],
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+        triggerHappyMood();
+        return Boolean(syncRes?.ok);
       }
-      messages.value = [
-        ...messages.value,
-        {
-          id: `err_${Date.now()}`,
-          role: 'assistant',
-          content: res?.message || 'Não foi possível iniciar a tarefa em segundo plano.',
-          status: 'error',
-          created_at: new Date().toISOString(),
-        },
-      ];
-      return false;
     } catch (err: any) {
-      messages.value = [
+      setMessages([
         ...messages.value,
         {
           id: `err_${Date.now()}`,
           role: 'assistant',
-          content: err?.message || 'Erro ao enviar comando para o Taty\'s Agent.',
+          content: err?.message || "Erro ao enviar comando para o Taty's Agent.",
           status: 'error',
           created_at: new Date().toISOString(),
         },
-      ];
+      ]);
       return false;
     } finally {
       isSubmitting.value = false;
@@ -314,7 +433,7 @@ export function useTatyAgentWidget() {
   async function clearConversation() {
     try {
       await apiDelete<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT);
-      messages.value = [];
+      setMessages([]);
       toast.success('Conversa limpa.');
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao limpar conversa.');
@@ -341,6 +460,7 @@ export function useTatyAgentWidget() {
     closeWidget,
     toggleWidget,
     initForCurrentStaff,
+    refreshJobsAndHistory,
     sendInBackground,
     clearConversation,
   };

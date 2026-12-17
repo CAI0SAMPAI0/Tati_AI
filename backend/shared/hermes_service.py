@@ -671,8 +671,9 @@ class HermesAgentService:
         trail_agent_cfg = hermes_cfg.get("trail_agent") if isinstance(hermes_cfg.get("trail_agent"), dict) else {}
         trail_agent_block = TrailAgentService.build_trail_agent_prompt_block(trail_agent_cfg)
 
+        agent_display_name = str(trail_agent_cfg.get("agent_name") or "Taty's Agent").strip()
         parts = [
-            f"You are Hermes Agent — operating as {trail_agent_cfg.get('agent_name') or 'Taty\'s Agent'} inside Tati_AI assisting {owner_name} "
+            f"You are Hermes Agent — operating as {agent_display_name} inside Tati_AI assisting {owner_name} "
             f"(role={owner_role}, profile={cls._resolve_profile_name(user)}, provider={hermes_cfg.get('provider')}, "
             f"model={hermes_cfg.get('model')}, channel={hermes_cfg.get('channel')}, context_mode={'large' if large_ctx else 'compact'}).",
             trail_agent_block,
@@ -1701,6 +1702,7 @@ class HermesAgentService:
         from shared.trail_agent_service import TrailAgentService
 
         trail_agent_block = TrailAgentService.build_trail_agent_prompt_block(hermes_cfg.get("trail_agent"))
+        fallback_persona = "Siga sempre a identidade e limites do Taty's Agent acima."
         context_md = (
             f"# Tati_AI Workspace Context ({profile})\n"
             f"Synced at: {now_iso}\n"
@@ -1713,7 +1715,7 @@ class HermesAgentService:
             f"## Taty's Agent — Configuração Ativa\n"
             f"{trail_agent_block}\n\n"
             f"## Additional Staff Instructions\n"
-            f"{persona or 'Siga sempre a identidade e limites do Taty\'s Agent acima.'}\n\n"
+            f"{persona or fallback_persona}\n\n"
             f"## Notion Integration\n"
             f"{notion_block}\n"
         )
@@ -3242,6 +3244,14 @@ class HermesAgentService:
                 final_status = "failed"
                 err_msg = str(exc)
                 reply_text = f"Erro ao executar tarefa em segundo plano: {exc}"
+                try:
+                    from shared.integrations_service import StaffIntegrationsService
+
+                    StaffIntegrationsService.append_hermes_chat_turn(
+                        fresh_user, clean_msg, reply_text, status="error"
+                    )
+                except Exception:
+                    pass
             finally:
                 finished_iso = datetime.now(timezone.utc).isoformat()
 
@@ -3272,6 +3282,12 @@ class HermesAgentService:
             if not replaced:
                 cur_jobs.insert(0, updated_entry)
             cls._save_jobs_list(fresh_user, cur_jobs)
+            try:
+                from shared.cache import invalidate_staff_config_cache
+
+                invalidate_staff_config_cache(fresh_user.username)
+            except Exception:
+                pass
 
             # Persist in-app notification & push real-time SSE/WebSocket events to Tatiana / Programmer
             notif_title = (

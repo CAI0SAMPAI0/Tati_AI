@@ -318,8 +318,11 @@ onMounted(() => {
                   <Loader2 class="w-3.5 h-3.5 animate-spin" />
                   Processando em segundo plano...
                 </div>
+                <p v-if="job.prompt" class="text-[0.7rem] text-text font-medium line-clamp-2">
+                  "{{ job.prompt }}"
+                </p>
                 <p class="text-[0.72rem] text-text-muted leading-snug">
-                  Você pode minimizar o pop-up ou navegar pelo painel — eu te envio uma notificação assim que ficar pronto para você verificar.
+                  Mesmo se você fechar o pop-up ou sair do sistema, continuo executando e salvo tudo no seu histórico com notificação ao finalizar.
                 </p>
               </div>
             </div>
@@ -357,7 +360,7 @@ onMounted(() => {
             </button>
           </div>
           <p class="text-[0.66rem] text-text-muted text-center">
-            Executa em segundo plano e notifica você quando terminar. Sempre verifique antes de liberar.
+            Histórico salvo automaticamente · continua rodando em segundo plano mesmo se você sair.
           </p>
         </footer>
       </section>

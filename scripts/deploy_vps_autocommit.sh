@@ -60,8 +60,9 @@ NEW_IMG="${IMAGE_REPO}:${GIT_SHA}_$(date +%Y%m%d%H%M%S)"
 
 echo "Preparando nova imagem $NEW_IMG a partir do contêiner $FIRST_APP..."
 docker cp "$REPO_DIR/backend/." "$FIRST_APP:/app/"
-docker exec -u 0 "$FIRST_APP" sh -c "sed -i 's/\r$//' /app/entrypoint.sh /app/worker-entrypoint.sh && chmod +x /app/entrypoint.sh /app/worker-entrypoint.sh"
-docker exec "$FIRST_APP" python -m compileall -q -f /app/app /app/apps /app/shared || true
+docker exec -u 0 "$FIRST_APP" sh -c "sed -i 's/\r$//' /app/entrypoint.sh /app/worker-entrypoint.sh && chmod +x /app/entrypoint.sh /app/worker-entrypoint.sh && find /app/app /app/apps /app/shared -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; chown -R appuser:appuser /app/app /app/apps /app/shared 2>/dev/null || true; chmod -R a+rX /app/app /app/apps /app/shared"
+docker exec "$FIRST_APP" python -m compileall -q -f /app/app /app/apps /app/shared
+docker exec "$FIRST_APP" python -c "from app.asgi import application; from app.api import api; print('ASGI pre-commit check OK, paths:', len(api.get_openapi_schema().get('paths', {})))"
 
 # 5. Persiste o código atualizado em uma tag nova e imutável (preserva a tag anterior para rollback automático do Swarm)
 #    (HEALTHCHECK NONE impede que o healthcheck HTTP :8000 do app seja herdado por celery_worker/celery_beat)

@@ -380,11 +380,17 @@ def chat_with_hermes_async(request: HttpRequest, payload: HermesChatInput):
 
 @dashboard_router.get("/config/hermes/jobs", auth=auth_required)
 def list_hermes_background_jobs(request: HttpRequest, limit: int = 15):
-    """Returns active and recent background Taty's Agent tasks for the authenticated staff user."""
+    """Returns active/recent background Taty's Agent tasks AND fresh persisted chat history."""
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
+    from shared.integrations_service import StaffIntegrationsService
 
-    return {"ok": True, "jobs": HermesAgentService.list_background_jobs(staff, limit=limit)}
+    staff.refresh_from_db(fields=["profile"])
+    return {
+        "ok": True,
+        "jobs": HermesAgentService.list_background_jobs(staff, limit=limit),
+        "history": StaffIntegrationsService.get_hermes_chat_history(staff),
+    }
 
 
 @dashboard_router.get("/config/hermes/jobs/{job_id}", auth=auth_required)
