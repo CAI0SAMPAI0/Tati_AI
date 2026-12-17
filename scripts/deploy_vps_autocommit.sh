@@ -76,7 +76,7 @@ docker exec "$FIRST_APP" python manage.py migrate --noinput || echo "Aviso: Erro
 
 # 7. Rolling update zero-downtime (order: start-first) no Swarm usando a nova imagem local.
 #    --no-resolve-image evita consulta ao GHCR e usa a imagem local recém-criada no nó Swarm.
-#    Garante também que o serviço tati_ai_app esteja rodando em Uvicorn nativo (1 worker x 2 réplicas, DB_CONN_MAX_AGE=60).
+#    Garante também que o serviço tati_ai_app esteja rodando em Uvicorn nativo (1 worker x 2 réplicas, DB_CONN_MAX_AGE=0 para evitar conexões idle em ASGI).
 echo "Executando rolling update zero-downtime em tati_ai_app com imagem $NEW_IMG (Uvicorn nativo)..."
 UVICORN_CMD="uvicorn app.asgi:application --host 0.0.0.0 --port 8000 --workers 1 --loop auto --http auto --ws-ping-interval 20 --ws-ping-timeout 60 --backlog 2048 --limit-concurrency 500 --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips *"
 docker service update \
@@ -84,7 +84,7 @@ docker service update \
     --force \
     --image "$NEW_IMG" \
     --replicas 2 \
-    --env-add "DB_CONN_MAX_AGE=60" \
+    --env-add "DB_CONN_MAX_AGE=0" \
     --args "$UVICORN_CMD" \
     --detach=false \
     tati_ai_app
@@ -92,15 +92,23 @@ docker service update \
 # 8. Atualiza e recicla o celery worker usando a mesma imagem nova
 if docker service inspect tati_ai_celery_worker >/dev/null 2>&1; then
     echo "Reciclando o serviço tati_ai_celery_worker no Swarm com imagem $NEW_IMG..."
-    docker service update --no-resolve-image --force --image "$NEW_IMG" --detach=false tati_ai_celery_worker \
-        || docker service update --no-resolve-image --force --image "$NEW_IMG" tati_ai_celery_worker \
+    docker service update --no-resolve-image --force --image "$NEW_IMG" --env-add "DB_CONN_MAX_AGE=0" --detach=false tati_ai_celery_worker \
+        || docker service update --no-resolve-image --force --image "$NEW_IMG" --env-add "DB_CONN_MAX_AGE=0" tati_ai_celery_worker \
         || true
 fi
 
 # 8.1 Recicla também o celery_beat para aplicar novos agendamentos periódicos (ex.: revisão autônoma CEFR)
 if docker service inspect tati_ai_celery_beat >/dev/null 2>&1; then
     echo "Reciclando o serviço tati_ai_celery_beat no Swarm com imagem $NEW_IMG..."
-    docker service update --no-resolve-image --force --image "$NEW_IMG" tati_ai_celery_beat || true
+    docker service update --no-resolve-image --force --image "$NEW_IMG" --env-add "DB_CONN_MAX_AGE=0" tati_ai_celery_beat || true
+fi
+
+# 8.1.1 Se o Grafana estiver rodando e houve mudança em monitoring/grafana, recarrega para aplicar datasources/dashboards limpos
+if [ -n "${PREV_HEAD:-}" ] && git diff --name-only "$PREV_HEAD" HEAD | grep -qE '^monitoring/grafana/'; then
+    if docker service inspect tati_monitoring_grafana >/dev/null 2>&1; then
+        echo "Recarregando Grafana para aplicar atualização de dashboards/datasources..."
+        docker service update --force tati_monitoring_grafana || true
+    fi
 fi
 
 # 8.2 Limpa tags antigas mantendo sempre as 5 mais recentes para rollback seguro e economia de disco

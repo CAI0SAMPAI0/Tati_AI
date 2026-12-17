@@ -107,7 +107,7 @@
       "id": 4,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
       "targets": [
-        { "expr": "sum(pg_stat_database_numbackends{datname=\"tati_ai\"})", "refId": "A" }
+        { "expr": "sum(pg_stat_database_numbackends{datname=\"tati_ai\"}) or vector(0)", "refId": "A" }
       ],
       "title": "Conexoes PostgreSQL 18",
       "type": "stat"
@@ -222,61 +222,17 @@
       ],
       "title": "CPU por Servico Swarm (%)",
       "type": "timeseries"
-    },
-    {
-      "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 20 },
-      "id": 11,
-      "options": {
-        "dedupStrategy": "none",
-        "enableLogDetails": true,
-        "prettifyLogMessage": false,
-        "showCommonLabels": false,
-        "showLabels": true,
-        "showTime": true,
-        "sortOrder": "Descending",
-        "wrapLogMessage": true
-      },
-      "targets": [
-        { "expr": "{service=~\"$service\"} |= \"$search\"", "refId": "A" }
-      ],
-      "title": "Logs de Producao em Tempo Real (Loki)",
-      "type": "logs"
     }
   ],
   "refresh": "10s",
   "schemaVersion": 39,
   "tags": ["tati-ai", "producao", "swarm"],
   "templating": {
-    "list": [
-      {
-        "allValue": ".+",
-        "current": { "selected": true, "text": "All", "value": "$__all" },
-        "datasource": { "type": "loki", "uid": "loki" },
-        "definition": "label_values(service)",
-        "includeAll": true,
-        "label": "Servico",
-        "multi": false,
-        "name": "service",
-        "options": [],
-        "query": { "label": "service", "refId": "LokiVariableQueryEditor-VariableQuery", "stream": "", "type": 1 },
-        "refresh": 2,
-        "sort": 1,
-        "type": "query"
-      },
-      {
-        "current": { "selected": false, "text": "", "value": "" },
-        "label": "Filtro (ex: ERROR, 500)",
-        "name": "search",
-        "options": [{ "selected": true, "text": "", "value": "" }],
-        "query": "",
-        "type": "textbox"
-      }
-    ]
+    "list": []
   },
   "time": { "from": "now-1h", "to": "now" },
   "timezone": "browser",
-  "title": "Tati AI — Visao Geral, Containers, Banco & Logs",
+  "title": "Tati AI — Visao Geral, Containers & Banco",
   "uid": "tati-ai-prod-overview",
-  "version": 1
+  "version": 2
 }

@@ -29,10 +29,14 @@ def _get_health_lock() -> asyncio.Lock:
 
 
 def _run_db_ping_sync():
-    from django.db import connection
+    from django.db import close_old_connections, connection
 
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT 1")
+    try:
+        close_old_connections()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    finally:
+        close_old_connections()
 
 
 class AppNinjaAPI(NinjaAPI):
@@ -118,7 +122,7 @@ async def health_check(request):
                 from asgiref.sync import sync_to_async
 
                 try:
-                    await sync_to_async(_run_db_ping_sync, thread_sensitive=False)()
+                    await sync_to_async(_run_db_ping_sync, thread_sensitive=True)()
                     _health_cache_state["db_status"] = "ok"
                     _health_cache_state["db_msg"] = "Database connection verified successfully"
                 except Exception as e:

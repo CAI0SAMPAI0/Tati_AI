@@ -189,7 +189,7 @@ if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and _RESOL
 
 if DATABASE_URL:
     os.environ["DATABASE_URL"] = DATABASE_URL
-    conn_max_age = int(os.getenv("DB_CONN_MAX_AGE", "60"))
+    conn_max_age = int(os.getenv("DB_CONN_MAX_AGE", "0"))
     conn_health_checks = True
 
     db_config = dj_database_url.parse(
@@ -204,6 +204,8 @@ if DATABASE_URL:
     db_options["keepalives_idle"] = 30
     db_options["keepalives_interval"] = 10
     db_options["keepalives_count"] = 5
+    if "postgresql" in str(db_config.get("ENGINE", "")):
+        db_options["options"] = "-c idle_in_transaction_session_timeout=60000"
     DATABASES = {"default": db_config}
 else:
     DATABASES = {
