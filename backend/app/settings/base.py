@@ -53,10 +53,21 @@ def _build_allowed_hosts() -> list[str]:
         if h and h != "*" and h not in hosts:
             hosts.append(h)
 
-    if DEBUG or not hosts:
-        for local_h in ("localhost", "127.0.0.1"):
-            if local_h not in hosts:
-                hosts.append(local_h)
+    # Always allow internal Docker/loopback hosts for container healthchecks (/health -> localhost:8000),
+    # internal Swarm/Hermes service calls, and Prometheus DNS-SD container IP scrapes.
+    for internal_h in ("localhost", "127.0.0.1", "app", "backend", "tati_ai_app"):
+        if internal_h not in hosts:
+            hosts.append(internal_h)
+
+    try:
+        import socket
+
+        _, _, ip_list = socket.gethostbyname_ex(socket.gethostname())
+        for ip_addr in ip_list:
+            if ip_addr and ip_addr not in hosts:
+                hosts.append(ip_addr)
+    except Exception:
+        pass
     return hosts
 
 
