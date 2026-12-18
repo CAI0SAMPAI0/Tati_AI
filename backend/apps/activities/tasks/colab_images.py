@@ -20,19 +20,159 @@ _COLAB_DEFAULT_IMG_MODEL = "stabilityai/stable-diffusion-xl-base-1.0"
 
 _COLAB_DEFAULT_NEG_PROMPT = (
     "text, words, letters, numbers, digits, alphabet, typography, font, handwriting, "
-    "scoreboard, table, list, chart text, labels, captions, signage, subtitle, watermark, "
+    "chalkboard, blackboard, whiteboard, classroom board, speech bubble, comic caption, "
+    "scoreboard, table, list, chart text, infographic, diagram, labels, captions, signage, subtitle, watermark, "
     "signature, logo, gibberish, alien symbols, blurry, out of focus, low quality, ugly, "
     "deformed, distorted, mutated, extra fingers, extra limbs, messy, cluttered, collage, "
-    "split screen, frame, border, dark horror, grotesque"
+    "split screen, frame, border, dark horror, grotesque, surreal, nonsensical, abstract art"
 )
 
 
 _TEXT_INDUCING_PROMPT_RE = re.compile(
     r"\b(scoreboard|ranking\s+list|command\s+console|terminal\s+screen|blinking\s+cursor|"
     r"text\s+lines|written\s+text|with\s+labels|labeled|numbered\s+list|chart\s+showing|"
-    r"top\s+\d+\s+ranking|spreadsheet|code\s+editor|words\s+on|letters\s+on)\b",
+    r"top\s+\d+\s+ranking|spreadsheet|code\s+editor|words\s+on|letters\s+on|"
+    r"chalkboard|blackboard|whiteboard|speech\s+bubble|flashcard|grammar\s+rule)\b",
     re.IGNORECASE,
 )
+
+_META_TOPIC_NOISE_RE = re.compile(
+    r"\b(grammar\s+review|common\s+errors?|mistakes?|revis[aã]o|revision|p[oó]s-?aula|exercises?|"
+    r"practice|pr[aá]tica|vocabulary\s+deck|flashcards?|module|m[oó]dulo|lesson|aula|"
+    r"cefr|a1|a2|b1|b2|c1|c2|review|test|exam|quiz|personalized|personalizado|personalizada|"
+    r"english\s+review|student|aluno|aluna)\b",
+    re.IGNORECASE,
+)
+
+_GRAMMAR_ABSTRACT_RE = re.compile(
+    r"\b(grammar|tense|present\s+perfect|past\s+simple|future|conditional|preposition|"
+    r"auxiliary|modal|verb|noun|adjective|adverb|pronoun|article|conjunction|"
+    r"common\s+error|mistake|incorrect|correct\s+form|wrong|right\s+way|vs\.?|"
+    r"phrasal|idiom|collocation|syntax|sentence\s+structure|plural|singular|"
+    r"countable|uncountable|gerund|infinitive|passive\s+voice|reported\s+speech)\b",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_visual_topic(topic: str) -> str:
+    """
+    Remove ruídos pedagógicos/nomes próprios do título do baralho
+    (ex.: "Grammar Review: Caio's Common Errors" -> "") para nunca poluir o SDXL.
+    """
+    raw = (topic or "").strip()
+    if not raw:
+        return ""
+    # Remove possessivos de nomes próprios (ex.: "Caio's", "Maria's") e prefixos antes de ":"
+    cleaned = re.sub(r"\b[A-ZÀ-Ý][a-zà-ÿ]+['’]s\b", "", raw)
+    cleaned = re.sub(r"\(\d{1,2}/\d{1,2}\)", "", cleaned)
+    cleaned = _META_TOPIC_NOISE_RE.sub("", cleaned)
+    cleaned = re.sub(r"[:\-–—|/\[\]()]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) < 3 or len(cleaned.split()) > 6:
+        return ""
+    return cleaned
+
+
+def _needs_visual_scene_rewrite(*, custom_prompt: str, front: str, back: str, topic: str) -> bool:
+    cp = (custom_prompt or "").strip()
+    if not cp:
+        return True
+    low_cp = cp.lower()
+    if "illustrating '" in low_cp or "clearly showing '" in low_cp or "in the context of" in low_cp:
+        return True
+    if _GRAMMAR_ABSTRACT_RE.search(cp) or _META_TOPIC_NOISE_RE.search(cp):
+        return True
+    if _TEXT_INDUCING_PROMPT_RE.search(cp):
+        return True
+    return False
+
+
+def _rewrite_cards_to_concrete_visual_scenes(card_specs: list[dict]) -> dict[str, str]:
+    """
+    Traduz em lote (1 única chamada rápida LLM via Groq) cards abstratos, de gramática ou
+    revisões de erros (ex.: "Grammar Review: Caio's Common Errors") em cenas fotográficas
+    concretas, literais e de sujeito único para o SDXL gerar imagens coerentes e com sentido.
+    """
+    if not card_specs:
+        return {}
+    try:
+        from groq import Groq
+        from shared.ai_keys import get_groq_keys
+
+        keys = get_groq_keys()
+        if not keys:
+            return {}
+
+        compact_items = [
+            {
+                "id": str(c["id"]),
+                "front": str(c.get("front") or "")[:180],
+                "explanation": str(c.get("back") or "")[:240],
+                "topic": _sanitize_visual_topic(str(c.get("topic") or "")),
+            }
+            for c in card_specs[:30]
+        ]
+
+        sys_prompt = (
+            "You are an expert art director writing image generation prompts for Stable Diffusion XL (SDXL) "
+            "for English-learning flashcards.\n"
+            "Your job: translate each flashcard (even abstract grammar rules, error corrections, or idioms) "
+            "into a CONCRETE, LITERAL, EVERYDAY SINGLE-SUBJECT PHOTOGRAPHIC SCENE in English.\n"
+            "STRICT RULES:\n"
+            "1. Depict the REAL-WORLD ACTION, OBJECT, PLACE, or HUMAN EMOTION implied by the phrase or example.\n"
+            "2. NEVER quote English words, grammar rules, 'vs', 'correct/incorrect', student names, or lesson titles.\n"
+            "3. NEVER depict chalkboards, whiteboards, notebooks with writing, signs, speech bubbles, diagrams, charts, or collages.\n"
+            "4. Keep each prompt 12-24 words, concrete visual nouns + lighting + uncluttered background.\n"
+            "5. Example: front='I have been to Paris / I went yesterday' -> 'Smiling traveler holding a small vintage camera in front of the Eiffel Tower on a sunny afternoon, crisp lifestyle photography'.\n"
+            "6. Example: front='She doesn't like coffee' -> 'Young woman at a bright cafe table gently pushing away a ceramic coffee cup with a polite grimace, natural daylight'.\n"
+            "Return ONLY a JSON object: {\"prompts\": [{\"id\": \"...\", \"scene\": \"...\"}]}"
+        )
+
+        raw_content = ""
+        for api_key in keys[:2]:
+            for model_id in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+                try:
+                    client = Groq(api_key=api_key, timeout=20.0)
+                    resp = client.chat.completions.create(
+                        model=model_id,
+                        temperature=0.25,
+                        max_tokens=1800,
+                        response_format={"type": "json_object"},
+                        messages=[
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": json.dumps({"cards": compact_items}, ensure_ascii=False)},
+                        ],
+                    )
+                    raw_content = (resp.choices[0].message.content or "").strip()
+                    if raw_content:
+                        break
+                except Exception as exc:
+                    logger.debug("[Colab Img Rewriter] Groq %s skipped: %s", model_id, exc)
+            if raw_content:
+                break
+
+        if not raw_content:
+            return {}
+
+        parsed = json.loads(raw_content)
+        rows = parsed.get("prompts") if isinstance(parsed, dict) else []
+        out: dict[str, str] = {}
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            cid = str(row.get("id") or "").strip()
+            scene = str(row.get("scene") or "").strip()
+            if not cid or len(scene) < 12:
+                continue
+            scene = _TEXT_INDUCING_PROMPT_RE.sub("clean minimal studio detail", scene)
+            scene = re.sub(r"\s+", " ", scene).strip()[:260]
+            out[cid] = scene
+        if out:
+            logger.info("[Colab Img Rewriter] %d/%d cards traduzidos para cenas visuais concretas.", len(out), len(compact_items))
+        return out
+    except Exception as exc:
+        logger.debug("[Colab Img Rewriter] Fallback determinístico usado: %s", exc)
+        return {}
 
 
 _ABSTRACT_TECH_HINTS = (
@@ -46,7 +186,7 @@ _ABSTRACT_TECH_HINTS = (
 def _build_colab_job_payload(prompt_items: list[dict]) -> dict:
     model_id = (os.getenv("COLAB_IMAGE_MODEL") or _COLAB_DEFAULT_IMG_MODEL).strip()
     is_turbo = "turbo" in model_id.lower()
-    default_steps = 4 if is_turbo else 18
+    default_steps = 4 if is_turbo else 22
     steps = int(os.getenv("COLAB_IMAGE_STEPS", str(default_steps)))
     guidance = 0.0 if is_turbo else float(os.getenv("COLAB_IMAGE_GUIDANCE", "7.5"))
     size = 512 if is_turbo else int(os.getenv("COLAB_IMAGE_SIZE", "768"))
@@ -121,9 +261,30 @@ def _build_custom_colab_prompt(
             "translucent glass geometric modules, glowing soft blue and amber light accents, organized studio composition, "
             "clean light grey studio background, ultra sharp, strictly no text, no letters, no numbers, no code, no watermark"
         )
-    context_hint = f" in an everyday {topic} setting" if topic else ""
+    clean_topic = _sanitize_visual_topic(topic)
+    is_grammar_or_abstract = bool(_GRAMMAR_ABSTRACT_RE.search(f"{term} {back} {topic}"))
+    if is_grammar_or_abstract:
+        # Extrai palavras concretas do exemplo sem citar a regra gramatical no SDXL
+        sample_src = back or term
+        concrete = re.sub(r"[^a-zA-Z\s]", " ", sample_src)
+        stop = {
+            "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
+            "was", "were", "are", "not", "you", "she", "they", "their", "your", "our",
+            "wrong", "correct", "incorrect", "error", "mistake", "grammar", "rule",
+            "use", "used", "using", "instead", "example", "sentence", "form", "verb",
+            "tense", "present", "past", "simple", "perfect", "future", "common",
+        }
+        keywords = [w for w in concrete.split() if len(w) > 3 and w.lower() not in stop][:5]
+        visual_subject = " ".join(keywords) if keywords else (clean_topic or "two friendly adults talking over coffee")
+        return (
+            f"Warm bright editorial lifestyle photograph depicting a natural everyday situation involving {visual_subject}, "
+            "clear single focal subject, natural daylight, sharp focus, uncluttered modern background, "
+            "strictly no text, no letters, no numbers, no chalkboard, no signage, no watermark"
+        )
+
+    context_hint = f" in an everyday {clean_topic} setting" if clean_topic else ""
     return (
-        f"Clean bright editorial lifestyle photograph clearly showing '{term}'{context_hint}, "
+        f"Clean bright editorial lifestyle photograph clearly showing {term}{context_hint}, "
         "single clear focal subject centered in frame, natural daylight, sharp focus, uncluttered background, "
         "strictly no text, no letters, no numbers, no signage, no watermark"
     )
@@ -640,6 +801,7 @@ def generate_module_flashcard_images_colab_task(
         idx_by_file_id: dict[str, int] = {}
         clean_mod = re.sub(r"[^a-zA-Z0-9]", "", str(module.id))[:12]
 
+        raw_specs: list[dict] = []
         for idx, raw_card in enumerate(cards[:40]):
             if not isinstance(raw_card, dict):
                 continue
@@ -650,21 +812,47 @@ def generate_module_flashcard_images_colab_task(
                 continue
             front = str(raw_card.get("front") or "").strip()
             custom_p = str(raw_card.get("image_prompt") or "").strip()
+            back_txt = str(raw_card.get("explanation") or raw_card.get("back") or "").strip()
             if not front and not custom_p:
                 continue
             file_id = f"mod_{clean_mod}_{idx}"
-            prompt_items.append(
+            raw_specs.append(
                 {
                     "id": file_id,
-                    "prompt": _build_custom_colab_prompt(
-                        custom_prompt=custom_p,
-                        front=front,
-                        back=str(raw_card.get("explanation") or raw_card.get("back") or ""),
-                        topic=module.title or "",
-                    ),
+                    "idx": idx,
+                    "front": front,
+                    "back": back_txt,
+                    "custom_prompt": custom_p,
+                    "topic": module.title or "",
                 }
             )
             idx_by_file_id[file_id] = idx
+
+        # Traduz em lote cards de gramática/revisão/abstratos ou prompts genéricos em cenas literais para SDXL
+        specs_needing_rewrite = [
+            s
+            for s in raw_specs
+            if _needs_visual_scene_rewrite(
+                custom_prompt=s["custom_prompt"],
+                front=s["front"],
+                back=s["back"],
+                topic=s["topic"],
+            )
+        ]
+        rewritten_map = _rewrite_cards_to_concrete_visual_scenes(specs_needing_rewrite)
+
+        for spec in raw_specs:
+            file_id = spec["id"]
+            best_custom = rewritten_map.get(file_id) or spec["custom_prompt"]
+            final_prompt = _build_custom_colab_prompt(
+                custom_prompt=best_custom,
+                front=spec["front"],
+                back=spec["back"],
+                topic=spec["topic"],
+            )
+            if file_id in rewritten_map and isinstance(cards[spec["idx"]], dict):
+                cards[spec["idx"]]["image_prompt"] = rewritten_map[file_id]
+            prompt_items.append({"id": file_id, "prompt": final_prompt})
 
         if not prompt_items:
             set_module_colab_img_status(module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120)

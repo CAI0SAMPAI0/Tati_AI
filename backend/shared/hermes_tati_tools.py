@@ -153,12 +153,8 @@ def _normalize_flashcard_items(
             img_url = raw_img_url if raw_img_url.startswith(("http://", "https://", "/media/")) else ""
 
         image_prompt = _clean_flashcard_text(item.get("image_prompt") or item.get("visual_prompt") or "")
-        if not image_prompt:
-            topic_hint = f" in the context of {topic}" if topic else ""
-            image_prompt = (
-                f"Clean bright realistic educational photograph illustrating '{front}'{topic_hint}, "
-                "centered clear subject, natural daylight, uncluttered background, no text, no letters, no watermark"
-            )
+        # Se não vier prompt visual concreto, deixamos vazio para o rewriter semântico de `colab_images.py`
+        # traduzir regras de gramática / frases abstratas em cenas fotográficas literais sem texto!
 
         normalized.append(
             {
@@ -1028,6 +1024,10 @@ class HermesTatiToolExecutor:
             update_payload["description"] = new_description
         if is_published is not None:
             update_payload["is_published"] = bool(is_published)
+        if "target_students" in payload and payload.get("target_students") is not None:
+            update_payload["target_students"] = payload.get("target_students")
+        elif payload.get("student") or payload.get("username"):
+            update_payload["target_students"] = [str(payload.get("student") or payload.get("username"))]
         if final_cards is not None:
             update_payload["flashcards"] = final_cards
             update_payload["cards"] = final_cards
@@ -1183,6 +1183,10 @@ class HermesTatiToolExecutor:
                 "error": "No valid flashcards provided in 'cards' array.",
             }
 
+        raw_targets = payload.get("target_students")
+        if raw_targets is None and (payload.get("student") or payload.get("username")):
+            raw_targets = [str(payload.get("student") or payload.get("username"))]
+
         created = DashboardService.create_flashcard_deck(
             {
                 "title": title,
@@ -1192,6 +1196,7 @@ class HermesTatiToolExecutor:
                 "flashcards": cards,
                 "cards": cards,
                 "is_published": is_published,
+                "target_students": raw_targets,
             }
         )
         module_id = str(created.get("id") or "")
@@ -1207,6 +1212,7 @@ class HermesTatiToolExecutor:
             "title": created.get("title") or title,
             "level": levels_label,
             "levels": levels_list,
+            "target_students": created.get("target_students") or [],
             "card_count": created.get("card_count", len(cards)),
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
@@ -1229,6 +1235,10 @@ class HermesTatiToolExecutor:
         )
         is_published = bool(payload.get("is_published", False))
 
+        raw_targets = payload.get("target_students")
+        if raw_targets is None and (payload.get("student") or payload.get("username")):
+            raw_targets = [str(payload.get("student") or payload.get("username"))]
+
         created = DashboardService.create_simulation(
             {
                 "name": name,
@@ -1239,6 +1249,7 @@ class HermesTatiToolExecutor:
                 "initial_message": str(payload.get("initial_message") or "").strip(),
                 "emoji": str(payload.get("emoji") or "🎭").strip()[:8],
                 "is_published": is_published,
+                "target_students": raw_targets,
             }
         )
         return {
@@ -1248,6 +1259,7 @@ class HermesTatiToolExecutor:
             "title": created.get("name") or name,
             "level": ", ".join(levels),
             "levels": levels,
+            "target_students": created.get("target_students") or [],
             "is_published": is_published,
             "status_label": "Published" if is_published else "Draft",
             "dashboard_url": "/dashboard?tab=simulations",

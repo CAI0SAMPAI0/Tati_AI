@@ -10,6 +10,7 @@ import { registerServiceWorker, subscribeToPush } from './services/pushNotificat
 import { isApkOrStandalone } from './router';
 import { NotificationWebSocket, setGlobalNotificationSocket } from './ws/notificationSocket';
 import { applyPresenceChange, applyPresenceSync, resetLivePresence } from './utils/livePresence';
+import { syncDynamicAccents } from './constants/accents';
 import TatyAgentFloatingWidget from './components/agent/TatyAgentFloatingWidget.vue';
 
 const authStore = useAuthStore();
@@ -141,6 +142,7 @@ function startNotificationPolling() {
 onMounted(() => {
   themeStore.initTheme();
   authStore.init();
+  syncDynamicAccents();
 
   if (authStore.isAuthenticated) {
     startNotificationWebSocket();

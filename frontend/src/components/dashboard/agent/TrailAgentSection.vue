@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Inbox,
   Wand2,
+  Mic,
 } from 'lucide-vue-next';
 import { apiGet, apiPut, apiPost, apiDelete } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
@@ -33,6 +34,7 @@ import AgentConnectionsTab from './AgentConnectionsTab.vue';
 import AgentSandboxTab from './AgentSandboxTab.vue';
 import AgentMonthlyReportTab from './AgentMonthlyReportTab.vue';
 import AgentPromptsTab from './AgentPromptsTab.vue';
+import AgentVoiceCloneTab from './AgentVoiceCloneTab.vue';
 import {
   createDefaultTrailAgent,
   type TrailAgentConfig,
@@ -74,13 +76,14 @@ const isSyncingDrive = ref(false);
 const pendingApprovalsCount = ref(0);
 const approvalsTabRef = ref<InstanceType<typeof AgentApprovalsTab> | null>(null);
 
-type AgentTabId = 'objective' | 'approvals' | 'workflows' | 'knowledge' | 'connections' | 'sandbox' | 'report' | 'prompts';
+type AgentTabId = 'objective' | 'approvals' | 'workflows' | 'knowledge' | 'connections' | 'voice_clone' | 'sandbox' | 'report' | 'prompts';
 const VALID_AGENT_TABS: AgentTabId[] = [
   'objective',
   'approvals',
   'workflows',
   'knowledge',
   'connections',
+  'voice_clone',
   'sandbox',
   'report',
   'prompts',
@@ -97,12 +100,64 @@ function resolveInitialAgentTab(): AgentTabId {
 
 const activeTab = ref<AgentTabId>(resolveInitialAgentTab());
 
+// Scroll horizontal nas sub-abas (rodinha do mouse + arrastar segurando)
+const tabsNavRef = ref<HTMLElement | null>(null);
+const isDraggingTabs = ref(false);
+let dragStartX = 0;
+let dragStartScrollLeft = 0;
+let dragMoved = false;
+
+function onTabsWheel(ev: WheelEvent) {
+  const el = tabsNavRef.value;
+  if (!el) return;
+  if (el.scrollWidth <= el.clientWidth) return;
+  const delta = Math.abs(ev.deltaY) > Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+  if (delta !== 0) {
+    ev.preventDefault();
+    el.scrollLeft += delta;
+  }
+}
+
+function onTabsMouseDown(ev: MouseEvent) {
+  const el = tabsNavRef.value;
+  if (!el || ev.button !== 0) return;
+  isDraggingTabs.value = true;
+  dragMoved = false;
+  dragStartX = ev.pageX - el.offsetLeft;
+  dragStartScrollLeft = el.scrollLeft;
+}
+
+function onTabsMouseMove(ev: MouseEvent) {
+  const el = tabsNavRef.value;
+  if (!isDraggingTabs.value || !el) return;
+  const x = ev.pageX - el.offsetLeft;
+  const walk = x - dragStartX;
+  if (Math.abs(walk) > 5) {
+    dragMoved = true;
+    ev.preventDefault();
+    el.scrollLeft = dragStartScrollLeft - walk;
+  }
+}
+
+function onTabsMouseUp() {
+  isDraggingTabs.value = false;
+}
+
+function handleTabClick(tabId: AgentTabId) {
+  if (dragMoved) {
+    dragMoved = false;
+    return;
+  }
+  switchTab(tabId);
+}
+
 const TABS: Array<{ id: AgentTabId; label: string; icon: any }> = [
   { id: 'objective', label: 'Objetivo e Tom', icon: Target },
   { id: 'approvals', label: 'Inbox de Aprovações', icon: Inbox },
   { id: 'workflows', label: 'Assistente de Aulas', icon: Wand2 },
   { id: 'knowledge', label: 'Conhecimento', icon: BookOpen },
   { id: 'connections', label: 'Conexões', icon: Plug },
+  { id: 'voice_clone', label: 'Voz da Taty', icon: Mic },
   { id: 'sandbox', label: 'Testes e Ajustes', icon: FlaskConical },
   { id: 'report', label: 'Relatório Mensal', icon: BarChart3 },
   { id: 'prompts', label: 'Prompts', icon: FileCode2 },
@@ -1175,14 +1230,23 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 5 Pillars + Relatório + Prompts Navigation -->
-    <nav class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+    <!-- 5 Pillars + Relatório + Prompts Navigation (arrastar com mouse ou girar rodinha) -->
+    <nav
+      ref="tabsNavRef"
+      @wheel="onTabsWheel"
+      @mousedown="onTabsMouseDown"
+      @mousemove="onTabsMouseMove"
+      @mouseup="onTabsMouseUp"
+      @mouseleave="onTabsMouseUp"
+      class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none select-none"
+      :class="isDraggingTabs ? 'cursor-grabbing' : 'cursor-grab'"
+    >
       <button
         v-for="tab in TABS"
         :key="tab.id"
         type="button"
-        @click="switchTab(tab.id)"
-        class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border"
+        @click="handleTabClick(tab.id)"
+        class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border shrink-0"
         :class="
           activeTab === tab.id
             ? 'bg-primary text-white border-primary shadow-sm'
@@ -1215,7 +1279,7 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <div v-if="isLoadingConfig && !['report', 'prompts', 'approvals', 'workflows'].includes(activeTab)" class="py-16 flex justify-center">
+    <div v-if="isLoadingConfig && !['report', 'prompts', 'approvals', 'workflows', 'voice_clone'].includes(activeTab)" class="py-16 flex justify-center">
       <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
     </div>
 
@@ -1355,6 +1419,11 @@ onUnmounted(() => {
         @save-setup-video="handleSaveSetupVideo"
         @delete-setup-video="handleDeleteSetupVideo"
         @cancel-video-upload="cancelVideoUpload"
+      />
+
+      <AgentVoiceCloneTab
+        v-else-if="activeTab === 'voice_clone'"
+        :is-programmer-sandbox="isProgrammerSandbox"
       />
 
       <AgentSandboxTab

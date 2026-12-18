@@ -27,6 +27,34 @@ chat_router = Router(tags=["Teacher Tati AI Chat"])
 #    CONVERSAS & HISTÓRICO                                              
 
 
+@chat_router.get("/accents", auth=auth_optional)
+def get_available_accents(request: HttpRequest):
+    """
+    Retorna disponibilidade de accents clonados (ex.: 'teacher_taty' via VoiceStudio/OmniVoice).
+    Em produção permanece desativado até a Tatiana gravar e ativar sua voz no painel do agente.
+    """
+    from shared.omnivoice_service import OmniVoiceService
+
+    teacher_taty_active = OmniVoiceService.is_teacher_taty_accent_available()
+    prof = OmniVoiceService.get_profile_record() if teacher_taty_active else None
+    return {
+        "teacher_taty_enabled": teacher_taty_active,
+        "custom_accents": (
+            [
+                {
+                    "id": "teacher_taty",
+                    "label": (prof or {}).get("display_name") or "Teacher Taty",
+                    "shortLabel": "Taty",
+                    "desc": "Cloned Voice (Teacher Taty)",
+                    "flag": "💜",
+                }
+            ]
+            if teacher_taty_active
+            else []
+        ),
+    }
+
+
 @chat_router.get("/conversations", response=list[ConversationOut], auth=auth_required)
 def list_conversations(request: HttpRequest):
     """

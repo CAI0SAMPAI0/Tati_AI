@@ -515,7 +515,7 @@ async function handleMarkDone(item: any) {
   try {
     const res = await apiPost<any>('/activities/submissions', {
       activity_id: actId,
-      activity_type: item.category || activeTab.value,
+      activity_type: String(item.category || activeTab.value || 'exercise').slice(0, 50),
       score: 100,
       status: 'completed',
       metadata: {
@@ -561,7 +561,11 @@ async function handleMarkDone(item: any) {
     );
     fetchSubmissions().catch(() => {});
   } catch (e: any) {
-    toast.error(e?.data?.detail || e?.message || 'Error completing activity.');
+    if (e?.status === 401) {
+      toast.error('Sua sessão expirou. Faça login novamente para salvar sua atividade.');
+    } else {
+      toast.error(e?.data?.detail || e?.message || 'Error completing activity.');
+    }
   } finally {
     isSubmittingCompletion.value = false;
   }

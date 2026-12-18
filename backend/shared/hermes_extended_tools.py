@@ -1284,9 +1284,11 @@ class HermesExtendedToolExecutor:
             return {"ok": False, "action": "tati_update_simulation", "error": "Simulation not found. Provide 'id' or 'title'."}
 
         update_data: Dict[str, Any] = {}
-        for k in ("name", "description", "difficulty", "levels", "system_prompt", "initial_message", "emoji", "is_published", "is_active", "scenario", "goal", "topic", "level"):
+        for k in ("name", "description", "difficulty", "levels", "system_prompt", "initial_message", "emoji", "is_published", "is_active", "scenario", "goal", "topic", "level", "target_students"):
             if k in payload and payload[k] is not None:
                 update_data[k] = payload[k]
+        if "target_students" not in update_data and (payload.get("student") or payload.get("username")):
+            update_data["target_students"] = [str(payload.get("student") or payload.get("username"))]
         if "new_title" in payload and payload["new_title"]:
             update_data["name"] = payload["new_title"]
             update_data["topic"] = payload["new_title"]

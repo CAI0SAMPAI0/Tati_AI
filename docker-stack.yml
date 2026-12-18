@@ -132,6 +132,8 @@ services:
       HERMES_API_URL: "${HERMES_API_URL:-}"
       HERMES_API_KEY: "${HERMES_API_KEY:-}"
       HERMES_HOME_DIR: "${HERMES_HOME_DIR:-/hermes_home}"
+      OMNIVOICE_API_URL: "${OMNIVOICE_API_URL:-}"
+      OMNIVOICE_API_KEY: "${OMNIVOICE_API_KEY:-}"
     volumes:
       - tati_ai_media_data:/app/media
       - tati_ai_colab_auth:/root/.config/colab-cli
@@ -289,6 +291,8 @@ services:
       HERMES_API_URL: "${HERMES_API_URL:-}"
       HERMES_API_KEY: "${HERMES_API_KEY:-}"
       HERMES_HOME_DIR: "${HERMES_HOME_DIR:-/hermes_home}"
+      OMNIVOICE_API_URL: "${OMNIVOICE_API_URL:-}"
+      OMNIVOICE_API_KEY: "${OMNIVOICE_API_KEY:-}"
     volumes:
       - tati_ai_media_data:/app/media
       - tati_ai_colab_auth:/root/.config/colab-cli

@@ -25,6 +25,7 @@ import { apiGet, apiPost, apiPut } from '@/api/client';
 import VoiceAvatar from '@/components/chat/VoiceAvatar.vue';
 import VoiceMessageBubble from '@/components/chat/VoiceMessageBubble.vue';
 import WordTooltip from '@/components/chat/WordTooltip.vue';
+import { ACCENTS } from '@/constants/accents';
 
 const route = useRoute();
 const router = useRouter();
@@ -44,19 +45,6 @@ const error = ref<string | null>(null);
 
 const activeWord = ref<string | null>(null);
 const tooltipPos = ref<{ x: number; y: number }>({ x: 0, y: 0 });
-
-const ACCENTS = [
-  { id: 'en-US', label: '🇺🇸 American', shortLabel: 'US', desc: 'United States' },
-  { id: 'en-GB', label: '🇬🇧 British', shortLabel: 'UK', desc: 'United Kingdom' },
-  { id: 'en-AU', label: '🇦🇺 Australian', shortLabel: 'AU', desc: 'Australia' },
-  { id: 'en-CA', label: '🇨🇦 Canadian', shortLabel: 'CA', desc: 'Canada' },
-  { id: 'en-IE', label: '🇮🇪 Irish', shortLabel: 'IE', desc: 'Ireland' },
-  { id: 'en-IN', label: '🇮🇳 Indian', shortLabel: 'IN', desc: 'India' },
-  { id: 'en-ZA', label: '🇿🇦 South African', shortLabel: 'ZA', desc: 'South Africa' },
-  { id: 'en-NZ', label: '🇳🇿 New Zealand', shortLabel: 'NZ', desc: 'New Zealand' },
-  { id: 'en-CN', label: '🇨🇳 Chinese', shortLabel: 'CN', desc: 'Chinese English' },
-  { id: 'en-KR', label: '🇰🇷 Korean', shortLabel: 'KR', desc: 'Korean English' },
-];
 
 const accentIndex = ref<number>(0);
 const isChangingAccent = ref(false);
@@ -160,7 +148,7 @@ function initAccent() {
 }
 
 watch(
-  () => [(user.value as any)?.profile?.preferred_accent, (user.value as any)?.profile?.accent, authAccent.value],
+  () => [(user.value as any)?.profile?.preferred_accent, (user.value as any)?.profile?.accent, authAccent.value, ACCENTS.length],
   () => {
     initAccent();
   }
@@ -664,7 +652,7 @@ onUnmounted(() => {
                 title="Click to cycle or use mouse wheel to change accent"
                 class="inline-flex items-center gap-1.5 px-3 sm:px-4 py-0.5 sm:py-1.5 rounded-full bg-primary/10 hover:bg-primary/20 border border-primary/30 shadow-sm text-[9px] sm:text-[11px] font-bold text-primary transition-all active:scale-95 cursor-pointer group select-none">
                 <RotateCcw v-if="isChangingAccent" class="w-3 h-3 animate-spin text-primary shrink-0" />
-                <span v-else class="shrink-0">{{ ACCENTS[accentIndex].label }}</span>
+                <span v-else class="shrink-0">{{ ACCENTS[accentIndex]?.flag }} {{ ACCENTS[accentIndex]?.label }}</span>
                 <span
                   class="text-[8px] sm:text-[10px] opacity-70 group-hover:opacity-100 group-hover:scale-110 transition-transform">⚡</span>
               </button>
@@ -686,7 +674,7 @@ onUnmounted(() => {
                     ? 'bg-primary text-white shadow-primary/30 ring-2 ring-primary/40 font-black scale-105'
                     : 'bg-white/50 dark:bg-[#1a1c2e]/60 border border-white/60 dark:border-white/10 text-text-muted hover:text-primary hover:bg-white/80'
                   ">
-                <span>{{ acc.label.split(' ')[0] }}</span>
+                <span>{{ acc.flag }}</span>
                 <span>{{ acc.shortLabel }}</span>
               </button>
             </div>
@@ -704,7 +692,7 @@ onUnmounted(() => {
             <div class="flex items-center justify-between border-b border-border/40 pb-3 shrink-0">
               <div class="space-y-0.5">
                 <h3 class="text-base sm:text-lg font-black text-text flex items-center gap-2">
-                  <span>🌎</span> English Accents (Edge TTS)
+                  <span>🌎</span> English Accents
                 </h3>
                 <p class="text-xs text-text-muted">Teacher Tati will respond with the selected accent</p>
               </div>
@@ -725,9 +713,9 @@ onUnmounted(() => {
                     : 'bg-surface/60 dark:bg-white/5 border-border/60 hover:border-primary/40 hover:bg-primary/5 text-text'
                   ">
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="text-xl shrink-0">{{ acc.label.split(' ')[0] }}</span>
+                  <span class="text-xl shrink-0">{{ acc.flag }}</span>
                   <div class="min-w-0">
-                    <div class="text-xs font-bold truncate">{{ acc.label.split(' ').slice(1).join(' ') }}</div>
+                    <div class="text-xs font-bold truncate">{{ acc.label }}</div>
                     <div class="text-[10px]" :class="idx === accentIndex ? 'text-white/80' : 'text-text-muted'">
                       {{ acc.desc || acc.shortLabel }}
                     </div>

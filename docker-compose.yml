@@ -85,6 +85,8 @@ services:
         "--reload",
         "--reload-dir",
         "/app",
+        "--timeout-graceful-shutdown",
+        "3",
       ]
     env_file:
       - .env
@@ -106,6 +108,8 @@ services:
       - HERMES_API_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
       - HERMES_HOME_DIR=/hermes_home
       - TATI_INTERNAL_API_URL=http://backend:8000
+      - OMNIVOICE_API_URL=${OMNIVOICE_API_URL:-}
+      - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy
@@ -187,6 +191,8 @@ services:
       - HERMES_API_KEY=${HERMES_API_KEY:-tati_local_hermes_dev_key}
       - HERMES_HOME_DIR=/hermes_home
       - TATI_INTERNAL_API_URL=http://backend:8000
+      - OMNIVOICE_API_URL=${OMNIVOICE_API_URL:-}
+      - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:-}
     volumes:
       - ./backend:/app
       - hermes_data:/hermes_home

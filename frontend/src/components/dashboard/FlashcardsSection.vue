@@ -27,8 +27,10 @@ import {
   ChevronLeft,
   RotateCw,
   X,
+  Lock,
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiDelete, apiUpload } from '@/api/client';
+import StudentTargetPicker from './StudentTargetPicker.vue';
 import {
   LEVEL_FILTER_OPTIONS,
   hasLevelSelected,
@@ -59,6 +61,7 @@ export interface FlashcardDeck {
   levels?: string[];
   is_published?: boolean;
   colab_images_status?: string;
+  target_students?: string[];
   flashcards?: Flashcard[];
 }
 
@@ -99,6 +102,7 @@ const formData = ref<{
   levels: string[];
   ai_theme: string;
   ai_with_images: boolean;
+  target_students: string[];
   flashcards: Flashcard[];
 }>({
   title: '',
@@ -108,6 +112,7 @@ const formData = ref<{
   levels: [],
   ai_theme: '',
   ai_with_images: true,
+  target_students: [],
   flashcards: [],
 });
 
@@ -153,6 +158,7 @@ function handleOpenNew() {
     levels: ['B1'],
     ai_theme: '',
     ai_with_images: true,
+    target_students: [],
     flashcards: [
       { front: '', explanation: '', image_url: '', video_url: '', image_prompt: '' },
       { front: '', explanation: '', image_url: '', video_url: '', image_prompt: '' },
@@ -174,6 +180,7 @@ function handleOpenEdit(deck: FlashcardDeck) {
     levels: deck.levels || (deck.level ? [deck.level] : ['B1']),
     ai_theme: '',
     ai_with_images: true,
+    target_students: Array.isArray(deck.target_students) ? [...deck.target_students] : [],
     flashcards: rawCards.map((c: any) => {
       const resolved = resolveFlashcardMedia({ image_url: c.image_url, video_url: c.video_url });
       return {
@@ -398,6 +405,7 @@ async function handleSaveDeck() {
       levels: formData.value.levels,
       card_count: validCards.length,
       flashcards: validCards,
+      target_students: formData.value.target_students,
       is_published: editingDeck.value ? Boolean(editingDeck.value.is_published) : false,
     };
 
@@ -719,6 +727,15 @@ onUnmounted(() => {
                   <RotateCw class="w-2.5 h-2.5 animate-spin" />
                   GPU Photos...
                 </span>
+                <span
+                  v-if="deck.target_students && deck.target_students.length > 0"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25"
+                  :title="`Visível apenas para: ${deck.target_students.map((u) => '@' + u).join(', ')}`"
+                >
+                  <Lock class="w-2.5 h-2.5" />
+                  <span v-if="deck.target_students.length === 1">@{{ deck.target_students[0] }}</span>
+                  <span v-else>{{ deck.target_students.length }} alunos</span>
+                </span>
               </div>
             </div>
 
@@ -903,6 +920,9 @@ onUnmounted(() => {
                 </button>
               </div>
             </div>
+
+            <!-- Target Students Picker (Optional exclusivity) -->
+            <StudentTargetPicker v-model="formData.target_students" />
 
             <!-- AI Generation Accordion / Banner -->
             <div class="p-4 rounded-2xl bg-primary/5 border border-primary/20 space-y-3">

@@ -27,12 +27,15 @@ def get_my_flashcards(request: HttpRequest, level: Optional[str] = "all"):
     Retorna os baralhos completos de flashcards (Módulos e Decks CEFR por tópico),
     restritos até o nível do aluno (admins veem todos).
     """
+    from shared.activity_targeting import is_activity_visible_to_user
+
     user_level = level or "all"
     decks = FlashcardService.get_my_decks(user_level)
     return [
         d
         for d in decks
         if is_cefr_allowed_for_user(request.auth, d.get("level"), d.get("levels"))
+        and is_activity_visible_to_user(request.auth, d.get("target_students"))
     ]
 
 
@@ -66,9 +69,13 @@ def get_flashcard_deck(request: HttpRequest, deck_id: str):
         and not isinstance(auth_user, bool)
         and is_staff_user(auth_user)
     )
+    from shared.activity_targeting import is_activity_visible_to_user
+
     deck = FlashcardService.get_deck_details(deck_id, allow_draft=allow_draft)
     if not is_cefr_allowed_for_user(auth_user, deck.get("level"), deck.get("levels")):
         raise HttpError(403, "Este deck pertence a um nível acima do seu nível atual.")
+    if not is_activity_visible_to_user(auth_user, deck.get("target_students")):
+        raise HttpError(403, "Este baralho personalizado é exclusivo para outro(s) aluno(s).")
     return deck
 
 
@@ -86,9 +93,13 @@ def get_module_deck(request: HttpRequest, module_id: str):
         and not isinstance(auth_user, bool)
         and is_staff_user(auth_user)
     )
+    from shared.activity_targeting import is_activity_visible_to_user
+
     deck = FlashcardService.get_deck_details(module_id, allow_draft=allow_draft)
     if not is_cefr_allowed_for_user(auth_user, deck.get("level"), deck.get("levels")):
         raise HttpError(403, "Este módulo pertence a um nível acima do seu nível atual.")
+    if not is_activity_visible_to_user(auth_user, deck.get("target_students")):
+        raise HttpError(403, "Este módulo personalizado é exclusivo para outro(s) aluno(s).")
     return deck
 
 
@@ -97,6 +108,8 @@ def get_all_modules(request: HttpRequest, level: Optional[str] = "all"):
     """
     Retorna os módulos pedagógicos permitidos para o nível do usuário (admins veem todos).
     """
+    from shared.activity_targeting import is_activity_visible_to_user
+
     user_level = level or "all"
     auth_user = getattr(request, "auth", None)
     decks = FlashcardService.get_my_decks(user_level)
@@ -104,6 +117,7 @@ def get_all_modules(request: HttpRequest, level: Optional[str] = "all"):
         d
         for d in decks
         if is_cefr_allowed_for_user(auth_user, d.get("level"), d.get("levels"))
+        and is_activity_visible_to_user(auth_user, d.get("target_students"))
     ]
 
 

@@ -720,3 +720,148 @@ def update_agent_student_goals(request: HttpRequest, username: str, payload: Stu
     return res
 
 
+# ==============================================================================
+# VOICE CLONING (VOICESTUDIO / OMNIVOICE — ACCENT "TEACHER TATY")
+# ==============================================================================
+
+
+@dashboard_router.get("/config/voice-clone/status", auth=auth_required)
+def get_voice_clone_status(request: HttpRequest):
+    """Retorna o status do servidor de voz e do perfil clonado 'Teacher Taty'."""
+    require_staff_user(request)
+    from shared.omnivoice_service import OmniVoiceService
+
+    return OmniVoiceService.get_server_status()
+
+
+@dashboard_router.get("/config/voice-clone/sample", auth=auth_required)
+def get_voice_clone_sample_audio(request: HttpRequest):
+    """Serve o arquivo de áudio de referência salvo no servidor para reprodução no painel."""
+    require_staff_user(request)
+    import mimetypes
+    import os
+    from django.http import HttpResponse
+    from shared.omnivoice_service import OmniVoiceService, TEACHER_TATY_ACCENT_ID
+
+    prof = OmniVoiceService.get_profile_record(TEACHER_TATY_ACCENT_ID, use_cache=False)
+    ref_path = (prof or {}).get("reference_audio_path") or ""
+    if not ref_path or not os.path.isfile(ref_path):
+        raise HttpError(404, "Nenhuma amostra de voz salva encontrada.")
+
+    mime_type, _ = mimetypes.guess_type(ref_path)
+    if not mime_type:
+        mime_type = "audio/webm"
+    with open(ref_path, "rb") as fh:
+        content = fh.read()
+    resp = HttpResponse(content, content_type=mime_type)
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@dashboard_router.post("/config/voice-clone/record", auth=auth_required)
+def upload_voice_clone_sample(
+    request: HttpRequest,
+    audio: UploadedFile = File(...),
+    reference_transcript: str = Form(""),
+    display_name: str = Form("Teacher Taty"),
+    language: str = Form("Auto"),
+    activate: bool = Form(False),
+):
+    """Recebe gravação de microfone ou upload de áudio da Tatiana e clona a voz no OmniVoice."""
+    staff = require_staff_user(request)
+    from shared.omnivoice_service import OmniVoiceService
+
+    audio_bytes = audio.read()
+    res = OmniVoiceService.register_and_clone_voice(
+        staff_user=staff,
+        audio_bytes=audio_bytes,
+        filename=audio.name or "teacher_taty_sample.webm",
+        reference_transcript=reference_transcript,
+        display_name=display_name,
+        language=language,
+        activate=bool(activate),
+    )
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Falha ao salvar amostra de voz.")
+    return res
+
+
+@dashboard_router.post("/config/voice-clone/test", auth=auth_required)
+def test_voice_clone_tts(request: HttpRequest):
+    """Sintetiza uma frase em inglês usando a voz clonada Teacher Taty para audição imediata no painel."""
+    require_staff_user(request)
+    from asgiref.sync import async_to_sync
+    from shared.omnivoice_service import OmniVoiceService
+
+    text = "Hello! I'm Teacher Taty. Let's practice English together today!"
+    speed_override = None
+    if request.body:
+        try:
+            body = json.loads(request.body.decode("utf-8"))
+            if isinstance(body, dict):
+                if body.get("text"):
+                    text = str(body["text"]).strip()[:400]
+                if body.get("speed") is not None:
+                    speed_override = float(body["speed"])
+        except Exception:
+            pass
+
+    audio_b64 = async_to_sync(OmniVoiceService.synthesize_speech_async)(
+        text,
+        allow_inactive=True,
+        speed=speed_override,
+        timeout=90.0,
+    )
+    if not audio_b64:
+        detail = OmniVoiceService.get_last_error() or (
+            "Não foi possível sintetizar o teste. Verifique se o container OmniVoice está rodando e se a voz já foi clonada."
+        )
+        raise HttpError(503, detail)
+    return {"ok": True, "text": text, "audio_base64": audio_b64, "mime_type": "audio/mpeg"}
+
+
+@dashboard_router.put("/config/voice-clone/toggle", auth=auth_required)
+def toggle_voice_clone_accent(request: HttpRequest):
+    """Ativa ou desativa o accent 'Teacher Taty' para os alunos."""
+    require_staff_user(request)
+    from shared.omnivoice_service import OmniVoiceService
+
+    is_active = False
+    if request.body:
+        try:
+            body = json.loads(request.body.decode("utf-8"))
+            is_active = bool(body.get("is_active", False))
+        except Exception:
+            pass
+    res = OmniVoiceService.toggle_active(is_active=is_active)
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível atualizar o status da voz.")
+    return res
+
+
+@dashboard_router.put("/config/voice-clone/settings", auth=auth_required)
+def update_voice_clone_settings(request: HttpRequest):
+    """Atualiza configurações da voz clonada (ex.: velocidade de fala `speech_speed`)."""
+    require_staff_user(request)
+    from shared.omnivoice_service import OmniVoiceService
+
+    try:
+        body = json.loads(request.body.decode("utf-8")) if request.body else {}
+    except Exception:
+        body = {}
+    speech_speed = body.get("speech_speed") if isinstance(body, dict) else None
+    res = OmniVoiceService.update_settings(speech_speed=speech_speed)
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível salvar a velocidade da voz.")
+    return res
+
+
+@dashboard_router.delete("/config/voice-clone", auth=auth_required)
+def delete_voice_clone_profile(request: HttpRequest):
+    """Remove a amostra de voz clonada e desativa o accent 'Teacher Taty'."""
+    require_staff_user(request)
+    from shared.omnivoice_service import OmniVoiceService
+
+    return OmniVoiceService.delete_profile()
+
+

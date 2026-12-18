@@ -287,15 +287,43 @@ class AudioService:
             norm_accent = "en-KR"
         elif lower_acc in ["en-jp", "jp", "japanese", "japones", "ja-jp"]:
             norm_accent = "en-JP"
+        elif lower_acc in ["teacher-taty", "teachertaty", "taty", "tatiana"]:
+            norm_accent = "teacher_taty"
 
         # 1. Consulta em Cache Assíncrono sem bloquear o Event Loop ASGI
-        cache_key = f"tts_cache_v2:{hashlib.md5(f'{norm_accent}:{cleaned}'.encode('utf-8')).hexdigest()}"
+        cache_variant = norm_accent
+        if norm_accent == "teacher_taty":
+            try:
+                from asgiref.sync import sync_to_async
+                from shared.omnivoice_service import OmniVoiceService
+
+                sig = await sync_to_async(OmniVoiceService.get_cache_signature)()
+                cache_variant = f"teacher_taty:{sig}"
+            except Exception:
+                cache_variant = "teacher_taty:default"
+
+        cache_key = f"tts_cache_v3:{hashlib.md5(f'{cache_variant}:{cleaned}'.encode('utf-8')).hexdigest()}"
         try:
             cached_audio = await cache.aget(cache_key)
             if cached_audio:
                 return cached_audio
         except Exception as c_err:
             logger.debug(f"[AudioService] Erro ao consultar cache de TTS: {c_err}")
+
+        # 1.5 Voz clonada "Teacher Taty" (VoiceStudio / OmniVoice) com fallback transparente para Edge-TTS
+        if norm_accent == "teacher_taty":
+            try:
+                from shared.omnivoice_service import OmniVoiceService
+
+                cloned_b64 = await OmniVoiceService.synthesize_speech_async(cleaned)
+                if cloned_b64:
+                    try:
+                        await cache.aset(cache_key, cloned_b64, timeout=3600)
+                    except Exception:
+                        pass
+                    return cloned_b64
+            except Exception as omni_err:
+                logger.debug(f"[AudioService] OmniVoice fallback para Edge-TTS: {omni_err}")
 
         voice = VOICE_ACCENT_MAP.get(norm_accent)
         if not voice:

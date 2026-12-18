@@ -22,6 +22,7 @@ import { isApkOrStandalone } from '@/router';
 import { useAuth } from '@/composables/useAuth';
 import { useToast } from '@/composables/useToast';
 import { useAudioRecorder } from '@/composables/useAudioRecorder';
+import { ACCENTS } from '@/constants/accents';
 
 interface Message {
   id: string;
@@ -56,7 +57,8 @@ const totalQuestions = ref(8);
 const isLoading = ref(false);
 const isInitializing = ref(true);
 const initError = ref('');
-const accent = ref<'en-US' | 'en-GB'>('en-US');
+const accent = ref<string>('en-US');
+const hasTeacherTatyAccent = computed(() => ACCENTS.some((a) => a.id === 'teacher_taty'));
 const isCompleted = ref(false);
 const assessedLevel = ref<string | null>(null);
 const scores = ref<ScoreBreakdown | null>(null);
@@ -610,6 +612,17 @@ onUnmounted(() => {
       <div class="flex items-center gap-3">
         <!-- Accent toggle -->
         <div class="flex items-center gap-1 bg-bg-secondary p-1 rounded-xl text-xs font-bold border border-border/60">
+          <button
+            v-if="hasTeacherTatyAccent"
+            type="button"
+            @click="accent = 'teacher_taty'"
+            :class="[
+              'px-2.5 py-1 rounded-lg transition-colors cursor-pointer',
+              accent === 'teacher_taty' ? 'bg-primary text-white' : 'text-text-muted hover:text-text',
+            ]"
+          >
+            🎙️ Taty
+          </button>
           <button
             type="button"
             @click="accent = 'en-US'"

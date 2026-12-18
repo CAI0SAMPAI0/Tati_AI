@@ -24,6 +24,7 @@ import {
 import { useAuth } from '@/composables/useAuth';
 import { apiPost, apiGet } from '@/api/client';
 import { ENDPOINTS } from '@/api/endpoints';
+import { ACCENTS } from '@/constants/accents';
 
 interface WordResult {
   word: string;
@@ -165,19 +166,6 @@ const PRACTICE_SENTENCES: PracticeSentence[] = [
   { text: 'The ostensibly benign rhetoric cloaked deeply entrenched hegemony and subjugation.', level: 'C2', tip: "Stress 'os-TEN-si-bly' and 'he-GEM-o-ny'." },
 ];
 
-const ACCENTS = [
-  { id: 'en-US', flag: 'US', label: 'American', shortLabel: 'US', desc: 'United States' },
-  { id: 'en-GB', flag: 'UK', label: 'British', shortLabel: 'UK', desc: 'United Kingdom' },
-  { id: 'en-AU', flag: 'AU', label: 'Australian', shortLabel: 'AU', desc: 'Australia' },
-  { id: 'en-CA', flag: 'CA', label: 'Canadian', shortLabel: 'CA', desc: 'Canada' },
-  { id: 'en-IE', flag: 'IE', label: 'Irish', shortLabel: 'IE', desc: 'Ireland' },
-  { id: 'en-IN', flag: 'IN', label: 'Indian', shortLabel: 'IN', desc: 'India' },
-  { id: 'en-ZA', flag: 'ZA', label: 'South African', shortLabel: 'ZA', desc: 'South Africa' },
-  { id: 'en-NZ', flag: 'NZ', label: 'New Zealand', shortLabel: 'NZ', desc: 'New Zealand' },
-  { id: 'en-CN', flag: 'CN', label: 'Chinese', shortLabel: 'CN', desc: 'Chinese English' },
-  { id: 'en-KR', flag: 'KR', label: 'Korean', shortLabel: 'KR', desc: 'Korean English' },
-];
-
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 8192;
@@ -210,6 +198,13 @@ function getInitialAccent(): string {
 
 const selectedAccent = ref<string>(getInitialAccent());
 const isAccentModalOpen = ref(false);
+
+watch(
+  () => ACCENTS.length,
+  () => {
+    selectedAccent.value = getInitialAccent();
+  },
+);
 
 function handleSelectAccent(accId: string) {
   selectedAccent.value = accId;
@@ -739,7 +734,7 @@ async function playWordAudio(wordToPlay: string) {
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     const u = new SpeechSynthesisUtterance(clean);
-    u.lang = selectedAccent.value || 'en-US';
+    u.lang = selectedAccent.value === 'teacher_taty' ? 'en-US' : (selectedAccent.value || 'en-US');
     u.rate = 0.85;
     u.onend = () => (isPlayingWord.value = null);
     u.onerror = () => (isPlayingWord.value = null);
@@ -1587,7 +1582,7 @@ onUnmounted(() => {
           <div class="flex items-center justify-between border-b border-border/40 pb-3 shrink-0">
             <div class="space-y-0.5">
               <h3 class="text-base sm:text-lg font-black text-text flex items-center gap-2">
-                <Globe :size="18" class="text-primary" /> English Accents (Edge TTS)
+                <Globe :size="18" class="text-primary" /> English Accents
               </h3>
               <p class="text-xs text-text-muted">Teacher Tati will practice with the selected accent</p>
             </div>

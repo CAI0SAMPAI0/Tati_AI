@@ -105,6 +105,8 @@ def _get_scenario_details(scenario_id: str) -> Optional[dict]:
         roles = cs.roles if isinstance(cs.roles, dict) else {}
         student_role = roles.get("student", "Student")
         teacher_role = roles.get("ai", "Teacher")
+        from shared.activity_targeting import get_targets
+
         return {
             "id": scenario_id,
             "name": cs.topic,
@@ -112,6 +114,7 @@ def _get_scenario_details(scenario_id: str) -> Optional[dict]:
             "description": cs.scenario,
             "difficulty": cs.level,
             "levels": [cs.level],
+            "target_students": get_targets("cefr_simulation", scenario_id),
             "system_prompt": f"You are {teacher_role}. The user is {student_role}. Goal: {cs.goal}. Scenario: {cs.scenario}",
             "emoji": "🎭",
             "initial_message": f"Hello! Let's start our scenario: '{cs.topic}'.",
@@ -124,6 +127,8 @@ def _get_scenario_details(scenario_id: str) -> Optional[dict]:
     s = SimulationScenario.objects.filter(id=scenario_id).first()
     if not s:
         return None
+    from shared.activity_targeting import get_targets
+
     return {
         "id": str(s.id),
         "name": s.name,
@@ -131,6 +136,7 @@ def _get_scenario_details(scenario_id: str) -> Optional[dict]:
         "description": s.description,
         "difficulty": s.difficulty,
         "levels": s.levels or [],
+        "target_students": get_targets("simulation", str(s.id)),
         "system_prompt": s.system_prompt,
         "emoji": s.emoji or "🎭",
         "initial_message": s.initial_message
@@ -157,6 +163,10 @@ class SimulationService:
         cache_key = f"public_simulations_v{ver}_raw_all"
         all_scenarios = sync_cache_get(cache_key)
         if not isinstance(all_scenarios, list):
+            from shared.activity_targeting import get_targets_map
+
+            sim_targets = get_targets_map("simulation")
+            cefr_sim_targets = get_targets_map("cefr_simulation")
             all_scenarios = []
 
             # 1. SimulationScenarios
@@ -175,6 +185,7 @@ class SimulationService:
                         "description": s.description,
                         "difficulty": s.difficulty or "all",
                         "levels": s_lvls,
+                        "target_students": sim_targets.get(str(s.id), []),
                         "system_prompt": s.system_prompt,
                         "emoji": s.emoji or "🎭",
                         "initial_message": s.initial_message
@@ -188,14 +199,16 @@ class SimulationService:
             for cs in qs_cefr:
                 cs_lvl = (cs.level or "A1").strip().upper()
                 roles = cs.roles if isinstance(cs.roles, dict) else {}
+                cefr_id = f"cefr_sim_{cs.id}"
                 all_scenarios.append(
                     {
-                        "id": f"cefr_sim_{cs.id}",
+                        "id": cefr_id,
                         "name": cs.topic,
                         "name_en": cs.topic,
                         "description": cs.scenario,
                         "difficulty": cs_lvl,
                         "levels": [cs_lvl],
+                        "target_students": cefr_sim_targets.get(cefr_id, []),
                         "system_prompt": f"Goal: {cs.goal}. Student role: {roles.get('student', 'Student')}. Teacher role: {roles.get('ai', 'Teacher')}.",
                         "emoji": "🎭",
                         "initial_message": f"Hello! We are starting the scenario: '{cs.topic}'.",
@@ -204,11 +217,15 @@ class SimulationService:
 
             sync_cache_set(cache_key, all_scenarios, ttl=300)
 
+        from shared.activity_targeting import is_activity_visible_to_user
+
         filtered: List[Dict[str, Any]] = []
         for sc in all_scenarios:
             sc_lvls = [str(l).strip().upper() for l in (sc.get("levels") or []) if l]
             sc_diff = str(sc.get("difficulty") or "ALL").strip().upper()
             if not is_cefr_allowed_for_user(user, sc_diff, sc_lvls):
+                continue
+            if not is_activity_visible_to_user(user, sc.get("target_students")):
                 continue
             if requested_level not in ("ALL", "ANY", ""):
                 if (
@@ -227,11 +244,15 @@ class SimulationService:
 
     @staticmethod
     async def get_scenario(scenario_id: str, user=None) -> dict:
+        from shared.activity_targeting import is_activity_visible_to_user
+
         sc = await sync_to_async(_get_scenario_details)(scenario_id)
         if not sc:
             raise HttpError(404, "Cenário não encontrado.")
         if not is_cefr_allowed_for_user(user, sc.get("difficulty"), sc.get("levels")):
             raise HttpError(403, "Esta simulação pertence a um nível acima do seu nível atual.")
+        if not is_activity_visible_to_user(user, sc.get("target_students")):
+            raise HttpError(403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s).")
         return sc
 
     @staticmethod
@@ -241,6 +262,8 @@ class SimulationService:
         accent: Optional[str] = "en-US",
         level: Optional[str] = None,
     ) -> dict:
+        from shared.activity_targeting import is_activity_visible_to_user
+
         username = user.username if user else "aluno"
         accent = accent or "en-US"
 
@@ -249,6 +272,8 @@ class SimulationService:
             raise HttpError(404, "Cenário não encontrado.")
         if not is_cefr_allowed_for_user(user, sc.get("difficulty"), sc.get("levels")):
             raise HttpError(403, "Esta simulação pertence a um nível acima do seu nível atual.")
+        if not is_activity_visible_to_user(user, sc.get("target_students")):
+            raise HttpError(403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s).")
 
         user_level = getattr(user, "level", None) if user else None
         student_level = level or user_level or sc.get("difficulty") or "A2"

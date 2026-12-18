@@ -60,6 +60,10 @@ class ContentAdminDashboardMixin:
         from collections import defaultdict
 
         from apps.activities.tasks import get_module_colab_img_status
+        from shared.activity_targeting import get_targets_map
+
+        mod_targets = get_targets_map("flashcard_module")
+        cefr_targets = get_targets_map("cefr_flashcard_deck")
 
         decks = []
         modules = Module.objects.all()
@@ -73,6 +77,7 @@ class ContentAdminDashboardMixin:
                     "description": m.description or "No description provided.",
                     "level": m.level,
                     "levels": m.levels or ([m.level] if m.level else []),
+                    "target_students": mod_targets.get(str(m.id), []),
                     "card_count": len(fc),
                     "cards": fc,
                     "flashcards": fc,
@@ -118,6 +123,7 @@ class ContentAdminDashboardMixin:
                         "flashcards": card_list,
                         "level": lvl,
                         "levels": [lvl],
+                        "target_students": cefr_targets.get(deck_id, []),
                         "is_published": is_pub,
                         "is_cefr": True,
                         "created_at": cards[0].created_at.isoformat()
@@ -156,17 +162,33 @@ class ContentAdminDashboardMixin:
             is_published=is_published,
         )
 
+        from shared.activity_targeting import set_targets
+
+        resolved_targets = set_targets("flashcard_module", str(m.id), data.get("target_students"))
+
         if is_published:
             try:
                 from apps.notifications.services import NotificationDispatcher
 
-                NotificationDispatcher.notify_students_for_activity(
-                    activity_type="Flashcards",
-                    title=m.title,
-                    levels=m.levels or m.level,
-                    is_published=True,
-                    url="/activities",
-                )
+                if resolved_targets:
+                    for uname in resolved_targets:
+                        NotificationDispatcher.dispatch_to_user(
+                            username=uname,
+                            title=f"Novo baralho para você: {m.title}",
+                            body="A Professora Tatiana preparou flashcards personalizados para o seu estudo!",
+                            category="new_activities",
+                            url="/activities",
+                            send_push=True,
+                            send_whatsapp=False,
+                        )
+                else:
+                    NotificationDispatcher.notify_students_for_activity(
+                        activity_type="Flashcards",
+                        title=m.title,
+                        levels=m.levels or m.level,
+                        is_published=True,
+                        url="/activities",
+                    )
             except Exception as exc:
                 logger.warning(
                     f"[Dashboard] Erro ao notificar alunos de flashcards: {exc}"
@@ -178,6 +200,7 @@ class ContentAdminDashboardMixin:
             "id": str(m.id),
             "title": m.title,
             "card_count": len(cards),
+            "target_students": resolved_targets,
         }
 
 
@@ -321,17 +344,36 @@ class ContentAdminDashboardMixin:
             m.is_published = bool(data["is_published"])
         m.save()
 
+        from shared.activity_targeting import get_targets, set_targets
+
+        if "target_students" in data and data["target_students"] is not None:
+            resolved_targets = set_targets("flashcard_module", str(m.id), data["target_students"])
+        else:
+            resolved_targets = get_targets("flashcard_module", str(m.id))
+
         if m.is_published and not was_published:
             try:
                 from apps.notifications.services import NotificationDispatcher
 
-                NotificationDispatcher.notify_students_for_activity(
-                    activity_type="Flashcards",
-                    title=m.title,
-                    levels=m.levels or m.level,
-                    is_published=True,
-                    url="/activities",
-                )
+                if resolved_targets:
+                    for uname in resolved_targets:
+                        NotificationDispatcher.dispatch_to_user(
+                            username=uname,
+                            title=f"Novo baralho para você: {m.title}",
+                            body="A Professora Tatiana liberou flashcards personalizados para o seu estudo!",
+                            category="new_activities",
+                            url="/activities",
+                            send_push=True,
+                            send_whatsapp=False,
+                        )
+                else:
+                    NotificationDispatcher.notify_students_for_activity(
+                        activity_type="Flashcards",
+                        title=m.title,
+                        levels=m.levels or m.level,
+                        is_published=True,
+                        url="/activities",
+                    )
             except Exception as exc:
                 logger.warning(f"[Dashboard] Erro ao notificar alunos: {exc}")
 
@@ -341,6 +383,7 @@ class ContentAdminDashboardMixin:
             "id": str(m.id),
             "title": m.title,
             "card_count": len(m.flashcards or []),
+            "target_students": resolved_targets,
         }
 
 
@@ -411,6 +454,11 @@ class ContentAdminDashboardMixin:
         if cached is not None:
             return cached
 
+        from shared.activity_targeting import get_targets_map
+
+        sim_targets = get_targets_map("simulation")
+        cefr_sim_targets = get_targets_map("cefr_simulation")
+
         sims = []
         for s in SimulationScenario.objects.all():
             sims.append(
@@ -426,6 +474,7 @@ class ContentAdminDashboardMixin:
                         if s.difficulty and s.difficulty != "all"
                         else ["all"]
                     ),
+                    "target_students": sim_targets.get(str(s.id), []),
                     "system_prompt": s.system_prompt,
                     "emoji": s.emoji or "🎭",
                     "is_active": s.is_active,
@@ -450,6 +499,7 @@ class ContentAdminDashboardMixin:
                     "description": cs.scenario,
                     "difficulty": cs.level,
                     "levels": [cs.level],
+                    "target_students": cefr_sim_targets.get(f"cefr_sim_{cs.id}", []),
                     "system_prompt": sys_prompt,
                     "emoji": "🎭",
                     "is_active": cs.is_published,
@@ -486,6 +536,8 @@ class ContentAdminDashboardMixin:
         s = SimulationScenario.objects.filter(id=sim_id).first()
         if not s:
             raise HttpError(404, "Simulação não encontrada.")
+        from shared.activity_targeting import get_targets
+
         return {
             "id": str(s.id),
             "name": s.name,
@@ -493,6 +545,7 @@ class ContentAdminDashboardMixin:
             "description": s.description,
             "difficulty": s.difficulty,
             "levels": s.levels or [],
+            "target_students": get_targets("simulation", str(s.id)),
             "system_prompt": s.system_prompt,
             "emoji": s.emoji or "🎭",
             "is_active": s.is_active,
@@ -523,24 +576,40 @@ class ContentAdminDashboardMixin:
             initial_message=initial_msg,
         )
 
+        from shared.activity_targeting import set_targets
+
+        resolved_targets = set_targets("simulation", str(s.id), data.get("target_students"))
+
         if is_published:
             try:
                 from apps.notifications.services import NotificationDispatcher
 
-                NotificationDispatcher.notify_students_for_activity(
-                    activity_type="Simulação",
-                    title=s.name,
-                    levels=s.levels or [s.difficulty],
-                    is_published=True,
-                    url="/voice",
-                )
+                if resolved_targets:
+                    for uname in resolved_targets:
+                        NotificationDispatcher.dispatch_to_user(
+                            username=uname,
+                            title=f"Nova simulação para você: {s.name}",
+                            body="A Professora Tatiana preparou uma simulação personalizada para você praticar!",
+                            category="new_activities",
+                            url="/voice",
+                            send_push=True,
+                            send_whatsapp=False,
+                        )
+                else:
+                    NotificationDispatcher.notify_students_for_activity(
+                        activity_type="Simulação",
+                        title=s.name,
+                        levels=s.levels or [s.difficulty],
+                        is_published=True,
+                        url="/voice",
+                    )
             except Exception as exc:
                 logger.warning(
                     f"[Dashboard] Erro ao notificar alunos de simulação: {exc}"
                 )
 
         _notify_dashboard_section("simulations", "created", {"id": str(s.id)})
-        return {"success": True, "id": str(s.id), "name": s.name}
+        return {"success": True, "id": str(s.id), "name": s.name, "target_students": resolved_targets}
 
 
     @staticmethod
@@ -598,22 +667,41 @@ class ContentAdminDashboardMixin:
             s.initial_message = data["initial_message"]
         s.save()
 
+        from shared.activity_targeting import get_targets, set_targets
+
+        if "target_students" in data and data["target_students"] is not None:
+            resolved_targets = set_targets("simulation", str(s.id), data["target_students"])
+        else:
+            resolved_targets = get_targets("simulation", str(s.id))
+
         if s.is_active and not was_published:
             try:
                 from apps.notifications.services import NotificationDispatcher
 
-                NotificationDispatcher.notify_students_for_activity(
-                    activity_type="Simulação",
-                    title=s.name,
-                    levels=s.levels or [s.difficulty],
-                    is_published=True,
-                    url="/voice",
-                )
+                if resolved_targets:
+                    for uname in resolved_targets:
+                        NotificationDispatcher.dispatch_to_user(
+                            username=uname,
+                            title=f"Nova simulação para você: {s.name}",
+                            body="A Professora Tatiana liberou uma simulação personalizada para você praticar!",
+                            category="new_activities",
+                            url="/voice",
+                            send_push=True,
+                            send_whatsapp=False,
+                        )
+                else:
+                    NotificationDispatcher.notify_students_for_activity(
+                        activity_type="Simulação",
+                        title=s.name,
+                        levels=s.levels or [s.difficulty],
+                        is_published=True,
+                        url="/voice",
+                    )
             except Exception as exc:
                 logger.warning(f"[Dashboard] Erro ao notificar alunos: {exc}")
 
         _notify_dashboard_section("simulations", "created", {"id": str(s.id)})
-        return {"success": True, "id": str(s.id), "name": s.name}
+        return {"success": True, "id": str(s.id), "name": s.name, "target_students": resolved_targets}
 
 
     @staticmethod

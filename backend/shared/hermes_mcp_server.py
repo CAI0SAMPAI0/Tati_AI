@@ -100,7 +100,12 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "tati_create_flashcard_deck",
-        "description": "Create an English flashcard deck (single or multi-level CEFR) with automatic Google Colab GPU SDXL images.",
+        "description": (
+            "Create an English flashcard deck (single or multi-level CEFR) with automatic Google Colab GPU SDXL images. "
+            "IMPORTANT: When creating a personalized deck for specific student(s) (e.g. 'Grammar Review: Caio's Common Errors'), "
+            "ALWAYS pass target_students=['username'] so ONLY those students see it. "
+            "For every card, write a concrete, photo-literal single-subject image_prompt in English with NO text/chalkboards/abstract grammar terms."
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["title", "cards"],
@@ -108,6 +113,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "title": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
                 "level": {"type": "string"},
+                "target_students": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of student usernames/names. If provided, ONLY these students (plus staff) can see this deck.",
+                },
                 "description": {"type": "string"},
                 "is_published": {"type": "boolean", "default": False},
                 "generate_images": {"type": "boolean", "default": True},
@@ -117,7 +127,7 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "tati_update_flashcard_deck",
-        "description": "Update an existing flashcard deck's metadata, levels, cards, or image prompts and optionally regenerate Colab GPU images.",
+        "description": "Update an existing flashcard deck's metadata, levels, target_students, cards, or image prompts and optionally regenerate Colab GPU images.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -125,6 +135,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "title": {"type": "string"},
                 "new_title": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
+                "target_students": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Set to restrict visibility to specific student usernames/names, or [] to make visible to all students of the level.",
+                },
                 "is_published": {"type": "boolean"},
                 "card_updates": {"type": "array", "items": {"type": "object"}},
                 "cards": {"type": "array", "items": {"type": "object"}},
@@ -143,7 +158,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "tati_create_simulation",
-        "description": "Create a new English roleplay simulation scenario in Tati_AI.",
+        "description": (
+            "Create a new English roleplay simulation scenario in Tati_AI. "
+            "IMPORTANT: When creating a simulation for specific student(s), ALWAYS pass target_students=['username'] so only those students see it."
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["name"],
@@ -152,6 +170,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "description": {"type": "string"},
                 "level": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
+                "target_students": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of student usernames/names. Restricts visibility exclusively to those students.",
+                },
                 "system_prompt": {"type": "string"},
                 "initial_message": {"type": "string"},
                 "emoji": {"type": "string"},
@@ -161,7 +184,7 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "tati_update_simulation",
-        "description": "Update an existing English roleplay simulation.",
+        "description": "Update an existing English roleplay simulation (including target_students restriction).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -170,6 +193,7 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "new_title": {"type": "string"},
                 "description": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
+                "target_students": {"type": "array", "items": {"type": "string"}},
                 "is_published": {"type": "boolean"},
             },
         },

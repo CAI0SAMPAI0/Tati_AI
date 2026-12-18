@@ -24,6 +24,11 @@ class FlashcardService:
         if cached is not None:
             return cached
 
+        from shared.activity_targeting import get_targets_map
+
+        mod_targets = get_targets_map("flashcard_module")
+        cefr_targets = get_targets_map("cefr_flashcard_deck")
+
         filtered = []
 
         # 1. Busca módulos que possuem flashcards
@@ -43,6 +48,7 @@ class FlashcardService:
                             "card_count": len(fc),
                             "level": m.level,
                             "levels": m.levels or ([m.level] if m.level else []),
+                            "target_students": mod_targets.get(str(m.id), []),
                             "is_published": True,
                             "image_url": m.image_url,
                             "created_at": m.created_at.isoformat()
@@ -71,6 +77,7 @@ class FlashcardService:
                     "card_count": len(cards),
                     "level": lvl,
                     "levels": [lvl],
+                    "target_students": cefr_targets.get(deck_id, []),
                     "is_published": True,
                     "created_at": cards[0].created_at.isoformat()
                     if cards[0].created_at
@@ -147,11 +154,14 @@ class FlashcardService:
                         }
                         for c in matched
                     ]
+                    from shared.activity_targeting import get_targets
+
                     res = {
                         "id": deck_id,
                         "title": f"CEFR {lvl}: {matched_topic}",
                         "description": f"Vocabulary deck about {matched_topic}.",
                         "level": lvl,
+                        "target_students": get_targets("cefr_flashcard_deck", raw_deck_id),
                         "flashcards": cards_list,
                         "card_count": len(cards_list),
                         "lessons": [],
@@ -188,11 +198,15 @@ class FlashcardService:
                     if item.get("id"):
                         card_payload["id"] = str(item["id"])
                     enhanced_fc.append(card_payload)
+            from shared.activity_targeting import get_targets
+
             res = {
                 "id": str(m.id),
                 "title": m.title,
                 "description": m.description,
                 "level": m.level,
+                "levels": m.levels or ([m.level] if m.level else []),
+                "target_students": get_targets("flashcard_module", str(m.id)),
                 "flashcards": enhanced_fc,
                 "card_count": len(enhanced_fc),
                 "lessons": [],

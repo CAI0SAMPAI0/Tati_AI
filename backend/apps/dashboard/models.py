@@ -168,3 +168,68 @@ class AgentApprovalItem(models.Model):
 
     def __str__(self):
         return f"[{self.status}] {self.item_type}: {self.title}"
+
+
+class ActivityTargetType(models.TextChoices):
+    FLASHCARD_MODULE = "flashcard_module", "Flashcard Deck (Módulo)"
+    CEFR_FLASHCARD_DECK = "cefr_flashcard_deck", "Flashcard Deck (CEFR)"
+    SIMULATION = "simulation", "Simulação"
+    CEFR_SIMULATION = "cefr_simulation", "Simulação (CEFR)"
+
+
+class ActivityStudentTarget(models.Model):
+    """
+    Permite restringir flashcards ou simulações específicas (ex.: 'Grammar Review: Caio's Common Errors')
+    exclusivamente para um ou mais alunos selecionados (lista vazia = visível a todos do nível).
+    Mantido em tabela gerenciada para conviver de forma limpa com tabelas legadas `managed = False`.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    activity_type = models.CharField(
+        max_length=40,
+        choices=ActivityTargetType.choices,
+        db_index=True,
+    )
+    activity_id = models.CharField(max_length=160, db_index=True)
+    target_students = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "activity_student_targets"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["activity_type", "activity_id"],
+                name="uniq_activity_student_target",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.activity_type}:{self.activity_id} -> {self.target_students}"
+
+
+class ClonedVoiceProfile(models.Model):
+    """
+    Perfil de voz clonada (ex.: 'teacher_taty' / 'Teacher Taty') integrado ao VoiceStudio / OmniVoice.
+    Em produção nasce inativo (`is_active=False`) até a Tatiana gravar sua amostra e ativar o accent.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    accent_id = models.CharField(max_length=64, unique=True, default="teacher_taty")
+    display_name = models.CharField(max_length=120, default="Teacher Taty")
+    provider = models.CharField(max_length=40, default="omnivoice")
+    remote_profile_id = models.CharField(max_length=180, blank=True, default="")
+    reference_audio_path = models.CharField(max_length=500, blank=True, default="")
+    reference_transcript = models.TextField(blank=True, default="")
+    model_name = models.CharField(max_length=120, blank=True, default="omnivoice")
+    language = models.CharField(max_length=32, blank=True, default="Auto")
+    speech_speed = models.FloatField(default=0.92)
+    is_active = models.BooleanField(default=False, db_index=True)
+    recorded_by = models.CharField(max_length=150, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cloned_voice_profiles"
+
+    def __str__(self):
+        return f"{self.display_name} ({self.accent_id}, active={self.is_active})"

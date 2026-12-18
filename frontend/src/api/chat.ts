@@ -156,7 +156,11 @@ export async function editMessage(
 }
 
 export async function getChatTts(text: string, accent: string = 'en-US'): Promise<{ audio?: string; audio_b64?: string }> {
-  return apiPost<{ audio?: string; audio_b64?: string }>(ENDPOINTS.CHAT_TTS, { text, accent });
+  return apiPost<{ audio?: string; audio_b64?: string }>(
+    ENDPOINTS.CHAT_TTS,
+    { text, accent },
+    { timeoutMs: 60000 },
+  );
 }
 
 export interface WordLookupResult {

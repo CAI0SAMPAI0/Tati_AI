@@ -64,8 +64,29 @@ export const useAuthStore = defineStore('auth', () => {
     }
     isLoaded.value = true;
 
+    if (typeof window !== 'undefined') {
+      window.addEventListener('tati_auth_token_refreshed', ((ev: CustomEvent) => {
+        if (ev?.detail?.token) {
+          token.value = ev.detail.token;
+          if (ev.detail.refreshToken) {
+            refreshToken.value = ev.detail.refreshToken;
+          }
+        }
+      }) as EventListener);
+    }
+
     registerUnauthorizedHandler(() => {
+      const hadSession = Boolean(token.value || user.value);
       logout();
+      if (hadSession && typeof window !== 'undefined') {
+        const path = window.location.pathname || '/';
+        const publicPaths = ['/', '/login', '/register', '/reset-password', '/privacy', '/cefr-test', '/activities/hub'];
+        const isPublic = publicPaths.some((p) => path === p || (p !== '/' && path.startsWith(p + '/')));
+        if (!isPublic) {
+          const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+          window.location.assign(`/login?expired=1&redirect=${redirect}`);
+        }
+      }
     });
   }
 

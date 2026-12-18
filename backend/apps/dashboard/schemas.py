@@ -145,6 +145,7 @@ class FlashcardDeckInput(BaseModel):
     flashcards: Optional[List[Dict[str, Any]]] = None
     cards: Optional[List[Dict[str, Any]]] = None
     is_published: Optional[bool] = None
+    target_students: Optional[List[str]] = None
 
 
 class FlashcardBulkActionInput(BaseModel):
@@ -171,6 +172,7 @@ class SimulationInput(BaseModel):
     is_published: Optional[bool] = True
     is_active: Optional[bool] = True
     initial_message: Optional[str] = ""
+    target_students: Optional[List[str]] = None
 
 
 class GameInput(BaseModel):

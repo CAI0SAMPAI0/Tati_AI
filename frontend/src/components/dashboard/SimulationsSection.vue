@@ -15,8 +15,10 @@ import {
   CheckCircle2,
   X,
   FileBox,
+  Lock,
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/api/client';
+import StudentTargetPicker from './StudentTargetPicker.vue';
 import { ENDPOINTS } from '@/api/endpoints';
 import {
   LEVEL_FILTER_OPTIONS,
@@ -38,6 +40,7 @@ interface SimulationRow {
   is_published: boolean;
   system_prompt?: string;
   emoji?: string;
+  target_students?: string[];
 }
 
 const CEFR_LEVELS_LIST = ['ALL', ...CEFR_LEVELS];
@@ -66,6 +69,7 @@ const formData = ref<{
   system_prompt: string;
   emoji: string;
   is_published: boolean;
+  target_students: string[];
 }>({
   name: '',
   description: '',
@@ -74,6 +78,7 @@ const formData = ref<{
   system_prompt: '',
   emoji: '🎭',
   is_published: true,
+  target_students: [],
 });
 
 const filteredSimulations = computed(() => {
@@ -116,6 +121,7 @@ function handleOpenNew() {
     system_prompt: '',
     emoji: '🎭',
     is_published: true,
+    target_students: [],
   };
   isModalOpen.value = true;
 }
@@ -130,6 +136,7 @@ function handleOpenEdit(sim: SimulationRow) {
     system_prompt: sim.system_prompt || '',
     emoji: sim.emoji || '🎭',
     is_published: sim.is_published ?? true,
+    target_students: Array.isArray(sim.target_students) ? [...sim.target_students] : [],
   };
   isModalOpen.value = true;
 }
@@ -150,6 +157,7 @@ async function handleGenerateWithAI() {
       description: formData.value.description,
       difficulty: formData.value.difficulty,
       levels: formData.value.levels,
+      target_students: formData.value.target_students,
       use_ai_generation: true,
       is_ai_generated: true,
     });
@@ -178,6 +186,7 @@ async function handleSave() {
       system_prompt: formData.value.system_prompt.trim(),
       emoji: formData.value.emoji || '🎭',
       is_published: formData.value.is_published,
+      target_students: formData.value.target_students,
     };
 
     if (editingSim.value) {
@@ -448,6 +457,15 @@ onUnmounted(() => {
                 >
                   {{ lvl }}
                 </span>
+                <span
+                  v-if="sim.target_students && sim.target_students.length > 0"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25"
+                  :title="`Visível apenas para: ${sim.target_students.map((u) => '@' + u).join(', ')}`"
+                >
+                  <Lock class="w-2.5 h-2.5" />
+                  <span v-if="sim.target_students.length === 1">@{{ sim.target_students[0] }}</span>
+                  <span v-else>{{ sim.target_students.length }} alunos</span>
+                </span>
               </div>
             </div>
 
@@ -614,6 +632,9 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
+
+          <!-- Target Students Picker (Optional exclusivity) -->
+          <StudentTargetPicker v-model="formData.target_students" />
 
           <!-- System Prompt -->
           <div>

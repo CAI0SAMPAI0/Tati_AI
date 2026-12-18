@@ -40,10 +40,11 @@ import time
 DEFAULT_MODEL_ID = "stabilityai/stable-diffusion-xl-base-1.0"
 DEFAULT_NEGATIVE_PROMPT = (
     "text, words, letters, numbers, digits, alphabet, typography, font, handwriting, "
-    "scoreboard, table, list, chart text, labels, captions, signage, subtitle, watermark, "
+    "chalkboard, blackboard, whiteboard, classroom board, speech bubble, comic caption, "
+    "scoreboard, table, list, chart text, infographic, diagram, labels, captions, signage, subtitle, watermark, "
     "signature, logo, gibberish, alien symbols, blurry, out of focus, low quality, ugly, "
     "deformed, distorted, mutated, extra fingers, extra limbs, messy, cluttered, collage, "
-    "split screen, frame, border, dark horror, grotesque"
+    "split screen, frame, border, dark horror, grotesque, surreal, nonsensical, abstract art"
 )
 
 
@@ -76,7 +77,7 @@ def main() -> None:
 
     model_id = str(payload.get("model") or DEFAULT_MODEL_ID)
     is_turbo = "turbo" in model_id.lower()
-    default_steps = 4 if is_turbo else 18
+    default_steps = 4 if is_turbo else 22
     steps = max(1, min(35, int(payload.get("steps") or default_steps)))
     default_guidance = 0.0 if is_turbo else 7.5
     guidance_scale = float(

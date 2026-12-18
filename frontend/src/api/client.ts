@@ -58,6 +58,44 @@ export const WS_BASE =
     : '');
 
 let onUnauthorized: (() => void) | null = null;
+let inflightRefreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (inflightRefreshPromise) return inflightRefreshPromise;
+  const refreshToken = typeof window !== 'undefined' ? localStorage.getItem('refresh_token') : null;
+  if (!refreshToken) return null;
+
+  inflightRefreshPromise = (async () => {
+    try {
+      const refreshRes = await fetch(resolvePath('/auth/refresh'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!refreshRes.ok) return null;
+      const data = await refreshRes.json();
+      if (!data?.access_token) return null;
+      localStorage.setItem('token', data.access_token);
+      if (data.refresh_token) {
+        localStorage.setItem('refresh_token', data.refresh_token);
+      }
+      if (typeof window !== 'undefined') {
+        document.cookie = `auth_token=${data.access_token}; path=/; max-age=2592000; SameSite=Lax`;
+        window.dispatchEvent(
+          new CustomEvent('tati_auth_token_refreshed', {
+            detail: { token: data.access_token, refreshToken: data.refresh_token || refreshToken },
+          })
+        );
+      }
+      return data.access_token as string;
+    } catch {
+      return null;
+    } finally {
+      inflightRefreshPromise = null;
+    }
+  })();
+  return inflightRefreshPromise;
+}
 
 export function registerUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
@@ -122,30 +160,9 @@ async function request<T>(
   }
 
   if (response.status === 401 && options.auth !== false && !options._retried) {
-    const refreshToken = typeof window !== 'undefined' ? localStorage.getItem('refresh_token') : null;
-    if (refreshToken) {
-      try {
-        const refreshRes = await fetch(resolvePath('/auth/refresh'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (refreshRes.ok) {
-          const data = await refreshRes.json();
-          if (data.access_token) {
-            localStorage.setItem('token', data.access_token);
-            if (typeof window !== 'undefined') {
-              document.cookie = `auth_token=${data.access_token}; path=/; max-age=2592000; SameSite=Lax`;
-              window.dispatchEvent(
-                new CustomEvent('tati_auth_token_refreshed', {
-                  detail: { token: data.access_token },
-                })
-              );
-            }
-            return request<T>(method, path, body, { ...options, _retried: true });
-          }
-        }
-      } catch {}
+    const newAccessToken = await refreshAccessTokenSingleFlight();
+    if (newAccessToken) {
+      return request<T>(method, path, body, { ...options, _retried: true });
     }
 
     if (onUnauthorized) {
