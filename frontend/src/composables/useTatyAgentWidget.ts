@@ -351,24 +351,47 @@ export function useTatyAgentWidget() {
     }
   }
 
-  async function sendInBackground(text: string): Promise<boolean> {
+  async function sendInBackground(
+    text: string,
+    attachment?: {
+      file_base64: string;
+      file_filename?: string;
+      file_mimetype?: string;
+      is_image?: boolean;
+    } | null,
+  ): Promise<boolean> {
     const clean = (text || '').trim();
-    if (!clean || isSubmitting.value || !isStaff.value) return false;
+    if ((!clean && !attachment?.file_base64) || isSubmitting.value || !isStaff.value) return false;
+    const effectiveText = clean || `Enviar arquivo anexado: ${attachment?.file_filename || 'anexo'}`;
 
     isSubmitting.value = true;
+    const attachBadge = attachment?.file_base64
+      ? attachment.is_image
+        ? `🖼️ [${attachment.file_filename || 'imagem'}] `
+        : `📎 [${attachment.file_filename || 'arquivo'}] `
+      : '';
     const optimisticUserMsg: HermesChatTurn = {
       id: `user_${Date.now()}`,
       role: 'user',
-      content: clean,
+      content: `${attachBadge}${effectiveText}`,
       created_at: new Date().toISOString(),
     };
     setMessages([...messages.value, optimisticUserMsg]);
 
+    const bodyPayload: Record<string, any> = { message: effectiveText };
+    if (attachment?.file_base64) {
+      bodyPayload.file_base64 = attachment.file_base64;
+      if (attachment.file_filename) {
+        bodyPayload.file_filename = attachment.file_filename;
+      }
+      if (attachment.file_mimetype) {
+        bodyPayload.file_mimetype = attachment.file_mimetype;
+      }
+    }
+
     try {
       try {
-        const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT_ASYNC, {
-          message: clean,
-        });
+        const res = await apiPost<any>(ENDPOINTS.DASHBOARD_CONFIG_HERMES_CHAT_ASYNC, bodyPayload);
         if (res?.ok && res.job) {
           upsertJob(res.job as TatyAgentBgJob);
           ensurePollingRunningJobs();

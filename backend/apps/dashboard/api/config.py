@@ -65,6 +65,18 @@ def test_config_notion(request: HttpRequest, payload: Optional[NotionTestInput] 
     return StaffIntegrationsService.test_notion_connection(staff, override_token=override_token)
 
 
+@dashboard_router.post("/config/integrations/heygen/test", auth=auth_required)
+def test_config_heygen(request: HttpRequest, payload: Optional[HeyGenTestInput] = None):
+    """
+    Valida a API Key do HeyGen salva (ou enviada no corpo) sem gastar créditos de vídeo.
+    """
+    staff = require_staff_user(request)
+    from shared.integrations_service import StaffIntegrationsService
+
+    override_key = payload.api_key if payload else None
+    return StaffIntegrationsService.test_heygen_connection(staff, override_api_key=override_key)
+
+
 @dashboard_router.get("/config/integrations/notion/pages", auth=auth_required)
 def list_config_notion_pages(request: HttpRequest, refresh: bool = False):
     """

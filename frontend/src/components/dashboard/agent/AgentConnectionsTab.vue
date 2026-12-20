@@ -40,6 +40,7 @@ import type {
   SetupTutorialVideo,
   RagDriveConfigSummary,
   GoogleCalendarConfigSummary,
+  HeyGenConfigSummary,
   ConnectionManualSection,
   UpcomingCalendarClass,
 } from './types';
@@ -69,6 +70,10 @@ const props = defineProps<{
   googleCalendarIcalUrlInput: string;
   isTestingCalendar: boolean;
   upcomingClassesPreview: UpcomingCalendarClass[];
+  heygen: HeyGenConfigSummary;
+  heygenApiKeyInput: string;
+  isTestingHeygen: boolean;
+  heygenSampleAvatars: Array<{ avatar_id: string; avatar_name: string }>;
   connectionsManual: ConnectionManualSection[];
   hermesMcpServers: HermesMcpServerItem[];
   hermesCustomSkills: HermesCustomSkillItem[];
@@ -110,6 +115,11 @@ const emit = defineEmits<{
   (e: 'update:googleCalendarBriefingMinutes', v: number): void;
   (e: 'update:googleCalendarIcalUrlInput', v: string): void;
   (e: 'test-calendar'): void;
+  (e: 'update:heygenEnabled', v: boolean): void;
+  (e: 'update:heygenAvatarId', v: string): void;
+  (e: 'update:heygenVoiceId', v: string): void;
+  (e: 'update:heygenApiKeyInput', v: string): void;
+  (e: 'test-heygen'): void;
   (e: 'clear-secret', field: string): void;
   (e: 'add-mcp', preset?: 'github' | 'playwright' | 'fetch'): void;
   (e: 'remove-mcp', id: string): void;
@@ -133,6 +143,8 @@ const showAdvancedEngine = ref(props.isProgrammerSandbox || !props.hermesAiKeyCo
 const showRestEndpoints = ref(false);
 const showExtensions = ref(false);
 const showCalendarConfig = ref(false);
+const showHeygenConfig = ref(false);
+const showHeygenKey = ref(false);
 const showConnectionsManual = ref(true);
 const showCalendarIcal = ref(false);
 const useCustomModelInput = ref(false);
@@ -457,7 +469,163 @@ function submitVideo() {
           <ExternalLink class="w-3.5 h-3.5" />
         </button>
       </div>
+
+      <!-- 6. HeyGen (Vídeos com Avatar nas Learning Trails — Opcional) -->
+      <div class="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="w-9 h-9 rounded-xl bg-fuchsia-100/80 dark:bg-fuchsia-900/30 text-fuchsia-700 dark:text-fuchsia-300 flex items-center justify-center">
+              <Video class="w-4.5 h-4.5" />
+            </div>
+            <span
+              class="px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold"
+              :class="
+                heygen.enabled && heygen.api_key_configured && heygen.avatar_id && heygen.voice_id
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-bg-secondary border border-border text-text-muted'
+              "
+            >
+              {{
+                heygen.enabled && heygen.api_key_configured && heygen.avatar_id && heygen.voice_id
+                  ? 'Ativo'
+                  : 'Opcional (Manual ativo)'
+              }}
+            </span>
+          </div>
+          <h3 class="text-sm font-display font-bold text-text">HeyGen (Vídeos de Dica)</h3>
+          <p class="text-xs text-text-muted leading-relaxed">
+            <template v-if="heygen.enabled && heygen.api_key_configured">
+              Integrado às Learning Trails para gerar vídeos de dica com seu Avatar. {{ heygen.last_test_status || '' }}
+            </template>
+            <template v-else>
+              Opcional: conecte sua chave HeyGen quando quiser gerar vídeos com avatar automaticamente nas trilhas. Enquanto estiver desativado, você grava cada vídeo manualmente pela câmera.
+            </template>
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="showHeygenConfig = !showHeygenConfig"
+          class="w-full py-2 px-3 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary transition-colors cursor-pointer"
+        >
+          {{ showHeygenConfig ? 'Fechar HeyGen' : 'Configurar HeyGen' }}
+        </button>
+      </div>
     </div>
+
+    <!-- Painel HeyGen API (Opcional para Learning Trails) -->
+    <section v-if="showHeygenConfig" class="bg-surface border border-primary/40 rounded-2xl p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <Video class="w-5 h-5 text-primary" />
+          <div>
+            <h3 class="text-sm font-display font-bold text-text">Configurar HeyGen API (Opcional)</h3>
+            <p class="text-xs text-text-muted">
+              Quando ativado, libera o botão "Gerar via HeyGen" dentro de cada atividade das Learning Trails e salva o vídeo final no Cloudinary.
+            </p>
+          </div>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-text cursor-pointer">
+          <input
+            type="checkbox"
+            :checked="heygen.enabled"
+            @change="emit('update:heygenEnabled', ($event.target as HTMLInputElement).checked)"
+            class="rounded text-primary"
+          />
+          Ativar geração via HeyGen
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold text-text">HeyGen API Key</label>
+            <button
+              v-if="heygen.api_key_configured"
+              type="button"
+              @click="emit('clear-secret', 'heygen_api_key')"
+              class="text-[0.68rem] font-semibold text-rose-500 hover:underline cursor-pointer"
+            >
+              Remover chave
+            </button>
+          </div>
+          <div class="relative">
+            <input
+              :value="heygenApiKeyInput"
+              @input="emit('update:heygenApiKeyInput', ($event.target as HTMLInputElement).value)"
+              :type="showHeygenKey ? 'text' : 'password'"
+              :placeholder="heygen.api_key_configured ? `Salva (${heygen.api_key_masked}) — deixe vazio para manter` : 'Cole sua API Key do HeyGen'"
+              autocomplete="off"
+              class="w-full pl-3 pr-9 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+            />
+            <button
+              type="button"
+              @click="showHeygenKey = !showHeygenKey"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text cursor-pointer"
+            >
+              <EyeOff v-if="showHeygenKey" class="w-3.5 h-3.5" />
+              <Eye v-else class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-text">Avatar ID</label>
+          <input
+            :value="heygen.avatar_id"
+            @input="emit('update:heygenAvatarId', ($event.target as HTMLInputElement).value)"
+            type="text"
+            placeholder="ex.: Kristin_public_3_20240108"
+            class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-text">Voice ID</label>
+          <input
+            :value="heygen.voice_id"
+            @input="emit('update:heygenVoiceId', ($event.target as HTMLInputElement).value)"
+            type="text"
+            placeholder="ex.: 1bd001e7e50f421d891986aad5158bc8"
+            class="w-full px-3 py-2 rounded-xl bg-input border border-border text-xs text-text focus:outline-none focus:border-primary"
+          />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span class="text-[0.72rem] text-text-muted">
+          No painel do HeyGen: <strong>Settings → Subscriptions &amp; API → API Token</strong>. Após preencher, clique em <strong>Salvar</strong> no topo.
+        </span>
+        <button
+          type="button"
+          @click="emit('test-heygen')"
+          :disabled="isTestingHeygen"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isTestingHeygen }" />
+          {{ isTestingHeygen ? 'Testando HeyGen...' : 'Testar chave HeyGen' }}
+        </button>
+      </div>
+
+      <div v-if="heygenSampleAvatars.length > 0" class="rounded-xl border border-border bg-bg-secondary/50 p-3.5 space-y-2">
+        <div class="text-xs font-bold text-text">Avatares encontrados (clique para selecionar o Avatar ID):</div>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="av in heygenSampleAvatars"
+            :key="av.avatar_id"
+            type="button"
+            @click="emit('update:heygenAvatarId', av.avatar_id)"
+            class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer"
+            :class="
+              heygen.avatar_id === av.avatar_id
+                ? 'bg-primary text-white border-primary'
+                : 'bg-surface border-border text-text hover:border-primary'
+            "
+          >
+            {{ av.avatar_name || av.avatar_id }}
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- Painel Google Calendar (.ics) -->
     <section v-if="showCalendarConfig" class="bg-surface border border-primary/40 rounded-2xl p-6 space-y-4">

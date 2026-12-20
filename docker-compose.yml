@@ -36,6 +36,42 @@ services:
       timeout: 5s
       retries: 5
 
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    container_name: tati_ai_evolution
+    restart: unless-stopped
+    cpus: '0.75'
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - SERVER_TYPE=http
+      - SERVER_PORT=8080
+      - SERVER_URL=http://evolution:8080
+      - AUTHENTICATION_API_KEY=${EVOLUTION_API_KEY:-tati_local_evolution_key}
+      - DATABASE_ENABLED=true
+      - DATABASE_PROVIDER=postgresql
+      - DATABASE_CONNECTION_URI=postgresql://${POSTGRES_USER:-tati_user}:${POSTGRES_PASSWORD:-tati_dev_password}@db:5432/${POSTGRES_DB:-tati_ai}?schema=evolution
+      - DATABASE_CONNECTION_CLIENT_NAME=evolution_tati_dev
+      - CACHE_REDIS_ENABLED=true
+      - CACHE_REDIS_URI=redis://redis:6379/2
+      - CACHE_REDIS_PREFIX_KEY=evolution
+      - CACHE_LOCAL_ENABLED=false
+      - DEL_INSTANCE=false
+      - QRCODE_LIMIT=30
+      - CONFIG_SESSION_PHONE_CLIENT=Taty's English Class
+      - CONFIG_SESSION_PHONE_NAME=Chrome
+      - LOG_LEVEL=ERROR,WARN
+      - LOG_BAILEYS=warn
+      - TELEMETRY=false
+    ports:
+      - '127.0.0.1:8080:8080'
+    volumes:
+      - evolution_instances:/evolution/instances
+
   hermes:
     image: nousresearch/hermes-agent:latest
     container_name: tati_ai_hermes
@@ -110,6 +146,8 @@ services:
       - TATI_INTERNAL_API_URL=http://backend:8000
       - OMNIVOICE_API_URL=${OMNIVOICE_API_URL:-}
       - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:-}
+      - EVOLUTION_API_URL=${EVOLUTION_API_URL:-http://evolution:8080}
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY:-tati_local_evolution_key}
     depends_on:
       db:
         condition: service_healthy
@@ -193,6 +231,8 @@ services:
       - TATI_INTERNAL_API_URL=http://backend:8000
       - OMNIVOICE_API_URL=${OMNIVOICE_API_URL:-}
       - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:-}
+      - EVOLUTION_API_URL=${EVOLUTION_API_URL:-http://evolution:8080}
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY:-tati_local_evolution_key}
     volumes:
       - ./backend:/app
       - hermes_data:/hermes_home
@@ -223,6 +263,8 @@ services:
       - USE_REDIS_CHANNELS=true
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - EVOLUTION_API_URL=${EVOLUTION_API_URL:-http://evolution:8080}
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY:-tati_local_evolution_key}
     volumes:
       - ./backend:/app
     depends_on:
@@ -237,5 +279,6 @@ volumes:
   postgres_dev_data:
   redis_dev_data:
   hermes_data:
+  evolution_instances:
 
 

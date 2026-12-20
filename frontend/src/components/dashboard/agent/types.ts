@@ -57,6 +57,16 @@ export interface GoogleCalendarConfigSummary {
   last_upcoming_count?: number;
 }
 
+export interface HeyGenConfigSummary {
+  enabled: boolean;
+  avatar_id: string;
+  voice_id: string;
+  api_key_configured: boolean;
+  api_key_masked: string;
+  last_tested_at?: string | null;
+  last_test_status?: string | null;
+}
+
 export interface UpcomingCalendarClass {
   uid: string;
   summary: string;

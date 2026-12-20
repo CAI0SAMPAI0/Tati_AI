@@ -280,6 +280,99 @@ class HermesTatiToolExecutor:
 
         # === 1. TATI_AI SYSTEM CREATION & MANAGEMENT TOOLS ===
 
+        if act in (
+            "tati_list_whatsapp_allowed_groups",
+            "list_whatsapp_allowed_groups",
+            "whatsapp_list_groups",
+        ):
+            return cls._list_whatsapp_allowed_groups(user)
+
+        if act in (
+            "tati_list_whatsapp_templates_and_schedules",
+            "list_whatsapp_templates_and_schedules",
+            "whatsapp_list_templates",
+        ):
+            return cls._list_whatsapp_templates_and_schedules(user)
+
+        if act in (
+            "tati_send_whatsapp_message",
+            "send_whatsapp_message",
+            "whatsapp_send",
+        ):
+            return cls._send_whatsapp_message(user, action_obj)
+
+        if act in (
+            "tati_manage_whatsapp_schedule",
+            "manage_whatsapp_schedule",
+            "whatsapp_create_schedule",
+        ):
+            return cls._manage_whatsapp_schedule(user, action_obj)
+
+        if act in ("tati_read_uploaded_file", "read_uploaded_file"):
+            from apps.notifications.services.pdf_document_builder import read_uploaded_file_text
+
+            res = read_uploaded_file_text(str(action_obj.get("file_path") or ""))
+            return {**res, "action": "tati_read_uploaded_file", "needs_followup": True}
+
+        if act in ("tati_generate_pdf_document", "generate_pdf_document", "create_pdf_document"):
+            from apps.notifications.services.pdf_document_builder import generate_pdf_document
+
+            res = generate_pdf_document(
+                title=str(action_obj.get("title") or "Activities – Taty's English Class"),
+                filename=str(action_obj.get("filename") or "Activities_Complete.pdf"),
+                sections=action_obj.get("sections") if isinstance(action_obj.get("sections"), list) else None,
+                markdown_content=str(action_obj.get("markdown_content") or action_obj.get("content") or ""),
+            )
+            return {**res, "action": "tati_generate_pdf_document", "needs_followup": True}
+
+        if act in ("tati_export_activities_catalog_pdf", "export_activities_catalog_pdf"):
+            from apps.notifications.services.pdf_document_builder import build_activities_catalog_pdf_and_text
+
+            cats = action_obj.get("categories") if isinstance(action_obj.get("categories"), list) else None
+            lvls = action_obj.get("levels") if isinstance(action_obj.get("levels"), list) else None
+            res = build_activities_catalog_pdf_and_text(
+                categories=cats,
+                levels=lvls,
+                title=str(action_obj.get("title") or "All Activities – Test English"),
+                filename=str(action_obj.get("filename") or "All_Activities_Test_English.pdf"),
+            )
+            if not res.get("ok"):
+                return {**res, "action": "tati_export_activities_catalog_pdf"}
+
+            if bool(action_obj.get("send_whatsapp", False)) or any(
+                action_obj.get(k) for k in ("phone", "number", "group_name", "group", "student_username", "student")
+            ):
+                wa_payload = dict(action_obj)
+                wa_payload["message"] = res.get("whatsapp_text") or ""
+                wa_payload["file_path"] = res.get("file_path") or ""
+                wa_payload["file_name"] = res.get("file_name") or "All_Activities_Test_English.pdf"
+                wa_res = cls._send_whatsapp_message(user, wa_payload)
+                return {
+                    **wa_res,
+                    "action": "tati_export_activities_catalog_pdf",
+                    "total_items": res.get("total_items"),
+                    "file_name": res.get("file_name"),
+                    "message": (
+                        f"Catálogo completo gerado ({res.get('total_items')} atividades em {res.get('levels_count')} níveis) "
+                        f"e enviado no WhatsApp com o PDF '{res.get('file_name')}'!"
+                        if wa_res.get("ok")
+                        else str(wa_res.get("error") or "Erro ao enviar catálogo no WhatsApp.")
+                    ),
+                }
+            return {
+                "ok": True,
+                "action": "tati_export_activities_catalog_pdf",
+                "file_path": res.get("file_path"),
+                "file_name": res.get("file_name"),
+                "total_items": res.get("total_items"),
+                "levels_count": res.get("levels_count"),
+                "message": (
+                    f"PDF completo '{res.get('file_name')}' gerado com {res.get('total_items')} atividades "
+                    f"(file_path='{res.get('file_path')}')."
+                ),
+                "needs_followup": True,
+            }
+
         if act in ("tati_list_flashcard_decks", "list_flashcard_decks", "tati_list_decks", "list_decks"):
             return cls._list_flashcard_decks(action_obj)
 
@@ -1739,3 +1832,134 @@ class HermesTatiToolExecutor:
             }
         except Exception as e:
             return {"ok": False, "action": "tati_generate_student_exam", "error": str(e)}
+
+    @classmethod
+    def _list_whatsapp_allowed_groups(cls, staff_user) -> Dict[str, Any]:
+        from apps.notifications.services.whatsapp_agent_service import (
+            WhatsAppAgentService,
+            resolve_owner_scope,
+        )
+
+        scope = resolve_owner_scope(staff_user)
+        groups = [g for g in WhatsAppAgentService.list_groups(scope) if g.get("is_allowed")]
+        return {
+            "ok": True,
+            "action": "tati_list_whatsapp_allowed_groups",
+            "needs_followup": True,
+            "owner_scope": scope,
+            "count": len(groups),
+            "groups": groups,
+            "dashboard_url": "/dashboard?tab=whatsapp",
+            "dashboard_label": "Abrir WhatsApp Config",
+        }
+
+    @classmethod
+    def _list_whatsapp_templates_and_schedules(cls, staff_user) -> Dict[str, Any]:
+        from apps.notifications.services.whatsapp_agent_service import (
+            WhatsAppAgentService,
+            resolve_owner_scope,
+        )
+
+        scope = resolve_owner_scope(staff_user)
+        return {
+            "ok": True,
+            "action": "tati_list_whatsapp_templates_and_schedules",
+            "needs_followup": True,
+            "owner_scope": scope,
+            "templates": WhatsAppAgentService.list_templates(scope),
+            "schedules": WhatsAppAgentService.list_schedules(scope),
+            "dashboard_url": "/dashboard?tab=whatsapp",
+            "dashboard_label": "Abrir Formatos e Agendamentos",
+        }
+
+    @classmethod
+    def _send_whatsapp_message(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.notifications.services.whatsapp_agent_service import (
+            WhatsAppAgentService,
+            resolve_owner_scope,
+        )
+
+        scope = resolve_owner_scope(staff_user)
+        raw_target_type = str(payload.get("target_type") or "").strip().lower()
+        raw_group = str(payload.get("group_name") or payload.get("group") or payload.get("group_jid") or "").strip()
+        raw_student = str(payload.get("student_username") or payload.get("student") or payload.get("username") or "").strip()
+        raw_phone = str(
+            payload.get("phone")
+            or payload.get("number")
+            or payload.get("phone_number")
+            or payload.get("whatsapp")
+            or ""
+        ).strip()
+        raw_to = str(payload.get("to") or payload.get("recipient") or payload.get("target") or "").strip()
+
+        target_type = raw_target_type
+        if not target_type:
+            if raw_group or "@g.us" in raw_to:
+                target_type = "group"
+                raw_group = raw_group or raw_to
+            elif raw_phone or len("".join(c for c in raw_to if c.isdigit())) >= 8:
+                target_type = "phone"
+                raw_phone = raw_phone or raw_to
+            elif raw_student or raw_to:
+                target_type = "student"
+                raw_student = raw_student or raw_to
+            elif scope == "programmer":
+                # No Sandbox Programador, "envie no meu whatsapp" sem especificar número cai direto no número do Caio
+                target_type = "phone"
+                raw_phone = "5524999139693"
+
+        common_kwargs = {
+            "owner_scope": scope,
+            "message": str(payload.get("message") or payload.get("text") or payload.get("caption") or ""),
+            "image_path": str(payload.get("file_path") or payload.get("image_path") or ""),
+            "image_base64": str(payload.get("file_base64") or payload.get("image_base64") or ""),
+            "file_name": str(payload.get("file_name") or payload.get("filename") or ""),
+            "attach_activity_card": bool(payload.get("attach_activity_card", False)),
+            "activity_type": str(payload.get("activity_type") or ""),
+            "activity_title": str(payload.get("activity_title") or ""),
+        }
+
+        if target_type == "group":
+            res = WhatsAppAgentService.send_to_group(
+                group_name_or_jid=raw_group,
+                template_slug=str(payload.get("template_slug") or ""),
+                variables=payload.get("variables") if isinstance(payload.get("variables"), dict) else None,
+                **common_kwargs,
+            )
+        elif target_type == "student":
+            res = WhatsAppAgentService.send_to_student(
+                student_query=raw_student,
+                template_slug=str(payload.get("template_slug") or ""),
+                variables=payload.get("variables") if isinstance(payload.get("variables"), dict) else None,
+                **common_kwargs,
+            )
+        elif target_type == "phone":
+            res = WhatsAppAgentService.send_direct_phone(
+                phone=raw_phone or ("5524999139693" if scope == "programmer" else ""),
+                **common_kwargs,
+            )
+        else:
+            res = {"ok": False, "error": "Informe o destinatário (group_name, student_username ou phone)."}
+
+        return {
+            **res,
+            "action": "tati_send_whatsapp_message",
+            "dashboard_url": "/dashboard?tab=whatsapp",
+            "dashboard_label": "Abrir WhatsApp Config",
+        }
+
+    @classmethod
+    def _manage_whatsapp_schedule(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.notifications.services.whatsapp_agent_service import (
+            WhatsAppAgentService,
+            resolve_owner_scope,
+        )
+
+        scope = resolve_owner_scope(staff_user)
+        res = WhatsAppAgentService.upsert_schedule(owner_scope=scope, data=payload)
+        return {
+            **res,
+            "action": "tati_manage_whatsapp_schedule",
+            "dashboard_url": "/dashboard?tab=whatsapp",
+            "dashboard_label": "Ver Agendamentos Mensais",
+        }

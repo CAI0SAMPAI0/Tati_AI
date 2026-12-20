@@ -170,3 +170,19 @@ def check_waha_health_task(session_name: str = "professor", wait_seconds: float 
         sync_cache_set(WAHA_DOWN_ALERT_CACHE_KEY, status, ttl=WAHA_DOWN_ALERT_TTL_SECONDS)
 
     return {**result, "notified": bool(notified_users), "notified_users": notified_users}
+
+
+@shared_task(name="apps.notifications.tasks.run_whatsapp_monthly_schedules_task")
+def run_whatsapp_monthly_schedules_task():
+    """
+    Tarefa Celery agendada (a cada 15 min): verifica e executa agendamentos mensais
+    de WhatsApp configurados pela Tatiana (ou Sandbox Programador), respeitando a regra
+    de mover fins de semana para o próximo dia útil e idempotência por mês (`YYYY-MM`).
+    """
+    from .services.whatsapp_agent_service import WhatsAppAgentService
+
+    try:
+        return WhatsAppAgentService.run_due_monthly_schedules()
+    except Exception as exc:
+        logger.error("[Celery Task] Erro ao executar agendamentos mensais de WhatsApp: %s", exc)
+        return {"error": str(exc)}

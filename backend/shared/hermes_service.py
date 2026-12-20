@@ -808,6 +808,16 @@ class HermesAgentService:
             '  * RAG Knowledge Base: tati_search_rag(query,top_k) | tati_create_rag_material(title,content,level,notes)\n'
             '  * Feedbacks & Bugs: tati_list_feedbacks(level,area,student,status) | tati_reply_feedback(feedback_id,reply,status) | tati_list_bug_reports(status) | tati_update_bug_report(bug_id,status)\n'
             '  * Notifications: tati_send_notification(username,levels,title,body,category,url,send_push)\n'
+            '  * WhatsApp & PDF Documents (YOU HAVE NATIVE PDF GENERATION!): '
+            'tati_list_whatsapp_allowed_groups() | tati_list_whatsapp_templates_and_schedules() | '
+            'tati_read_uploaded_file(file_path) | '
+            'tati_export_activities_catalog_pdf(categories,levels,title,filename,send_whatsapp,target_type,phone,group_name,student_username) | '
+            'tati_generate_pdf_document(title,filename,sections,markdown_content) | '
+            'tati_send_whatsapp_message(target_type="group|student|phone",group_name,student_username,phone,message,template_slug,file_path,file_name,attach_activity_card,activity_type,activity_title) | '
+            'tati_manage_whatsapp_schedule(name,day_of_month,send_time,target_type,target_group_name,move_weekend_to_next_business_day)\n'
+            '    (IMPORTANT: For listing/exporting ALL Grammar, Reading, Listening & Vocabulary activities by CEFR level to PDF/WhatsApp, '
+            'ALWAYS call `tati_export_activities_catalog_pdf(send_whatsapp=True, ...)` directly so 100% of real activities are included with ZERO omissions! '
+            'NEVER pass `/opt/data/...` or spillover `.txt` paths as `file_path`!)\n'
             '  * Live AI Prompts: tati_list_prompts(search) | tati_get_prompt(name) | tati_update_prompt(name,content)\n'
             "- **MCP Servers, Custom Skills, Plugins & Instinct External Agent**:\n"
             '  * MCP, Skills & Plugins (assignable to `["hermes","instinct","teacher_tati"]`): tati_list_mcps() | tati_manage_mcp(operation="list|upsert|delete",name,transport,url,command,args,headers,env,target_agents) | tati_manage_skill(operation="list|upsert|delete",name,description,content,target_agents,enabled) | tati_manage_plugin(operation="list|upsert|delete",name,plugin_type="http_tool|webhook|prompt_extension|hermes_package",description,endpoint_url,method,headers,package_ref,instructions,target_agents,enabled) | tati_run_plugin(name,payload,query_params)\n'
@@ -2678,6 +2688,7 @@ class HermesAgentService:
         user,
         message: str,
         session_id: Optional[str] = None,
+        display_message: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Sends a command/prompt directly from the Dashboard to Hermes Agent with:
@@ -2692,6 +2703,7 @@ class HermesAgentService:
         clean_msg = (message or "").strip()
         if not clean_msg:
             raise ValueError("Message cannot be empty.")
+        history_user_msg = (display_message or clean_msg).strip()
 
         # 0. Intercept Telegram-style slash commands for both Teacher Tatiana and Programmer
         if clean_msg.startswith("/"):
@@ -2715,7 +2727,7 @@ class HermesAgentService:
                 f"(profile `{profile}`). Once `HERMES_API_URL` is enabled on the VPS, messages sent here will execute directly on Hermes!"
             )
             updated_history = StaffIntegrationsService.append_hermes_chat_turn(
-                user, clean_msg, reply_text, status="offline"
+                user, history_user_msg, reply_text, status="offline"
             )
             return {
                 "ok": False,
@@ -2777,11 +2789,11 @@ class HermesAgentService:
         executed_actions: List[Dict[str, Any]] = []
 
         try:
-            with httpx.Client(timeout=150.0) as client:
+            with httpx.Client(timeout=httpx.Timeout(300.0, connect=15.0)) as client:
                 # Lazily create ONE persistent session for default Dashboard chat if none exists yet
                 if not target_session_id:
                     created_sid = cls._create_remote_session_id(
-                        client, base_url, profile_url, headers, title=clean_msg[:80]
+                        client, base_url, profile_url, headers, title=history_user_msg[:80]
                     )
                     if created_sid:
                         target_session_id = created_sid
@@ -2911,6 +2923,12 @@ class HermesAgentService:
                         if act_type == "notion_append_blocks":
                             return f"Added {act_res.get('blocks_added', 0)} block(s) to Notion page {act_res.get('page_id')}."
                         if act_type in (
+                            "tati_send_whatsapp_message",
+                            "tati_generate_pdf_document",
+                            "tati_manage_whatsapp_schedule",
+                        ):
+                            return str(act_res.get("message") or f"Ação `{act_type}` concluída com sucesso.")
+                        if act_type in (
                             "tati_publish_material",
                             "tati_update_simulation",
                             "tati_delete_simulation",
@@ -2932,6 +2950,8 @@ class HermesAgentService:
                             "tati_manage_plugin",
                         ):
                             return f"`{act_type}` ({act_res.get('status_label', 'Done')}): {act_res.get('title') or act_res.get('id') or 'completed'}."
+                        if act_res.get("message"):
+                            return str(act_res.get("message"))
                         return ""
 
                     def _run_action_blocks(raw_text: str) -> Tuple[str, List[str], List[str]]:
@@ -2975,9 +2995,12 @@ class HermesAgentService:
                         "3. You can chain any Tati_AI tool (`tati_list_activities`, `tati_list_topics_by_level`, `tati_analyze_student_performance`, "
                         "`tati_get_platform_overview`, `tati_create_flashcard_deck`, `tati_update_flashcard_deck`, `tati_regenerate_deck_images`, "
                         "`tati_propose_learning_trail`, `tati_create_simulation`, `tati_create_game`, `tati_create_news`, `tati_create_podcast`, "
-                        "`tati_publish_material`, `tati_create_rag_material`, `tati_reply_feedback`, `tati_send_notification`, `tati_update_prompt`, "
+                        "`tati_publish_material`, `tati_create_rag_material`, `tati_reply_feedback`, `tati_send_notification`, "
+                        "`tati_read_uploaded_file`, `tati_generate_pdf_document`, `tati_send_whatsapp_message`, "
+                        "`tati_list_whatsapp_allowed_groups`, `tati_manage_whatsapp_schedule`, `tati_update_prompt`, "
                         "`tati_manage_skill`, `instinct_delegate`, etc.).\n"
-                        "4. Otherwise present a clear, well-structured answer in the user's language (Portuguese or English)."
+                        "4. You DO have native PDF generation (`tati_generate_pdf_document`)! NEVER claim you lack PDF generation, and NEVER pass `/opt/data/...` spillover paths as `file_path`.\n"
+                        "5. Otherwise present a clear, well-structured answer in the user's language (Portuguese or English)."
                     )
                     max_hops = 5 if large_ctx else 2
                     hop = 0
@@ -3021,12 +3044,19 @@ class HermesAgentService:
                         reply_text = f"{visible_reply}\n\n{summary_block}".strip() if visible_reply else summary_block
                     elif visible_reply:
                         reply_text = visible_reply
+                    else:
+                        reply_text = "Ação concluída com sucesso!"
+
+                # Garantia absoluta: nunca vazar blocos internos [TATI_ACTION]...[/TATI_ACTION] na resposta visível
+                if _ACTION_TAG_RE.search(reply_text or ""):
+                    cleaned_final = _ACTION_TAG_RE.sub("", reply_text or "").strip()
+                    reply_text = cleaned_final or "Ação executada com sucesso!"
 
                 if explicit_session_id:
                     updated_history = history
                 else:
                     updated_history = StaffIntegrationsService.append_hermes_chat_turn(
-                        user, clean_msg, reply_text, status="ok", actions=executed_actions
+                        user, history_user_msg, reply_text, status="ok", actions=executed_actions
                     )
                 invalidate_staff_config_cache(getattr(user, "username", None))
                 return {
@@ -3048,7 +3078,7 @@ class HermesAgentService:
                 "Check that `hermes gateway` is running with `api_server` enabled on the VPS."
             )
             updated_history = StaffIntegrationsService.append_hermes_chat_turn(
-                user, clean_msg, reply_text, status="offline"
+                user, history_user_msg, reply_text, status="offline"
             )
             return {
                 "ok": False,
@@ -3065,7 +3095,7 @@ class HermesAgentService:
                 "Tente reenviar a mensagem em alguns segundos — sua sessão continua preservada."
             )
             updated_history = StaffIntegrationsService.append_hermes_chat_turn(
-                user, clean_msg, reply_text, status="error"
+                user, history_user_msg, reply_text, status="error"
             )
             return {
                 "ok": False,
@@ -3080,7 +3110,7 @@ class HermesAgentService:
             logger.warning(f"[Hermes] Chat error for '{user.username}': {e}")
             reply_text = f"Error communicating with Hermes: {e}"
             updated_history = StaffIntegrationsService.append_hermes_chat_turn(
-                user, clean_msg, reply_text, status="error"
+                user, history_user_msg, reply_text, status="error"
             )
             return {
                 "ok": False,
@@ -3181,6 +3211,7 @@ class HermesAgentService:
         user,
         message: str,
         *,
+        display_message: Optional[str] = None,
         session_id: Optional[str] = None,
         source: str = "floating_widget",
         run_sync_for_tests: bool = False,
@@ -3198,6 +3229,7 @@ class HermesAgentService:
         clean_msg = (message or "").strip()
         if not clean_msg:
             raise ValueError("Digite uma mensagem para o Taty's Agent.")
+        visible_prompt = (display_message or clean_msg).strip()
 
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -3205,7 +3237,7 @@ class HermesAgentService:
         job_record: Dict[str, Any] = {
             "job_id": job_id,
             "status": "running",
-            "prompt": clean_msg[:1000],
+            "prompt": visible_prompt[:1000],
             "reply_preview": "",
             "reply": "",
             "actions": [],
@@ -3236,7 +3268,12 @@ class HermesAgentService:
             eff_session_id = session_id
 
             try:
-                res = cls.send_chat_message(fresh_user, clean_msg, session_id=session_id)
+                res = cls.send_chat_message(
+                    fresh_user,
+                    clean_msg,
+                    session_id=session_id,
+                    display_message=visible_prompt,
+                )
                 reply_text = str(res.get("reply") or "").strip()
                 actions = list(res.get("actions") or [])
                 eff_session_id = res.get("active_session_id") or session_id

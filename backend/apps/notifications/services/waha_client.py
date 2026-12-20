@@ -55,6 +55,11 @@ class WahaService(WahaHttpClient):
 
     @classmethod
     def get_sessions(cls, include_all: bool = False) -> list[dict[str, Any]]:
+        from .evolution_client import EvolutionClient
+
+        if EvolutionClient.is_configured():
+            instances = EvolutionClient.fetch_instances()
+            return instances if instances else []
         path = "/api/sessions?all=true" if include_all else "/api/sessions"
         url = cls.build_url(path)
         try:
@@ -73,7 +78,11 @@ class WahaService(WahaHttpClient):
 
     @classmethod
     def start_session(cls, session_name: str = "default") -> dict[str, Any]:
+        from .evolution_client import EvolutionClient
+
         session_name = cls._clean_session(session_name)
+        if EvolutionClient.is_configured():
+            return EvolutionClient.start_instance(session_name)
         api_url = cls._get_api_url()
         headers = cls._get_headers()
         try:
@@ -126,7 +135,11 @@ class WahaService(WahaHttpClient):
 
     @classmethod
     def restart_session(cls, session_name: str = "default") -> dict[str, Any]:
+        from .evolution_client import EvolutionClient
+
         session_name = cls._clean_session(session_name)
+        if EvolutionClient.is_configured():
+            return EvolutionClient.restart_instance(session_name)
         api_url = cls._get_api_url()
         headers = cls._get_headers()
         try:
@@ -160,7 +173,11 @@ class WahaService(WahaHttpClient):
 
     @classmethod
     def stop_session(cls, session_name: str = "default") -> dict[str, Any]:
+        from .evolution_client import EvolutionClient
+
         session_name = cls._clean_session(session_name)
+        if EvolutionClient.is_configured():
+            return EvolutionClient.stop_instance(session_name)
         url = cls.build_url(f"/api/sessions/{session_name}/stop")
         try:
             with cls.client(timeout=10.0) as client:
@@ -172,7 +189,11 @@ class WahaService(WahaHttpClient):
 
     @classmethod
     def get_qr_image(cls, session_name: str = "default") -> Optional[bytes]:
+        from .evolution_client import EvolutionClient
+
         session_name = cls._clean_session(session_name)
+        if EvolutionClient.is_configured():
+            return EvolutionClient.get_qr_image(session_name)
         url = cls.build_url(f"/api/{session_name}/auth/qr")
         headers = cls._get_headers()
         try:
@@ -251,9 +272,16 @@ class WahaService(WahaHttpClient):
         - Se continuar fora do ar ou pedir novo QR (`SCAN_QR_CODE`): retorna ok=False
           para que o sistema notifique a Tatiana no painel.
         """
+        from .evolution_client import EvolutionClient
+
+        clean_name = cls._clean_session(session_name)
+        if EvolutionClient.is_configured():
+            return EvolutionClient.check_and_recover_instance(
+                instance_name=clean_name,
+                wait_seconds=wait_seconds,
+            )
         api_url = cls._get_api_url()
         headers = cls._get_headers()
-        clean_name = cls._clean_session(session_name)
 
         try:
             with cls.client(timeout=8.0) as client:

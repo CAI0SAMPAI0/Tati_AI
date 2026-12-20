@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import fs from 'fs';
 import path from 'path';
 
 const BACKEND_TARGET = process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:8000';
+const PUBLIC_DIR = path.resolve(__dirname, './public');
 
 // Routes owned by Django API / media / WebSockets so a single Cloudflare tunnel on port 3000 serves frontend + backend seamlessly
 const API_PROXY_PATHS = [
@@ -48,14 +50,22 @@ for (const prefix of API_PROXY_PATHS) {
     changeOrigin: true,
     ws: WS_ENABLED_PREFIXES.has(prefix),
     bypass(req: any) {
-      if (
-        prefix !== '/media' &&
-        prefix !== '/health' &&
-        req.method === 'GET' &&
-        typeof req.headers?.accept === 'string' &&
-        req.headers.accept.includes('text/html')
-      ) {
-        return '/index.html';
+      if (prefix !== '/media' && prefix !== '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const rawUrl = String(req.url || '');
+        const cleanPathname = rawUrl.split('?', 1)[0];
+        if (cleanPathname && cleanPathname !== '/') {
+          const candidate = path.resolve(PUBLIC_DIR, `.${cleanPathname}`);
+          if (
+            candidate.startsWith(PUBLIC_DIR) &&
+            fs.existsSync(candidate) &&
+            fs.statSync(candidate).isFile()
+          ) {
+            return rawUrl;
+          }
+        }
+        if (typeof req.headers?.accept === 'string' && req.headers.accept.includes('text/html')) {
+          return '/index.html';
+        }
       }
     },
   };

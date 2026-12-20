@@ -56,6 +56,7 @@ import {
   type CefrAutonomousReviewStatus,
   type RagDriveConfigSummary,
   type GoogleCalendarConfigSummary,
+  type HeyGenConfigSummary,
   type ConnectionManualSection,
   type UpcomingCalendarClass,
 } from './types';
@@ -245,6 +246,19 @@ const googleCalendar = ref<GoogleCalendarConfigSummary>({
 const googleCalendarIcalUrlInput = ref('');
 const isTestingCalendar = ref(false);
 const upcomingClassesPreview = ref<UpcomingCalendarClass[]>([]);
+
+const heygen = ref<HeyGenConfigSummary>({
+  enabled: false,
+  avatar_id: '',
+  voice_id: '',
+  api_key_configured: false,
+  api_key_masked: '',
+  last_tested_at: null,
+  last_test_status: null,
+});
+const heygenApiKeyInput = ref('');
+const isTestingHeygen = ref(false);
+const heygenSampleAvatars = ref<Array<{ avatar_id: string; avatar_name: string }>>([]);
 const connectionsManual = ref<ConnectionManualSection[]>([]);
 
 const hermesMcpServers = ref<HermesMcpServerItem[]>([]);
@@ -363,6 +377,17 @@ function hydrateIntegrations(res: any) {
     ical_url_masked: gcal.ical_url_masked || '',
     last_tested_at: gcal.last_tested_at || null,
     last_upcoming_count: Number(gcal.last_upcoming_count || 0),
+  };
+
+  const hg = res.heygen || {};
+  heygen.value = {
+    enabled: Boolean(hg.enabled),
+    avatar_id: hg.avatar_id || '',
+    voice_id: hg.voice_id || '',
+    api_key_configured: Boolean(hg.api_key_configured),
+    api_key_masked: hg.api_key_masked || '',
+    last_tested_at: hg.last_tested_at || null,
+    last_test_status: hg.last_test_status || null,
   };
 
   hermesMcpServers.value = Array.isArray(h.mcp_servers)
@@ -580,6 +605,11 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
         calendar_name: googleCalendar.value.calendar_name,
         pre_class_briefing_minutes: googleCalendar.value.pre_class_briefing_minutes,
       },
+      heygen: {
+        enabled: heygen.value.enabled,
+        avatar_id: heygen.value.avatar_id.trim(),
+        voice_id: heygen.value.voice_id.trim(),
+      },
       secrets: {} as Record<string, string>,
       clear_secrets: Array.from(secretsToClear.value),
     };
@@ -590,6 +620,9 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     if (googleCalendarIcalUrlInput.value.trim()) {
       payload.secrets.google_calendar_ical_url = googleCalendarIcalUrlInput.value.trim();
     }
+    if (heygenApiKeyInput.value.trim()) {
+      payload.secrets.heygen_api_key = heygenApiKeyInput.value.trim();
+    }
 
     const updated = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS, payload);
     setActivityCache(getIntegrationsCacheKey(), updated, TTL_1_DAY_MS);
@@ -598,6 +631,7 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     hermesAiKeyInput.value = '';
     telegramBotTokenInput.value = '';
     googleCalendarIcalUrlInput.value = '';
+    heygenApiKeyInput.value = '';
     secretsToClear.value = new Set();
 
     if (alsoSyncHermes) {
@@ -744,6 +778,11 @@ function markClearSecret(field: string) {
     googleCalendar.value.ical_url_masked = '';
     googleCalendarIcalUrlInput.value = '';
     upcomingClassesPreview.value = [];
+  } else if (field === 'heygen_api_key') {
+    heygen.value.api_key_configured = false;
+    heygen.value.api_key_masked = '';
+    heygenApiKeyInput.value = '';
+    heygenSampleAvatars.value = [];
   }
   toast.info('Chave marcada para remoção — clique em Salvar para confirmar.');
 }
@@ -1098,6 +1137,26 @@ async function handleTestGoogleCalendar() {
   }
 }
 
+async function handleTestHeyGen() {
+  isTestingHeygen.value = true;
+  try {
+    const res = await apiPost<any>('/dashboard/config/integrations/heygen/test', {
+      api_key: heygenApiKeyInput.value.trim() || null,
+    });
+    if (res?.ok) {
+      heygenSampleAvatars.value = Array.isArray(res.sample_avatars) ? res.sample_avatars : [];
+      heygen.value.last_test_status = `ok (${res.avatars_count || 0} avatares)`;
+      toast.success(res.message || 'Conexão HeyGen validada com sucesso!');
+    } else {
+      toast.error(res?.error || 'Não foi possível validar a chave do HeyGen.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Erro ao testar conexão com HeyGen.');
+  } finally {
+    isTestingHeygen.value = false;
+  }
+}
+
 function switchTab(tab: AgentTabId) {
   if (!VALID_AGENT_TABS.includes(tab)) tab = 'objective';
   activeTab.value = tab;
@@ -1366,6 +1425,10 @@ onUnmounted(() => {
         :google-calendar-ical-url-input="googleCalendarIcalUrlInput"
         :is-testing-calendar="isTestingCalendar"
         :upcoming-classes-preview="upcomingClassesPreview"
+        :heygen="heygen"
+        :heygen-api-key-input="heygenApiKeyInput"
+        :is-testing-heygen="isTestingHeygen"
+        :heygen-sample-avatars="heygenSampleAvatars"
         :connections-manual="connectionsManual"
         :hermes-mcp-servers="hermesMcpServers"
         :hermes-custom-skills="hermesCustomSkills"
@@ -1404,6 +1467,11 @@ onUnmounted(() => {
         @update:google-calendar-briefing-minutes="googleCalendar.pre_class_briefing_minutes = $event"
         @update:google-calendar-ical-url-input="googleCalendarIcalUrlInput = $event"
         @test-calendar="handleTestGoogleCalendar"
+        @update:heygen-enabled="heygen.enabled = $event"
+        @update:heygen-avatar-id="heygen.avatar_id = $event"
+        @update:heygen-voice-id="heygen.voice_id = $event"
+        @update:heygen-api-key-input="heygenApiKeyInput = $event"
+        @test-heygen="handleTestHeyGen"
         @clear-secret="markClearSecret"
         @add-mcp="addMcpServer"
         @remove-mcp="hermesMcpServers = hermesMcpServers.filter((s) => s.id !== $event)"

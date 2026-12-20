@@ -252,8 +252,15 @@ class IntegrationsUpdateInput(BaseModel):
     notion: Optional[Dict[str, Any]] = None
     hermes: Optional[Dict[str, Any]] = None
     google_calendar: Optional[Dict[str, Any]] = None
+    heygen: Optional[Dict[str, Any]] = None
     secrets: Optional[Dict[str, Optional[str]]] = None
     clear_secrets: Optional[List[str]] = None
+
+
+class HeyGenTestInput(BaseModel):
+    api_key: Optional[str] = None
+    avatar_id: Optional[str] = None
+    voice_id: Optional[str] = None
 
 
 class CalendarTestInput(BaseModel):
@@ -335,6 +342,11 @@ class SetupVideoUpdateInput(BaseModel):
 class HermesChatInput(BaseModel):
     message: str
     session_id: Optional[str] = None
+    image_base64: Optional[str] = None
+    image_filename: Optional[str] = None
+    file_base64: Optional[str] = None
+    file_filename: Optional[str] = None
+    file_mimetype: Optional[str] = None
 
 
 class HermesSessionCreateInput(BaseModel):
@@ -383,3 +395,19 @@ class RagDriveSyncIn(BaseModel):
     max_files: int = 120
     force_reindex: bool = False
 
+
+class TrailVideoSuggestScriptInput(BaseModel):
+    activity_title: str
+    category: str = "grammar"
+    level: str = "A1"
+    student_name: str = ""
+    teacher_notes: str = ""
+    language: str = "mixed"
+
+
+class TrailVideoGenerateInput(BaseModel):
+    script_text: str
+    language: str = "mixed"
+    speed: float = 1.0
+    template_id: str = "teacher_taty"
+    use_cloned_voice: bool = True

@@ -333,41 +333,13 @@ onUnmounted(() => {
         </div>
         <div class="space-y-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="text-base font-display font-bold text-text">Clonagem de Voz — Accent "Teacher Taty"</h2>
-            <span
-              v-if="serverStatus?.online"
-              class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300"
-            >
-              <Wifi class="w-3 h-3" /> Servidor de Voz Online ({{ serverStatus.device || 'cpu' }})
-            </span>
-            <span
-              v-else
-              class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200"
-            >
-              <WifiOff class="w-3 h-3" /> Servidor de Voz offline / não configurado
-            </span>
-            <span
-              v-if="profile?.is_active"
-              class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold bg-primary/15 text-primary"
-            >
-              <CheckCircle2 class="w-3 h-3" /> Ativo nos Accents
-            </span>
+            <h2 class="text-base font-display font-bold text-text">Voice Cloning — Accent "Teacher Taty"</h2>
           </div>
           <p class="text-xs text-text-muted leading-relaxed">
-            Grave uma amostra limpa de <strong>10 a 18 segundos falando em inglês</strong> para clonar a voz via <strong>PocketTTS (CPU leve)</strong>. Enquanto estiver desativado (ou offline), os alunos continuam usando normalmente todos os accents padrão do sistema.
+            Grave uma amostra limpa de <strong>10 a 18 segundos falando em inglês</strong> para clonar a voz.
           </p>
         </div>
       </div>
-
-      <button
-        type="button"
-        @click="loadStatus"
-        :disabled="isLoading"
-        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-bg-secondary text-xs font-bold text-text hover:border-primary cursor-pointer shrink-0"
-      >
-        <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isLoading }" />
-        Verificar Servidor
-      </button>
     </section>
 
     <!-- Recording & Cloning Studio -->
@@ -484,7 +456,6 @@ onUnmounted(() => {
           </div>
           <div class="text-text-muted">
             Gravado por: <strong class="text-text">{{ profile.recorded_by || 'staff' }}</strong>
-            · Status: <strong class="text-text">{{ profile.is_active ? 'Ativo para alunos' : 'Inativo (modo teste)' }}</strong>
           </div>
         </div>
         <div v-else class="rounded-xl border border-dashed border-border p-4 text-xs text-text-muted">
@@ -496,7 +467,7 @@ onUnmounted(() => {
           <div class="flex items-center justify-between gap-2">
             <div>
               <div class="text-xs font-bold text-text">Velocidade da Fala</div>
-              <p class="text-[0.68rem] text-text-muted">Ajuste o ritmo sem alterar o timbre da voz clonada (aplicado no teste e nos alunos).</p>
+              <p class="text-[0.68rem] text-text-muted">Ajuste o ritmo.</p>
             </div>
             <span class="px-2.5 py-1 rounded-lg bg-primary/15 text-primary font-mono text-xs font-extrabold">
               {{ speechSpeed.toFixed(2) }}x

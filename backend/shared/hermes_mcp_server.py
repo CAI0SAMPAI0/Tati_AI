@@ -780,6 +780,136 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "tati_list_whatsapp_allowed_groups",
+        "description": (
+            "List WhatsApp groups authorized for the agent in the current owner scope "
+            "(Teacher Tatiana vs Programmer Sandbox). Always check this before sending to a group."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "tati_list_whatsapp_templates_and_schedules",
+        "description": (
+            "List configured WhatsApp message formats/templates and monthly recurring schedules "
+            "(including day of month, time, and weekend-to-next-business-day rule)."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "tati_send_whatsapp_message",
+        "description": (
+            "Send a WhatsApp message (text, photo, PDF, Word .doc/.docx, Excel, PowerPoint, audio, or a 1:1 Taty's Hub "
+            "activity highlight screenshot) via Evolution API to an authorized group (by group name/alias), to a specific "
+            "student (by username/name), or directly to a phone number (in Programmer Sandbox: 24 99913-9693, caio.sampaio, "
+            "or allowed groups). Automatically checks if the student has a configured phone number and notifications enabled."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["target_type"],
+            "properties": {
+                "target_type": {"type": "string", "enum": ["group", "student", "phone"]},
+                "group_name": {"type": "string", "description": "Name or alias of an authorized WhatsApp group."},
+                "student_username": {"type": "string", "description": "Username or name of the student."},
+                "phone": {"type": "string", "description": "Direct phone (in Programmer Sandbox allowed for 24 99913-9693)."},
+                "message": {"type": "string", "description": "Text message or caption (optional if template_slug is used)."},
+                "template_slug": {"type": "string", "description": "Optional configured template slug (e.g. activity_share, monthly_payment, class_notice, student_incentive)."},
+                "variables": {"type": "object", "description": "Optional template placeholders: aluno, atividade, nivel, link, data, mes."},
+                "file_path": {"type": "string", "description": "Filename of any attachment (photo, PDF, Word, Excel, audio) uploaded in chat (saved in agent_uploads)."},
+                "file_name": {"type": "string", "description": "Original display filename to show on WhatsApp (e.g. 'Exercicio_B1.pdf')."},
+                "image_path": {"type": "string", "description": "Alias for file_path when sending an image/screenshot."},
+                "attach_activity_card": {"type": "boolean", "default": False, "description": "Generate and attach a 1:1 Taty's Hub highlighted activity screenshot PNG."},
+                "activity_type": {"type": "string", "enum": ["games", "flashcards", "simulations", "news", "exams", "activity"]},
+                "activity_title": {"type": "string", "description": "Activity title to highlight on the generated screenshot (e.g. 'Character Adjectives')."},
+            },
+        },
+    },
+    {
+        "name": "tati_read_uploaded_file",
+        "description": (
+            "Read text content from a PDF, Word (.docx), or text file uploaded by the user in chat "
+            "(saved in agent_uploads), so you can inspect or merge it into a new unified document."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["file_path"],
+            "properties": {
+                "file_path": {"type": "string", "description": "Filename in agent_uploads (e.g. 'chat_abc123_Grammar Activities.pdf')."},
+            },
+        },
+    },
+    {
+        "name": "tati_generate_pdf_document",
+        "description": (
+            "Generate a clean A4 PDF document (matching 'Grammar Activities.pdf' minimalist layout: centered bold title, "
+            "bold level headings, optional category subheadings, and bulleted items) saved in agent_uploads. "
+            "Returns file_path and file_name ready to send via tati_send_whatsapp_message."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+                "title": {"type": "string", "description": "Document title (e.g. 'Complete Activities – Grammar, Reading, Listening & Vocabulary')."},
+                "filename": {"type": "string", "default": "Activities_Complete.pdf", "description": "Desired PDF filename."},
+                "sections": {
+                    "type": "array",
+                    "description": "Structured list of sections: [{heading: 'Nível A1', subsections: [{title: 'Grammar', items: ['...']}, {title: 'Reading', items: ['...']}]}].",
+                    "items": {"type": "object"},
+                },
+                "markdown_content": {"type": "string", "description": "Alternative raw markdown/bullet text if not passing structured sections."},
+            },
+        },
+    },
+    {
+        "name": "tati_export_activities_catalog_pdf",
+        "description": (
+            "Deterministically build the COMPLETE Test-English activities catalog PDF (A1, A2, B1, B1+, B2, C1/C2) "
+            "grouped by Level -> Grammar / Reading / Listening / Vocabulary with ZERO omissions, matching "
+            "'Grammar Activities.pdf' style, and optionally send both the full formatted text AND the PDF on WhatsApp in one call."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["grammar", "reading", "listening", "vocabulary"]},
+                    "default": ["grammar", "reading", "listening", "vocabulary"],
+                },
+                "levels": {"type": "array", "items": {"type": "string"}},
+                "title": {"type": "string", "default": "All Activities – Test English"},
+                "filename": {"type": "string", "default": "All_Activities_Test_English.pdf"},
+                "send_whatsapp": {"type": "boolean", "default": False},
+                "target_type": {"type": "string", "enum": ["phone", "group", "student"]},
+                "phone": {"type": "string"},
+                "group_name": {"type": "string"},
+                "student_username": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "tati_manage_whatsapp_schedule",
+        "description": (
+            "Create or update a monthly recurring WhatsApp notification schedule "
+            "(day of month 1-31, HH:MM BRT, and move_weekend_to_next_business_day option)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["name", "day_of_month", "target_type"],
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "template_id": {"type": "string"},
+                "custom_message": {"type": "string"},
+                "target_type": {"type": "string", "enum": ["group", "student", "all_active_students"]},
+                "target_group_name": {"type": "string"},
+                "target_student_username": {"type": "string"},
+                "day_of_month": {"type": "integer", "minimum": 1, "maximum": 31},
+                "send_time": {"type": "string", "default": "09:00"},
+                "move_weekend_to_next_business_day": {"type": "boolean", "default": True},
+                "is_active": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
         "name": "notion_search",
         "description": "Search pages, databases, and Wikis inside the user's connected Notion workspace (respects selected page scope).",
         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},

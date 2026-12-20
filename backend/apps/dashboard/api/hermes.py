@@ -367,10 +367,90 @@ def chat_with_hermes_async(request: HttpRequest, payload: HermesChatInput):
     staff = require_staff_user(request)
     from shared.hermes_service import HermesAgentService
 
+    message_text = payload.message.strip()
+    display_message = message_text
+    raw_upload_b64 = (payload.file_base64 or payload.image_base64 or "").strip()
+    orig_upload_name = (payload.file_filename or payload.image_filename or "").strip()
+    if raw_upload_b64:
+        try:
+            import base64
+            import re as _re
+            import uuid as _uuid
+            from pathlib import Path
+            from django.conf import settings as _dj_settings
+
+            allowed_exts = {
+                ".png", ".jpg", ".jpeg", ".webp", ".gif",
+                ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+                ".txt", ".csv", ".zip", ".mp3", ".ogg", ".wav", ".m4a",
+            }
+            header_mime = (payload.file_mimetype or "").strip().lower()
+            raw_b64 = raw_upload_b64
+            if raw_b64.lower().startswith("data:") and "," in raw_b64:
+                header, raw_b64 = raw_b64.split(",", 1)
+                if not header_mime and ";" in header:
+                    header_mime = header.split(":", 1)[1].split(";", 1)[0].strip().lower()
+
+            ext = Path(orig_upload_name).suffix.lower() if orig_upload_name else ""
+            if ext not in allowed_exts:
+                if "pdf" in header_mime:
+                    ext = ".pdf"
+                elif "wordprocessingml" in header_mime:
+                    ext = ".docx"
+                elif "msword" in header_mime:
+                    ext = ".doc"
+                elif "spreadsheetml" in header_mime:
+                    ext = ".xlsx"
+                elif "presentationml" in header_mime:
+                    ext = ".pptx"
+                elif "jpeg" in header_mime or "jpg" in header_mime:
+                    ext = ".jpg"
+                elif "webp" in header_mime:
+                    ext = ".webp"
+                elif "audio/mpeg" in header_mime:
+                    ext = ".mp3"
+                elif "audio/ogg" in header_mime:
+                    ext = ".ogg"
+                elif "text/plain" in header_mime:
+                    ext = ".txt"
+                else:
+                    ext = ".png"
+
+            file_bytes = base64.b64decode(raw_b64)
+            if len(file_bytes) > 15 * 1024 * 1024:
+                raise HttpError(400, "Arquivo anexado excede o limite de 15 MB.")
+            if len(file_bytes) >= 16:
+                uploads_dir = Path(str(getattr(_dj_settings, "MEDIA_ROOT", "") or "/app/media")) / "agent_uploads"
+                uploads_dir.mkdir(parents=True, exist_ok=True)
+                clean_orig = _re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(orig_upload_name or f"anexo{ext}").name).strip("._ ")
+                if not clean_orig:
+                    clean_orig = f"anexo{ext}"
+                if not clean_orig.lower().endswith(ext):
+                    clean_orig = f"{clean_orig}{ext}"
+                fname = f"chat_{_uuid.uuid4().hex[:10]}_{clean_orig[:60]}"
+                (uploads_dir / fname).write_bytes(file_bytes)
+                mtype = "image" if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif") else (
+                    "audio" if ext in (".mp3", ".ogg", ".wav", ".m4a") else "document"
+                )
+                badge = f"🖼️ [{clean_orig}]" if mtype == "image" else f"📎 [{clean_orig}]"
+                display_message = f"{badge} {message_text}".strip()
+                message_text = (
+                    f"{message_text}\n\n"
+                    f"[Arquivo anexado pelo usuário: file_path=\"{fname}\", file_name=\"{clean_orig}\", mediatype=\"{mtype}\". "
+                    f"Use tati_read_uploaded_file(file_path=\"{fname}\") se precisar ler o texto do arquivo, "
+                    f"tati_generate_pdf_document(...) se o usuário pedir para gerar/editar um PDF unificado, "
+                    f"e tati_send_whatsapp_message(file_path=..., file_name=...) para enviar no WhatsApp.]"
+                )
+        except HttpError:
+            raise
+        except Exception as img_exc:
+            raise HttpError(400, f"Não foi possível processar o arquivo anexado: {img_exc}")
+
     try:
         return HermesAgentService.enqueue_background_chat(
             staff,
-            payload.message,
+            message_text,
+            display_message=display_message,
             session_id=payload.session_id,
             source="floating_widget",
         )

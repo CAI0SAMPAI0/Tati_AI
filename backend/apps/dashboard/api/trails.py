@@ -324,3 +324,66 @@ def update_learning_trail_access_policy_admin(request: HttpRequest, payload: Tra
         pass
     return {"ok": True, **policy}
 
+@dashboard_router.get("/trails/video/status", auth=auth_required)
+def get_trail_video_status_admin(request: HttpRequest):
+    """Retorna se o HeyGen está configurado/ativo para o usuário e se o Cloudinary está pronto."""
+    staff = require_staff_user(request)
+    from shared.taty_video_service import TatyVideoService
+
+    return {"ok": True, **TatyVideoService.get_status(user=staff)}
+
+
+@dashboard_router.post("/trails/video/suggest-script", auth=auth_required)
+def suggest_trail_video_script_admin(request: HttpRequest, payload: TrailVideoSuggestScriptInput):
+    """Sugere um roteiro curto (15-20s) no estilo da Teacher Taty (para gravar na câmera ou usar no HeyGen)."""
+    require_staff_user(request)
+    from shared.taty_video_service import TatyVideoService
+
+    script = TatyVideoService.suggest_tip_script(
+        activity_title=payload.activity_title,
+        category=payload.category,
+        level=payload.level,
+        student_name=payload.student_name,
+        teacher_notes=payload.teacher_notes,
+        language=payload.language,
+    )
+    return {"ok": True, "script_text": script}
+
+
+@dashboard_router.post("/trails/video/generate", auth=auth_required)
+def generate_trail_step_video_admin(request: HttpRequest, payload: TrailVideoGenerateInput):
+    """Gera vídeo da Teacher Taty via HeyGen API v2 (quando configurado em Agente → Conexões) e espelha no Cloudinary."""
+    staff = require_staff_user(request)
+    from shared.taty_video_service import TatyVideoService
+
+    res = TatyVideoService.generate_heygen_step_video(
+        user=staff,
+        script_text=payload.script_text,
+        speed=payload.speed,
+        request=request,
+    )
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível gerar o vídeo no HeyGen.")
+    return res
+
+
+@dashboard_router.post("/trails/video/upload-manual", auth=auth_required)
+def upload_manual_trail_step_video_admin(
+    request: HttpRequest,
+    video: UploadedFile = File(...),
+):
+    """Recebe o vídeo gravado na câmera ou enviado manualmente pela professora e salva no Cloudinary."""
+    require_staff_user(request)
+    from shared.taty_video_service import TatyVideoService
+
+    raw_bytes = video.read()
+    res = TatyVideoService.upload_manual_step_video(
+        file_bytes=raw_bytes,
+        filename=getattr(video, "name", "taty_tip.mp4") or "taty_tip.mp4",
+        request=request,
+    )
+    if not res.get("ok"):
+        raise HttpError(400, res.get("error") or "Não foi possível enviar o vídeo.")
+    return res
+
+

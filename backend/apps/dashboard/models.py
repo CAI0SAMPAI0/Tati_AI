@@ -233,3 +233,102 @@ class ClonedVoiceProfile(models.Model):
 
     def __str__(self):
         return f"{self.display_name} ({self.accent_id}, active={self.is_active})"
+
+
+class WhatsAppAllowedGroup(models.Model):
+    """
+    Grupos de WhatsApp sincronizados da Evolution API que o Agente tem permissão de enviar mensagens.
+    Isolado por `owner_scope` ('teacher' = produção Tatiana | 'programmer' = sandbox dev do Caio).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner_scope = models.CharField(max_length=32, default="teacher", db_index=True)
+    group_jid = models.CharField(max_length=180, db_index=True)
+    group_name = models.CharField(max_length=255)
+    alias = models.CharField(max_length=160, blank=True, default="")
+    participants_count = models.IntegerField(default=0)
+    is_allowed = models.BooleanField(default=False, db_index=True)
+    notes = models.TextField(blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "whatsapp_allowed_groups"
+        ordering = ["-is_allowed", "group_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner_scope", "group_jid"],
+                name="uniq_whatsapp_allowed_group_scope_jid",
+            )
+        ]
+
+    def __str__(self):
+        return f"[{self.owner_scope}] {self.alias or self.group_name} (allowed={self.is_allowed})"
+
+
+class WhatsAppMessageTemplate(models.Model):
+    """
+    Formatos/modelos configuráveis de mensagens de WhatsApp por tipo de notificação
+    (ex.: atividade/jogo, mensalidade, aviso de aula, incentivo, personalizado).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner_scope = models.CharField(max_length=32, default="teacher", db_index=True)
+    slug = models.CharField(max_length=80, db_index=True)
+    title = models.CharField(max_length=180)
+    category = models.CharField(max_length=40, default="custom")
+    body_template = models.TextField(default="")
+    attach_activity_card = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "whatsapp_message_templates"
+        ordering = ["category", "title"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner_scope", "slug"],
+                name="uniq_whatsapp_template_scope_slug",
+            )
+        ]
+
+    def __str__(self):
+        return f"[{self.owner_scope}] {self.title} ({self.category})"
+
+
+class WhatsAppMonthlySchedule(models.Model):
+    """
+    Agendamentos mensais automáticos de envio no WhatsApp (ex.: cobrança/aviso mensal todo dia 5),
+    com suporte a regra de fim de semana -> próximo dia útil (segunda-feira).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner_scope = models.CharField(max_length=32, default="teacher", db_index=True)
+    name = models.CharField(max_length=180)
+    template = models.ForeignKey(
+        WhatsAppMessageTemplate,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="monthly_schedules",
+    )
+    custom_message = models.TextField(blank=True, default="")
+    target_type = models.CharField(max_length=32, default="group")  # group | student | all_active_students
+    target_group_jid = models.CharField(max_length=180, blank=True, default="")
+    target_group_name = models.CharField(max_length=255, blank=True, default="")
+    target_student_username = models.CharField(max_length=150, blank=True, default="")
+    day_of_month = models.PositiveSmallIntegerField(default=5)
+    send_time = models.CharField(max_length=5, default="09:00")  # HH:MM (America/Sao_Paulo)
+    move_weekend_to_next_business_day = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    last_run_month = models.CharField(max_length=7, blank=True, default="")  # YYYY-MM
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "whatsapp_monthly_schedules"
+        ordering = ["day_of_month", "send_time", "name"]
+
+    def __str__(self):
+        return f"[{self.owner_scope}] {self.name} (dia {self.day_of_month} às {self.send_time})"

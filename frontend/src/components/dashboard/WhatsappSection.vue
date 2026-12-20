@@ -16,11 +16,21 @@ import {
   Bell,
   BellOff,
   Users,
+  CalendarClock,
+  ShieldAlert,
+  Image as ImageIcon,
+  Paperclip,
 } from 'lucide-vue-next';
 import { apiGet, apiPost, apiPut, apiFetch } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import WhatsAppIcon from '../icons/WhatsAppIcon.vue';
+import WhatsAppAgentConfigPanel, {
+  type WhatsAppScopeInfo,
+  type WhatsAppGroupItem,
+  type WhatsAppTemplateItem,
+  type WhatsAppScheduleItem,
+} from './WhatsAppAgentConfigPanel.vue';
 
 interface SessionData {
   name: string;
@@ -55,6 +65,68 @@ interface WhatsAppStudentsResponse {
 }
 
 const toast = useToast();
+
+type WhatsAppSubTab = 'connection' | 'groups' | 'templates_schedules' | 'students';
+const WA_SUBTAB_STORAGE_KEY = 'tati_dashboard_whatsapp_subtab_v1';
+const activeSubTab = ref<WhatsAppSubTab>(
+  (typeof window !== 'undefined' &&
+    (['connection', 'groups', 'templates_schedules', 'students'].includes(
+      sessionStorage.getItem(WA_SUBTAB_STORAGE_KEY) || '',
+    )
+      ? (sessionStorage.getItem(WA_SUBTAB_STORAGE_KEY) as WhatsAppSubTab)
+      : 'connection')) ||
+    'connection',
+);
+
+function selectSubTab(tab: WhatsAppSubTab) {
+  activeSubTab.value = tab;
+  if (typeof window !== 'undefined') {
+    sessionStorage.setItem(WA_SUBTAB_STORAGE_KEY, tab);
+  }
+}
+
+const agentScope = ref<WhatsAppScopeInfo | null>(null);
+const agentGroups = ref<WhatsAppGroupItem[]>([]);
+const agentTemplates = ref<WhatsAppTemplateItem[]>([]);
+const agentSchedules = ref<WhatsAppScheduleItem[]>([]);
+
+// Quick direct test sender (Sandbox Programador: 24 99913-9693 / caio.sampaio / grupo permitido)
+const quickTestPhone = ref('24 99913-9693');
+const quickTestMessage = ref('🎯 Oi! Nova atividade liberada no app: *Character Adjectives*! Acesse e complete hoje. 💜');
+const quickTestWithCard = ref(true);
+const quickTestActivityTitle = ref('Character Adjectives');
+const quickTestFileInput = ref<HTMLInputElement | null>(null);
+const quickTestFileBase64 = ref('');
+const quickTestFileName = ref('');
+const quickTestFileMime = ref('');
+const sendingQuickTest = ref(false);
+
+function handleQuickTestFilePick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (file.size > 15 * 1024 * 1024) {
+    toast.error('Arquivo excede o limite de 15 MB.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (typeof reader.result === 'string') {
+      quickTestFileBase64.value = reader.result;
+      quickTestFileName.value = file.name;
+      quickTestFileMime.value = file.type || '';
+      quickTestWithCard.value = false;
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearQuickTestFile() {
+  quickTestFileBase64.value = '';
+  quickTestFileName.value = '';
+  quickTestFileMime.value = '';
+  if (quickTestFileInput.value) quickTestFileInput.value.value = '';
+}
 
 const activeSession = ref('professor');
 const sessions = ref<SessionData[]>([]);
@@ -283,7 +355,47 @@ function handleDashboardUpdated(event: any) {
   }
 }
 
-onMounted(() => {
+async function loadAgentConfig() {
+  try {
+    const res = await apiGet<any>('/dashboard/whatsapp/agent/config');
+    if (res?.ok) {
+      agentScope.value = res.scope || null;
+      if (res.scope?.instance_name) {
+        activeSession.value = res.scope.instance_name;
+      }
+      agentGroups.value = Array.isArray(res.groups) ? res.groups : [];
+      agentTemplates.value = Array.isArray(res.templates) ? res.templates : [];
+      agentSchedules.value = Array.isArray(res.schedules) ? res.schedules : [];
+    }
+  } catch (err) {
+    console.error('Error fetching WhatsApp agent config:', err);
+  }
+}
+
+async function handleSendQuickTest() {
+  sendingQuickTest.value = true;
+  try {
+    const res = await apiPost<any>('/dashboard/whatsapp/agent/send-test', {
+      target_type: 'phone',
+      phone: quickTestPhone.value,
+      message: quickTestMessage.value,
+      file_base64: quickTestFileBase64.value || undefined,
+      file_filename: quickTestFileName.value || undefined,
+      file_mimetype: quickTestFileMime.value || undefined,
+      attach_activity_card: !quickTestFileBase64.value && quickTestWithCard.value,
+      activity_type: 'games',
+      activity_title: !quickTestFileBase64.value && quickTestWithCard.value ? quickTestActivityTitle.value : '',
+    });
+    toast.success(res?.message || 'Teste enviado no WhatsApp!');
+  } catch (err: any) {
+    toast.error(err?.message || 'Falha ao enviar teste.');
+  } finally {
+    sendingQuickTest.value = false;
+  }
+}
+
+onMounted(async () => {
+  await loadAgentConfig();
   loadSessions();
   loadStudents();
   window.addEventListener('waha_session_updated', handleWahaSessionRealtime);
@@ -309,8 +421,63 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-8 pb-12 animate-fade-in text-text">
-    <!-- WAHA Session Connection Card -->
+  <div class="space-y-6 pb-12 animate-fade-in text-text">
+    <!-- Top Subtabs Navigation -->
+    <div class="flex items-center justify-between flex-wrap gap-3">
+      <div class="inline-flex items-center gap-1 p-1.5 rounded-2xl bg-surface border border-border overflow-x-auto max-w-full">
+        <button
+          type="button"
+          @click="selectSubTab('connection')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          :class="activeSubTab === 'connection' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
+        >
+          <WhatsAppIcon class="w-3.5 h-3.5" />
+          <span>Conexão ({{ agentScope?.provider === 'evolution' ? 'Evolution API' : 'WhatsApp' }})</span>
+        </button>
+
+        <button
+          type="button"
+          @click="selectSubTab('groups')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          :class="activeSubTab === 'groups' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
+        >
+          <Users class="w-3.5 h-3.5" />
+          <span>Grupos do Agente ({{ agentGroups.filter((g) => g.is_allowed).length }})</span>
+        </button>
+
+        <button
+          type="button"
+          @click="selectSubTab('templates_schedules')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          :class="activeSubTab === 'templates_schedules' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
+        >
+          <CalendarClock class="w-3.5 h-3.5" />
+          <span>Formatos &amp; Mensais ({{ agentSchedules.length }})</span>
+        </button>
+
+        <button
+          type="button"
+          @click="selectSubTab('students')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          :class="activeSubTab === 'students' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
+        >
+          <Bell class="w-3.5 h-3.5" />
+          <span>Alunos ({{ studentsData?.total_students ?? 0 }})</span>
+        </button>
+      </div>
+
+      <span
+        v-if="agentScope?.is_programmer_sandbox"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-500 border border-amber-500/30"
+      >
+        <ShieldAlert class="w-3.5 h-3.5" />
+        Sandbox Programador · @{{ activeSession }}
+      </span>
+    </div>
+
+    <!-- TAB 1: EVOLUTION / WHATSAPP CONNECTION -->
+    <div v-show="activeSubTab === 'connection'" class="space-y-6">
+    <!-- WAHA / Evolution Session Connection Card -->
     <div class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
       <!-- Header -->
       <div class="p-6 border-b border-border bg-bg-secondary/30 flex items-center justify-between">
@@ -319,9 +486,15 @@ onUnmounted(() => {
             <WhatsAppIcon class="h-5 w-5" />
           </div>
           <div>
-            <h2 class="font-bold text-sm uppercase tracking-wider text-text">WhatsApp Connection (WAHA)</h2>
+            <h2 class="font-bold text-sm uppercase tracking-wider text-text">
+              WhatsApp Connection ({{ agentScope?.provider === 'evolution' ? 'Evolution API v2' : 'WAHA' }})
+            </h2>
             <p class="text-xs text-text-muted">
-              Official Teacher Tatiana connection for automated streak reminders and student nudges
+              {{
+                agentScope?.is_programmer_sandbox
+                  ? 'Instância isolada do Programador para testes locais (somente caio.sampaio, 24 99913-9693 e grupos autorizados)'
+                  : 'Conexão oficial da Teacher Tatiana para envios do Taty\'s Agent, grupos, atividades e lembretes'
+              }}
             </p>
           </div>
         </div>
@@ -343,8 +516,15 @@ onUnmounted(() => {
           <div class="space-y-2">
             <div class="flex items-center gap-2">
               <span class="text-xs font-black uppercase tracking-wider text-text-subtle">Active Session</span>
-              <span class="text-[10px] bg-emerald-500/10 text-emerald-600 font-bold px-2 py-0.5 rounded-full border border-emerald-500/20">
-                Teacher Tatiana (Production)
+              <span
+                class="text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                :class="
+                  agentScope?.is_programmer_sandbox
+                    ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
+                    : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
+                "
+              >
+                {{ agentScope?.is_programmer_sandbox ? 'Sandbox Programador (Dev)' : 'Teacher Tatiana (Production)' }}
               </span>
             </div>
 
@@ -409,7 +589,7 @@ onUnmounted(() => {
             <button
               v-if="sessionStatus !== 'WORKING' && sessionStatus !== 'SCAN_QR_CODE'"
               type="button"
-              @click="handleRestartSession"
+              @click="handleStartSession"
               :disabled="isStartingOrStopping"
               class="px-6 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
             >
@@ -463,8 +643,111 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Students WhatsApp Directory Card -->
-    <div class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
+    <!-- Quick Test Sender (Text + Activity Print Card) -->
+    <div class="bg-surface border border-border rounded-3xl p-6 space-y-4 shadow-xs">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+          <ImageIcon class="w-4 h-4" />
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-text">Teste Rápido (Texto + Print 1:1 do Sistema ou Arquivo)</h3>
+          <p class="text-xs text-text-muted">
+            {{
+              agentScope?.is_programmer_sandbox
+                ? 'Restrito no Sandbox ao número 24 99913-9693 (foto, PDF, Word ou print 1:1 da atividade).'
+                : 'Envie uma mensagem de validação rápida com arquivo (foto/PDF/Word) ou print 1:1 da atividade.'
+            }}
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input
+          v-model="quickTestPhone"
+          type="text"
+          :readonly="Boolean(agentScope?.is_programmer_sandbox)"
+          placeholder="24 99913-9693"
+          class="px-3.5 py-2 rounded-xl bg-bg-secondary/40 border border-border text-xs font-mono text-text focus:outline-none focus:border-primary"
+        />
+        <input
+          v-model="quickTestActivityTitle"
+          type="text"
+          placeholder="Nome da atividade (ex.: Character Adjectives)"
+          class="px-3.5 py-2 rounded-xl bg-bg-secondary/40 border border-border text-xs text-text focus:outline-none focus:border-primary"
+        />
+      </div>
+
+      <textarea
+        v-model="quickTestMessage"
+        rows="2"
+        class="w-full px-3.5 py-2 rounded-xl bg-bg-secondary/40 border border-border text-xs text-text focus:outline-none focus:border-primary"
+      />
+
+      <input
+        ref="quickTestFileInput"
+        type="file"
+        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.mp3,.ogg,.wav"
+        class="hidden"
+        @change="handleQuickTestFilePick"
+      />
+
+      <div class="flex items-center justify-between flex-wrap gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
+          <label class="flex items-center gap-2 text-xs text-text cursor-pointer">
+            <input v-model="quickTestWithCard" type="checkbox" :disabled="Boolean(quickTestFileBase64)" class="rounded accent-primary" />
+            <span>Anexar print 1:1 do Taty's Hub com contorno verde</span>
+          </label>
+
+          <button
+            type="button"
+            @click="quickTestFileInput?.click()"
+            class="px-3 py-1.5 rounded-xl border border-border bg-bg-secondary/40 hover:bg-surface-hover text-xs font-semibold text-text flex items-center gap-1.5 cursor-pointer"
+          >
+            <Paperclip class="w-3.5 h-3.5 text-primary" />
+            <span>{{ quickTestFileName ? `Anexo: ${quickTestFileName}` : 'Anexar Foto / PDF / Word' }}</span>
+          </button>
+
+          <button
+            v-if="quickTestFileName"
+            type="button"
+            @click="clearQuickTestFile"
+            class="text-xs text-danger hover:underline cursor-pointer"
+          >
+            Remover anexo
+          </button>
+        </div>
+
+        <button
+          type="button"
+          @click="handleSendQuickTest"
+          :disabled="sendingQuickTest"
+          class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+        >
+          <Loader2 v-if="sendingQuickTest" class="w-3.5 h-3.5 animate-spin" />
+          <Send v-else class="w-3.5 h-3.5" />
+          <span>{{ sendingQuickTest ? 'Enviando...' : 'Enviar Teste' }}</span>
+        </button>
+      </div>
+    </div>
+    </div>
+
+    <!-- TAB 2 & TAB 3: GROUPS + TEMPLATES & MONTHLY SCHEDULES -->
+    <WhatsAppAgentConfigPanel
+      v-if="activeSubTab === 'groups' || activeSubTab === 'templates_schedules'"
+      :mode="activeSubTab"
+      :scope="agentScope"
+      :groups="agentGroups"
+      :templates="agentTemplates"
+      :schedules="agentSchedules"
+      :students="(studentsData?.students || []).map((s) => ({ username: s.username, name: s.name }))"
+      @update:groups="agentGroups = $event"
+      @update:templates="agentTemplates = $event"
+      @update:schedules="agentSchedules = $event"
+      @refresh="loadAgentConfig"
+    />
+
+    <!-- TAB 4: Students WhatsApp Directory Card -->
+    <div v-show="activeSubTab === 'students'" class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
       <!-- Header -->
       <div class="p-6 border-b border-border bg-bg-secondary/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3">

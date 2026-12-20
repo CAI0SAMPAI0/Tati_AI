@@ -25,8 +25,13 @@ import {
   Copy,
   ExternalLink,
   Award,
+  Video,
+  Upload,
+  Wand2,
+  Camera,
+  Square,
 } from 'lucide-vue-next';
-import { apiGet, apiPost, apiPut } from '@/api/client';
+import { apiGet, apiPost, apiPut, apiUpload } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { DEFAULT_AVATAR_URL } from '@/constants/user';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
@@ -46,6 +51,10 @@ interface Step {
   status?: 'pending' | 'doing' | 'completed';
   is_completed?: boolean;
   completed_at?: string | null;
+  intro_video_url?: string | null;
+  intro_video_script?: string | null;
+  intro_video_language?: string | null;
+  intro_video_updated_at?: string | null;
 }
 
 interface BossFight {
@@ -160,6 +169,63 @@ const newStepCategory = ref<string>('grammar');
 const newStepTitle = ref<string>('');
 const newStepDescription = ref<string>('');
 const newStepRoute = ref<string>('/activities?tab=grammar');
+const newStepIntroVideoUrl = ref<string>('');
+const newStepIntroVideoScript = ref<string>('');
+const newStepIntroVideoLanguage = ref<'mixed' | 'pt' | 'en'>('mixed');
+const newStepIntroVideoSpeed = ref<number>(1.0);
+const isSuggestingVideoScript = ref(false);
+const isGeneratingStepVideo = ref(false);
+const isUploadingManualStepVideo = ref(false);
+const manualStepVideoInputEl = ref<HTMLInputElement | null>(null);
+const heygenReady = ref(false);
+
+// Gravação direta pela câmera no modal da etapa
+const isRecordingStepVideo = ref(false);
+const stepVideoRecordSeconds = ref(0);
+const stepCameraPreviewEl = ref<HTMLVideoElement | null>(null);
+let stepCameraStream: MediaStream | null = null;
+let stepMediaRecorder: MediaRecorder | null = null;
+let stepRecordedChunks: Blob[] = [];
+let stepRecordTimer: any = null;
+
+async function loadTrailVideoStatus() {
+  try {
+    const res = await apiGet<{ heygen_ready?: boolean }>('/dashboard/trails/video/status');
+    heygenReady.value = Boolean(res?.heygen_ready);
+  } catch {
+    heygenReady.value = false;
+  }
+}
+
+function stopStepCameraTracks() {
+  if (stepRecordTimer) {
+    clearInterval(stepRecordTimer);
+    stepRecordTimer = null;
+  }
+  if (stepCameraStream) {
+    stepCameraStream.getTracks().forEach((t) => t.stop());
+    stepCameraStream = null;
+  }
+}
+
+watch(isStepModalOpen, (open) => {
+  if (!open) {
+    if (stepMediaRecorder && stepMediaRecorder.state !== 'inactive') {
+      try {
+        stepMediaRecorder.onstop = null;
+        stepMediaRecorder.stop();
+      } catch {}
+    }
+    stopStepCameraTracks();
+    isRecordingStepVideo.value = false;
+  } else {
+    loadTrailVideoStatus();
+  }
+});
+
+onUnmounted(() => {
+  stopStepCameraTracks();
+});
 
 // Catalog Autocomplete State
 const catalogSuggestions = ref<CatalogItem[]>([]);
@@ -259,6 +325,10 @@ function mergeServerTrailInPlace(incoming: LearningTrail, syncStructure = true) 
             exSt.is_completed = incSt.is_completed;
             exSt.progress = incSt.progress;
             exSt.completed_at = incSt.completed_at;
+            exSt.intro_video_url = incSt.intro_video_url ?? null;
+            exSt.intro_video_script = incSt.intro_video_script ?? null;
+            exSt.intro_video_language = incSt.intro_video_language ?? null;
+            exSt.intro_video_updated_at = incSt.intro_video_updated_at ?? null;
             nextSteps.push(exSt);
           } else {
             nextSteps.push({ ...incSt });
@@ -590,6 +660,10 @@ function openAddStepModal(phaseId: string) {
   newStepTitle.value = '';
   newStepDescription.value = '';
   newStepRoute.value = '/activities?tab=grammar';
+  newStepIntroVideoUrl.value = '';
+  newStepIntroVideoScript.value = '';
+  newStepIntroVideoLanguage.value = 'mixed';
+  newStepIntroVideoSpeed.value = 1.0;
   catalogSuggestions.value = [];
   showSuggestions.value = false;
   isStepModalOpen.value = true;
@@ -603,9 +677,168 @@ function openEditStepModal(phaseId: string, step: Step) {
   newStepTitle.value = step.title;
   newStepDescription.value = step.description || '';
   newStepRoute.value = step.route || `/activities?tab=${newStepCategory.value}`;
+  newStepIntroVideoUrl.value = step.intro_video_url || '';
+  newStepIntroVideoScript.value = step.intro_video_script || '';
+  const lang = (step.intro_video_language || 'mixed').toLowerCase();
+  newStepIntroVideoLanguage.value = lang === 'pt' || lang === 'en' ? lang : 'mixed';
+  newStepIntroVideoSpeed.value = 1.0;
   catalogSuggestions.value = [];
   showSuggestions.value = false;
   isStepModalOpen.value = true;
+}
+
+async function handleSuggestIntroScript() {
+  if (!newStepTitle.value.trim()) {
+    toast.error('Digite primeiro o título da atividade para a IA sugerir a dica.');
+    return;
+  }
+  isSuggestingVideoScript.value = true;
+  try {
+    const res = await apiPost<{ ok: boolean; script_text: string }>('/dashboard/trails/video/suggest-script', {
+      activity_title: newStepTitle.value.trim(),
+      category: newStepCategory.value,
+      level: trail.value?.level || 'A1',
+      student_name: currentStudent.value?.name || '',
+      teacher_notes: newStepDescription.value.trim(),
+      language: newStepIntroVideoLanguage.value,
+    });
+    if (res?.script_text) {
+      newStepIntroVideoScript.value = res.script_text;
+      toast.success('Roteiro sugerido! Você pode ler na hora de gravar pela câmera ou gerar no HeyGen.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Erro ao sugerir roteiro.');
+  } finally {
+    isSuggestingVideoScript.value = false;
+  }
+}
+
+async function handleGenerateIntroVideo() {
+  if (!newStepIntroVideoScript.value.trim()) {
+    toast.error('Escreva ou gere o roteiro de dica antes de gerar o vídeo no HeyGen.');
+    return;
+  }
+  if (!heygenReady.value) {
+    toast.error('Configure e ative o HeyGen em Agente → Conexões para gerar vídeos automaticamente.');
+    return;
+  }
+  isGeneratingStepVideo.value = true;
+  try {
+    const res = await apiPost<any>(
+      '/dashboard/trails/video/generate',
+      {
+        script_text: newStepIntroVideoScript.value.trim(),
+        speed: Number(newStepIntroVideoSpeed.value || 1.0),
+      },
+      { timeoutMs: 280000 }
+    );
+    if (res?.ok && res?.video_url) {
+      newStepIntroVideoUrl.value = res.video_url;
+      toast.success(
+        `Vídeo gerado no HeyGen (${res.duration_seconds || '~15'}s) e salvo no Cloudinary! Clique em Save Changes para aplicar.`
+      );
+    } else {
+      toast.error(res?.error || 'Não foi possível gerar o vídeo no HeyGen.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Falha ao gerar vídeo no HeyGen.');
+  } finally {
+    isGeneratingStepVideo.value = false;
+  }
+}
+
+async function uploadVideoBlobForStep(blob: Blob, filename: string) {
+  isUploadingManualStepVideo.value = true;
+  try {
+    const fd = new FormData();
+    fd.append('video', blob, filename);
+    const res = await apiUpload<any>('/dashboard/trails/video/upload-manual', fd, { timeoutMs: 180000 });
+    if (res?.ok && res?.video_url) {
+      newStepIntroVideoUrl.value = res.video_url;
+      toast.success('Vídeo salvo no Cloudinary! Clique em Save Changes para aplicar nesta atividade.');
+    } else {
+      toast.error(res?.error || 'Falha ao enviar vídeo.');
+    }
+  } catch (err: any) {
+    toast.error(err?.data?.detail || err?.message || 'Erro ao enviar vídeo.');
+  } finally {
+    isUploadingManualStepVideo.value = false;
+  }
+}
+
+async function startStepCameraRecording() {
+  if (isRecordingStepVideo.value) return;
+  try {
+    stepCameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 720 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: true,
+    });
+    isRecordingStepVideo.value = true;
+    stepVideoRecordSeconds.value = 0;
+    stepRecordedChunks = [];
+
+    setTimeout(() => {
+      if (stepCameraPreviewEl.value && stepCameraStream) {
+        stepCameraPreviewEl.value.srcObject = stepCameraStream;
+        stepCameraPreviewEl.value.play().catch(() => {});
+      }
+    }, 60);
+
+    const mimeTypes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+    const supportedMime = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    stepMediaRecorder = supportedMime
+      ? new MediaRecorder(stepCameraStream, { mimeType: supportedMime })
+      : new MediaRecorder(stepCameraStream);
+
+    stepMediaRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) stepRecordedChunks.push(e.data);
+    };
+    stepMediaRecorder.onstop = async () => {
+      const mime = stepMediaRecorder?.mimeType || 'video/webm';
+      const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(stepRecordedChunks, { type: mime });
+      stopStepCameraTracks();
+      isRecordingStepVideo.value = false;
+      if (blob.size < 2048) {
+        toast.error('Gravação muito curta. Tente gravar pelo menos 3 segundos.');
+        return;
+      }
+      await uploadVideoBlobForStep(blob, `taty_tip_cam.${ext}`);
+    };
+
+    stepMediaRecorder.start(250);
+    stepRecordTimer = setInterval(() => {
+      stepVideoRecordSeconds.value += 1;
+      if (stepVideoRecordSeconds.value >= 60) {
+        stopStepCameraRecording();
+      }
+    }, 1000);
+  } catch (err: any) {
+    stopStepCameraTracks();
+    isRecordingStepVideo.value = false;
+    toast.error(err?.message || 'Não foi possível acessar câmera e microfone.');
+  }
+}
+
+function stopStepCameraRecording() {
+  if (stepMediaRecorder && stepMediaRecorder.state !== 'inactive') {
+    stepMediaRecorder.stop();
+  } else {
+    stopStepCameraTracks();
+    isRecordingStepVideo.value = false;
+  }
+}
+
+async function handleUploadManualStepVideo(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  await uploadVideoBlobForStep(file, file.name);
+}
+
+function handleRemoveStepVideo() {
+  newStepIntroVideoUrl.value = '';
 }
 
 function handleSaveStep() {
@@ -652,6 +885,10 @@ function handleSaveStep() {
       existing.title = newStepTitle.value.trim();
       existing.description = newStepDescription.value.trim();
       existing.route = resolvedRoute;
+      existing.intro_video_url = newStepIntroVideoUrl.value.trim() || null;
+      existing.intro_video_script = newStepIntroVideoScript.value.trim() || null;
+      existing.intro_video_language = newStepIntroVideoUrl.value.trim() ? newStepIntroVideoLanguage.value : null;
+      existing.intro_video_updated_at = newStepIntroVideoUrl.value.trim() ? new Date().toISOString() : null;
     }
   } else {
     const newStep: Step = {
@@ -665,6 +902,10 @@ function handleSaveStep() {
       status: 'pending',
       is_completed: false,
       completed_at: null,
+      intro_video_url: newStepIntroVideoUrl.value.trim() || null,
+      intro_video_script: newStepIntroVideoScript.value.trim() || null,
+      intro_video_language: newStepIntroVideoUrl.value.trim() ? newStepIntroVideoLanguage.value : null,
+      intro_video_updated_at: newStepIntroVideoUrl.value.trim() ? new Date().toISOString() : null,
     };
     phase.steps.push(newStep);
   }
@@ -1469,6 +1710,13 @@ async function handleExecuteClone() {
                       >
                         {{ getCategoryMeta(step.category).label }}
                       </span>
+                      <span
+                        v-if="step.intro_video_url"
+                        class="px-1.5 py-0.2 rounded text-[0.6rem] font-bold uppercase tracking-wider bg-primary/15 border border-primary/30 text-primary inline-flex items-center gap-1"
+                        title="Esta atividade exibe um vídeo de dica da Teacher Taty antes de abrir"
+                      >
+                        <Video class="w-2.5 h-2.5" /> Vídeo Dica
+                      </span>
                     </div>
                     <p v-if="step.description" class="text-[0.7rem] text-text-muted truncate mt-0.5">
                       {{ step.description }}
@@ -1688,7 +1936,7 @@ async function handleExecuteClone() {
 
         <div class="flex min-h-full items-center justify-center p-4 sm:p-6 text-center">
           <div
-            class="relative w-full max-w-lg transform overflow-visible rounded-3xl bg-surface border border-border p-6 text-left shadow-2xl transition-all sm:my-8 space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            class="relative w-full max-w-xl transform overflow-visible rounded-3xl bg-surface border border-border p-6 text-left shadow-2xl transition-all sm:my-8 space-y-4 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto"
             @click.stop
           >
             <div class="flex items-center justify-between pb-3 border-b border-border">
@@ -1777,6 +2025,145 @@ async function handleExecuteClone() {
                 placeholder="e.g. Complete the exercises and practice the target vocabulary..."
                 class="w-full px-3 py-2 bg-bg-secondary border border-border rounded-xl text-xs text-text focus:outline-none focus:border-primary resize-none"
               ></textarea>
+            </div>
+
+            <!-- Teacher Taty Intro Video (Exibido ANTES do modal da atividade para o aluno) -->
+            <div class="p-3.5 rounded-2xl bg-bg-secondary/60 border border-border space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2">
+                  <Video class="w-4 h-4 text-primary" />
+                  <span class="text-xs font-extrabold text-text">Vídeo de Dica da Teacher Taty (Opcional)</span>
+                </div>
+                <select
+                  v-model="newStepIntroVideoLanguage"
+                  class="px-2.5 py-1 rounded-lg bg-surface border border-border text-[0.68rem] font-bold text-text cursor-pointer"
+                >
+                  <option value="mixed">Misturado (PT + EN)</option>
+                  <option value="pt">Português (PT)</option>
+                  <option value="en">Inglês (EN)</option>
+                </select>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-[0.7rem] font-bold text-text-muted">Roteiro / Legenda da dica (opcional — ajuda na gravação)</label>
+                  <button
+                    type="button"
+                    @click="handleSuggestIntroScript"
+                    :disabled="isSuggestingVideoScript"
+                    class="text-[0.68rem] font-bold text-primary hover:underline inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Loader2 v-if="isSuggestingVideoScript" class="w-3 h-3 animate-spin" />
+                    <Wand2 v-else class="w-3 h-3" />
+                    <span>{{ isSuggestingVideoScript ? 'Sugerindo...' : 'Sugerir roteiro com IA' }}</span>
+                  </button>
+                </div>
+                <textarea
+                  v-model="newStepIntroVideoScript"
+                  rows="3"
+                  placeholder="Ex.: Oi! Antes de começar Present Simple, lembra de colocar o 'S' no verbo quando falar de he, she ou it. You've got this!"
+                  class="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs text-text focus:outline-none focus:border-primary resize-none"
+                ></textarea>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <!-- Gravar pela câmera (sempre disponível!) -->
+                <button
+                  v-if="!isRecordingStepVideo"
+                  type="button"
+                  @click="startStepCameraRecording"
+                  :disabled="isUploadingManualStepVideo || isGeneratingStepVideo"
+                  class="px-3.5 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-all inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Camera class="w-3.5 h-3.5" />
+                  <span>Gravar pela Câmera</span>
+                </button>
+
+                <button
+                  v-else
+                  type="button"
+                  @click="stopStepCameraRecording"
+                  class="px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 text-white hover:bg-red-700 transition-all inline-flex items-center gap-1.5 animate-pulse cursor-pointer"
+                >
+                  <Square class="w-3.5 h-3.5" />
+                  <span>Parar e Salvar ({{ stepVideoRecordSeconds }}s / 60s)</span>
+                </button>
+
+                <!-- Subir vídeo do dispositivo -->
+                <input
+                  ref="manualStepVideoInputEl"
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                  class="hidden"
+                  @change="handleUploadManualStepVideo"
+                />
+                <button
+                  type="button"
+                  @click="manualStepVideoInputEl?.click()"
+                  :disabled="isUploadingManualStepVideo || isRecordingStepVideo || isGeneratingStepVideo"
+                  class="px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Loader2 v-if="isUploadingManualStepVideo" class="w-3.5 h-3.5 animate-spin text-primary" />
+                  <Upload v-else class="w-3.5 h-3.5 text-primary" />
+                  <span>{{ isUploadingManualStepVideo ? 'Enviando...' : 'Subir vídeo' }}</span>
+                </button>
+
+                <!-- Botão HeyGen (só aparece quando configurado e ativado em Agente -> Conexões) -->
+                <button
+                  v-if="heygenReady"
+                  type="button"
+                  @click="handleGenerateIntroVideo"
+                  :disabled="isGeneratingStepVideo || isUploadingManualStepVideo || isRecordingStepVideo"
+                  class="px-3.5 py-2 rounded-xl text-xs font-bold bg-fuchsia-600 text-white hover:bg-fuchsia-700 transition-all inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Loader2 v-if="isGeneratingStepVideo" class="w-3.5 h-3.5 animate-spin" />
+                  <Sparkles v-else class="w-3.5 h-3.5" />
+                  <span>{{ isGeneratingStepVideo ? 'Gerando no HeyGen...' : 'Gerar via HeyGen' }}</span>
+                </button>
+
+                <button
+                  v-if="newStepIntroVideoUrl && !isRecordingStepVideo"
+                  type="button"
+                  @click="handleRemoveStepVideo"
+                  class="ml-auto px-2.5 py-1.5 rounded-lg text-[0.68rem] font-bold text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                >
+                  Remover vídeo
+                </button>
+              </div>
+
+              <p v-if="!heygenReady" class="text-[0.65rem] text-text-muted">
+                Gravação manual ativa (salva no Cloudinary). Se quiser gerar vídeos com avatar automaticamente no futuro, configure o <strong>HeyGen</strong> em <strong>Agente → Conexões</strong>.
+              </p>
+
+              <!-- Preview ao vivo da câmera durante gravação -->
+              <div v-if="isRecordingStepVideo" class="relative rounded-xl overflow-hidden bg-black border border-red-500/50">
+                <video
+                  ref="stepCameraPreviewEl"
+                  muted
+                  autoplay
+                  playsinline
+                  class="w-full max-h-56 object-cover mx-auto"
+                ></video>
+                <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-red-600 text-white text-[0.62rem] font-black uppercase">
+                  REC · {{ stepVideoRecordSeconds }}s
+                </span>
+              </div>
+
+              <!-- Preview do vídeo salvo -->
+              <div v-else-if="newStepIntroVideoUrl" class="space-y-1.5 pt-1">
+                <div class="rounded-xl overflow-hidden bg-black border border-border">
+                  <video
+                    :key="newStepIntroVideoUrl"
+                    :src="newStepIntroVideoUrl"
+                    controls
+                    playsinline
+                    class="w-full max-h-48 object-contain mx-auto"
+                  ></video>
+                </div>
+                <p class="text-[0.65rem] text-emerald-500 font-semibold">
+                  Vídeo pronto e hospedado! Ao salvar esta etapa, ele abrirá automaticamente antes da atividade do aluno.
+                </p>
+              </div>
             </div>
 
             <!-- Modal Actions -->

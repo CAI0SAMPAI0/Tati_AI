@@ -28,6 +28,7 @@ import {
   Dumbbell,
   Package,
   Crown,
+  Video,
 } from 'lucide-vue-next';
 import { apiGet, apiPost } from '@/api/client';
 import { useAuth } from '@/composables/useAuth';
@@ -65,6 +66,10 @@ interface TrailStep {
   status?: 'pending' | 'doing' | 'completed';
   is_completed?: boolean;
   completed_at?: string | null;
+  intro_video_url?: string | null;
+  intro_video_script?: string | null;
+  intro_video_language?: string | null;
+  intro_video_updated_at?: string | null;
 }
 
 interface BossFight {
@@ -615,13 +620,42 @@ async function loadGoals(silent = false) {
   }
 }
 
+// Vídeo de dica da Teacher Taty exibido antes do modal da atividade
+const pendingIntroVideo = ref<{ phase: TrailPhase; step: TrailStep; index: number } | null>(null);
+const introVideoEnded = ref(false);
+const showIntroVideoScript = ref(false);
+
 // Clique em uma etapa de atividade da trilha
 function handleNodeClick(item: TrailNodeItem) {
   if (item.phase.status === 'locked' || (!item.isUnlocked && !item.isCompleted)) {
     toast.error(`Phase ${item.phase.number} is locked. Complete Phase ${item.phase.number - 1} and pass its Exam to unlock!`);
     return;
   }
+  const introUrl = String(item.step?.intro_video_url || '').trim();
+  if (introUrl && item.step) {
+    introVideoEnded.value = false;
+    showIntroVideoScript.value = false;
+    pendingIntroVideo.value = { phase: item.phase, step: item.step, index: item.stepIndex ?? 0 };
+    return;
+  }
   selectedNode.value = { type: 'step', phase: item.phase, step: item.step, index: item.stepIndex };
+}
+
+function proceedFromIntroVideo() {
+  if (!pendingIntroVideo.value) return;
+  const { phase, step, index } = pendingIntroVideo.value;
+  pendingIntroVideo.value = null;
+  introVideoEnded.value = false;
+  selectedNode.value = { type: 'step', phase, step, index };
+}
+
+function replayIntroVideoFromModal() {
+  if (!selectedNode.value || selectedNode.value.type !== 'step' || !selectedNode.value.step) return;
+  const { phase, step, index } = selectedNode.value;
+  selectedNode.value = null;
+  introVideoEnded.value = false;
+  showIntroVideoScript.value = false;
+  pendingIntroVideo.value = { phase, step, index: index ?? 0 };
 }
 
 // Clique no exame da fase
@@ -1464,6 +1498,99 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- Modal de Vídeo de Dicas da Teacher Taty (exibido ANTES do modal da atividade) -->
+    <Teleport to="body">
+      <div v-if="pendingIntroVideo" class="fixed inset-0 z-[100000] overflow-y-auto" role="dialog" aria-modal="true">
+        <div
+          class="fixed inset-0 bg-black/80 backdrop-blur-md transition-opacity"
+          @click="pendingIntroVideo = null"
+        ></div>
+
+        <div class="flex min-h-full items-center justify-center p-4 sm:p-6">
+          <div
+            class="relative w-full max-w-lg rounded-3xl bg-surface border border-border p-5 sm:p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            @click.stop
+          >
+            <!-- Cabeçalho -->
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-2xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+                  <Video class="w-5 h-5" />
+                </div>
+                <div class="min-w-0 text-left">
+                  <span class="inline-flex items-center gap-1 text-[0.65rem] font-black uppercase tracking-wider text-primary">
+                    <Sparkles class="w-3 h-3" /> Dica da Teacher Taty
+                  </span>
+                  <h3 class="text-sm sm:text-base font-black text-text truncate">
+                    {{ pendingIntroVideo.step.title }}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="pendingIntroVideo = null"
+                class="p-1.5 rounded-xl text-text-muted hover:text-text hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
+                title="Fechar"
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
+
+            <!-- Player de Vídeo -->
+            <div class="relative rounded-2xl overflow-hidden bg-black border border-border/60 shadow-inner">
+              <video
+                :key="pendingIntroVideo.step.intro_video_url || pendingIntroVideo.step.id"
+                :src="pendingIntroVideo.step.intro_video_url || ''"
+                controls
+                autoplay
+                playsinline
+                preload="auto"
+                class="w-full max-h-[58vh] object-contain mx-auto"
+                @ended="introVideoEnded = true"
+              ></video>
+            </div>
+
+            <!-- Legenda / Roteiro opcional -->
+            <div v-if="pendingIntroVideo.step.intro_video_script" class="text-left">
+              <button
+                type="button"
+                @click="showIntroVideoScript = !showIntroVideoScript"
+                class="text-[0.7rem] font-bold text-primary hover:underline cursor-pointer"
+              >
+                {{ showIntroVideoScript ? 'Ocultar transcrição da dica' : 'Ler transcrição da dica' }}
+              </button>
+              <p
+                v-if="showIntroVideoScript"
+                class="mt-1.5 p-3 rounded-xl bg-bg-secondary border border-border text-xs text-text-muted leading-relaxed"
+              >
+                {{ pendingIntroVideo.step.intro_video_script }}
+              </p>
+            </div>
+
+            <!-- Botão para seguir para o modal da atividade -->
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                @click="pendingIntroVideo = null"
+                class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-text-muted hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                @click="proceedFromIntroVideo"
+                class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider text-white transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                :class="introVideoEnded ? 'bg-emerald-500 hover:bg-emerald-600 animate-pulse' : 'bg-primary hover:bg-primary-hover'"
+              >
+                <span>{{ introVideoEnded ? 'Começar Atividade Agora' : 'Ir para a Atividade' }}</span>
+                <ChevronRight class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <!-- Diálogo de detalhes da atividade -->
     <Teleport to="body">
       <div v-if="selectedNode" class="fixed inset-0 z-[99999] overflow-y-auto" role="dialog" aria-modal="true">
@@ -1515,6 +1642,16 @@ onUnmounted(() => {
 
               <!-- Ações da atividade: abrir link direto ou marcar como concluído -->
               <div class="space-y-2 pt-1">
+                <button
+                  v-if="selectedStep.intro_video_url"
+                  type="button"
+                  @click="replayIntroVideoFromModal"
+                  class="w-full py-2 px-4 rounded-xl text-xs font-bold transition-all border border-primary/30 text-primary bg-primary/5 hover:bg-primary/15 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Video class="w-4 h-4" />
+                  Watch Teacher Taty's Tips Again
+                </button>
+
                 <button
                   type="button"
                   @click="handleStartActivity(selectedStep, selectedPhase)"

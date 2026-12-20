@@ -216,10 +216,7 @@ function formatRunDate(iso?: string | null) {
               <MessageCircle class="w-4.5 h-4.5" />
             </div>
             <div>
-              <h2 class="text-base font-display font-bold text-text">Pop-up flutuante (exclusivo Staff)</h2>
-              <p class="text-xs text-text-muted">
-                Visível apenas para a Taty e o programador — nunca aparece para alunos.
-              </p>
+              <h2 class="text-base font-display font-bold text-text">Pop-up flutuante</h2>
             </div>
           </div>
 

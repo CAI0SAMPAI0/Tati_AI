@@ -388,7 +388,11 @@ CELERY_BEAT_SCHEDULE = {
     },
     "check-waha-health-every-30-mins": {
         "task": "apps.notifications.tasks.check_waha_health_task",
-        "schedule": 1800.0,  # A cada 30 min verifica WAHA, tenta auto-restart e notifica a Tatiana no sistema se cair
+        "schedule": 1800.0,  # A cada 30 min verifica Evolution/WAHA, tenta auto-restart e notifica a Tatiana no sistema se cair
+    },
+    "run-whatsapp-monthly-schedules-every-15-mins": {
+        "task": "apps.notifications.tasks.run_whatsapp_monthly_schedules_task",
+        "schedule": 900.0,  # A cada 15 min verifica agendamentos mensais de WhatsApp (com regra de dia útil)
     },
 }
 

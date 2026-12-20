@@ -54,11 +54,33 @@ class WahaWhatsAppService:
         sender_user: Optional[Any] = None,
         recipient_user: Optional[Any] = None,
         session: Optional[str] = None,
+        media_base64: str = "",
+        media_url: str = "",
+        media_mimetype: str = "image/png",
+        media_filename: str = "atividade.png",
     ) -> bool:
         """
-        Envia mensagem via WhatsApp usando o cliente HTTP base do WAHA (WahaHttpClient).
-        Utiliza a sessão ativa da Teacher Tatiana ('professor') para notificações e comunicações com alunos.
+        Envia mensagem (texto ou imagem+legenda) via WhatsApp usando Evolution API v2 (prioritário)
+        ou fallback WAHA. Suporta números individuais e grupos (`@g.us`).
         """
+        from .evolution_client import EvolutionClient
+
+        if EvolutionClient.is_configured():
+            target_instance = session or os.getenv("EVOLUTION_DEFAULT_INSTANCE") or os.getenv("WAHA_SESSION", "professor")
+            if media_base64 or media_url:
+                ok, _ = EvolutionClient.send_media(
+                    target_instance,
+                    phone_number,
+                    media_base64=media_base64,
+                    media_url=media_url,
+                    caption=message,
+                    mimetype=media_mimetype,
+                    filename=media_filename,
+                )
+                return ok
+            ok, _ = EvolutionClient.send_text(target_instance, phone_number, message)
+            return ok
+
         api_url = WahaHttpClient.get_api_url(default="")
         if not api_url:
             logger.warning(

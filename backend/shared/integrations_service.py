@@ -23,6 +23,7 @@ SECRET_FIELDS = (
     "telegram_bot_token",
     "instinct_api_key",
     "google_calendar_ical_url",
+    "heygen_api_key",
 )
 
 VALID_MCP_TRANSPORTS = ("http", "sse", "stdio")
@@ -1243,6 +1244,7 @@ class StaffIntegrationsService:
         notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
         hermes_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
         gcal_cfg = store.get("google_calendar") if isinstance(store.get("google_calendar"), dict) else {}
+        heygen_cfg = store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
 
         masked_secrets: Dict[str, Dict[str, Any]] = {}
         for field in SECRET_FIELDS:
@@ -1330,6 +1332,15 @@ class StaffIntegrationsService:
                 "last_tested_at": gcal_cfg.get("last_tested_at"),
                 "last_upcoming_count": int(gcal_cfg.get("last_upcoming_count") or 0),
             },
+            "heygen": {
+                "enabled": bool(heygen_cfg.get("enabled", False)),
+                "avatar_id": str(heygen_cfg.get("avatar_id") or "").strip(),
+                "voice_id": str(heygen_cfg.get("voice_id") or "").strip(),
+                "api_key_configured": masked_secrets["heygen_api_key"]["configured"],
+                "api_key_masked": masked_secrets["heygen_api_key"]["masked"],
+                "last_tested_at": heygen_cfg.get("last_tested_at"),
+                "last_test_status": heygen_cfg.get("last_test_status"),
+            },
             "providers_catalog": HERMES_PROVIDERS_CATALOG,
             "secrets": masked_secrets,
             "hermes_chat_history": cls.get_hermes_chat_history(user),
@@ -1352,6 +1363,7 @@ class StaffIntegrationsService:
         notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
         hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
         gcal_cfg = dict(store.get("google_calendar") or {}) if isinstance(store.get("google_calendar"), dict) else {}
+        heygen_cfg = dict(store.get("heygen") or {}) if isinstance(store.get("heygen"), dict) else {}
 
         # 1. Update secrets safely
         clear_keys = set(payload.get("clear_secrets") or [])
@@ -1360,6 +1372,7 @@ class StaffIntegrationsService:
         notion_in = payload.get("notion") if isinstance(payload.get("notion"), dict) else {}
         hermes_in = payload.get("hermes") if isinstance(payload.get("hermes"), dict) else {}
         gcal_in = payload.get("google_calendar") if isinstance(payload.get("google_calendar"), dict) else {}
+        heygen_in = payload.get("heygen") if isinstance(payload.get("heygen"), dict) else {}
 
         if "api_key" in notion_in and notion_in.get("api_key") is not None:
             incoming_secrets["notion_api_key"] = notion_in.get("api_key")
@@ -1371,6 +1384,8 @@ class StaffIntegrationsService:
             incoming_secrets["instinct_api_key"] = hermes_in["instinct"].get("api_key")
         if "ical_url" in gcal_in and gcal_in.get("ical_url") is not None:
             incoming_secrets["google_calendar_ical_url"] = gcal_in.get("ical_url")
+        if "api_key" in heygen_in and heygen_in.get("api_key") is not None:
+            incoming_secrets["heygen_api_key"] = heygen_in.get("api_key")
 
         for field in SECRET_FIELDS:
             if field in clear_keys:
@@ -1497,11 +1512,20 @@ class StaffIntegrationsService:
                 except (TypeError, ValueError):
                     gcal_cfg["pre_class_briefing_minutes"] = 15
 
+        if heygen_in:
+            if "enabled" in heygen_in:
+                heygen_cfg["enabled"] = bool(heygen_in.get("enabled"))
+            if "avatar_id" in heygen_in:
+                heygen_cfg["avatar_id"] = str(heygen_in.get("avatar_id") or "").strip()[:180]
+            if "voice_id" in heygen_in:
+                heygen_cfg["voice_id"] = str(heygen_in.get("voice_id") or "").strip()[:180]
+
         now_iso = datetime.now(timezone.utc).isoformat()
         store["secrets"] = secrets_map
         store["notion"] = notion_cfg
         store["hermes"] = hermes_cfg
         store["google_calendar"] = gcal_cfg
+        store["heygen"] = heygen_cfg
         # Clean up removed legacy keys if present
         store.pop("other", None)
         store["updated_at"] = now_iso
@@ -1743,3 +1767,79 @@ class StaffIntegrationsService:
         res = GoogleCalendarIcsService.fetch_upcoming_classes(url, days_ahead=days_ahead)
         res["configured"] = True
         return res
+
+    @classmethod
+    def get_heygen_runtime_config(cls, user) -> Dict[str, Any]:
+        """Retorna a configuração descriptografada do HeyGen do usuário staff (ou vazio se não configurado)."""
+        if user is None:
+            return {"enabled": False, "api_key": "", "avatar_id": "", "voice_id": ""}
+        store = cls._get_raw_store(user)
+        heygen_cfg = store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
+        api_key = cls.get_decrypted_secret(user, "heygen_api_key")
+        return {
+            "enabled": bool(heygen_cfg.get("enabled", False)),
+            "api_key": api_key,
+            "avatar_id": str(heygen_cfg.get("avatar_id") or "").strip(),
+            "voice_id": str(heygen_cfg.get("voice_id") or "").strip(),
+        }
+
+    @classmethod
+    def test_heygen_connection(
+        cls,
+        user,
+        *,
+        override_api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Valida a API Key do HeyGen consultando /v2/avatars (sem gerar vídeo nem gastar créditos)."""
+        key = (override_api_key or "").strip()
+        if not key or "••••" in key:
+            key = cls.get_decrypted_secret(user, "heygen_api_key")
+        if not key:
+            return {
+                "ok": False,
+                "error": "Informe a API Key do HeyGen antes de testar a conexão.",
+                "avatars_count": 0,
+            }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                res = client.get(
+                    "https://api.heygen.com/v2/avatars",
+                    headers={"X-Api-Key": key, "Accept": "application/json"},
+                )
+            if res.status_code != 200:
+                return {
+                    "ok": False,
+                    "error": f"HeyGen recusou a chave (HTTP {res.status_code}). Verifique sua API Key.",
+                    "avatars_count": 0,
+                }
+            data = (res.json() or {}).get("data") or {}
+            avatars = data.get("avatars") or []
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                store = cls._get_raw_store(user)
+                heygen_cfg = dict(store.get("heygen") or {}) if isinstance(store.get("heygen"), dict) else {}
+                heygen_cfg["last_tested_at"] = now_iso
+                heygen_cfg["last_test_status"] = f"ok ({len(avatars)} avatares)"
+                store["heygen"] = heygen_cfg
+                cls._save_raw_store(user, store)
+            except Exception:
+                pass
+            return {
+                "ok": True,
+                "avatars_count": len(avatars),
+                "sample_avatars": [
+                    {
+                        "avatar_id": str(a.get("avatar_id") or ""),
+                        "avatar_name": str(a.get("avatar_name") or a.get("avatar_id") or ""),
+                    }
+                    for a in avatars[:12]
+                    if isinstance(a, dict)
+                ],
+                "message": f"Conexão HeyGen validada! {len(avatars)} avatar(es) disponível(is).",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"Não foi possível conectar na API do HeyGen: {str(exc)[:180]}",
+                "avatars_count": 0,
+            }

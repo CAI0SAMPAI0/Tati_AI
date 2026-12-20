@@ -14,6 +14,9 @@ import {
   CheckCircle2,
   AlertCircle,
   SlidersHorizontal,
+  Paperclip,
+  FileText,
+  RotateCcw,
 } from 'lucide-vue-next';
 import TatyAgentOrb from './TatyAgentOrb.vue';
 import TatiLogo from '@/components/ui/TatiLogo.vue';
@@ -47,6 +50,63 @@ const {
 const inputText = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const scrollContainerRef = ref<HTMLElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const attachedFileDataUrl = ref<string>('');
+const attachedFileName = ref<string>('');
+const attachedFileMime = ref<string>('');
+const attachedFileSizeLabel = ref<string>('');
+const attachedIsImage = ref<boolean>(false);
+
+function clearAttachedFile() {
+  attachedFileDataUrl.value = '';
+  attachedFileName.value = '';
+  attachedFileMime.value = '';
+  attachedFileSizeLabel.value = '';
+  attachedIsImage.value = false;
+  if (fileInputRef.value) fileInputRef.value.value = '';
+}
+
+function formatBytesLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function readAttachedFile(file: File) {
+  if (file.size > 15 * 1024 * 1024) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (typeof reader.result === 'string') {
+      attachedFileDataUrl.value = reader.result;
+      attachedFileName.value = file.name || 'anexo';
+      attachedFileMime.value = file.type || '';
+      attachedFileSizeLabel.value = formatBytesLabel(file.size);
+      attachedIsImage.value = file.type.startsWith('image/');
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function handleFilePick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) readAttachedFile(file);
+}
+
+function handlePaste(e: ClipboardEvent) {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item && item.kind === 'file') {
+      const file = item.getAsFile();
+      if (file) {
+        e.preventDefault();
+        readAttachedFile(file);
+        return;
+      }
+    }
+  }
+}
 
 const STARTER_PROMPTS = [
   {
@@ -91,13 +151,52 @@ async function scrollToBottom() {
 
 async function handleSend(overrideText?: string) {
   const txt = (overrideText ?? inputText.value).trim();
-  if (!txt || isSubmitting.value) return;
+  if ((!txt && !attachedFileDataUrl.value) || isSubmitting.value) return;
+  const attachment = attachedFileDataUrl.value
+    ? {
+        file_base64: attachedFileDataUrl.value,
+        file_filename: attachedFileName.value || 'anexo',
+        file_mimetype: attachedFileMime.value || '',
+        is_image: attachedIsImage.value,
+      }
+    : null;
   if (!overrideText) {
     inputText.value = '';
+    clearAttachedFile();
     nextTick(autoResizeTextarea);
   }
-  await sendInBackground(txt);
+  await sendInBackground(txt, attachment);
   scrollToBottom();
+}
+
+function sanitizeVisibleAssistantMessage(raw: string): string {
+  const cleaned = (raw || '')
+    .replace(/\[TATI_ACTION\][\s\S]*?\[\/TATI_ACTION\]/gi, '')
+    .trim();
+  return cleaned || 'Ação concluída com sucesso!';
+}
+
+function sanitizeVisibleUserMessage(raw: string): string {
+  return (raw || '')
+    .replace(/\n*\[\s*(?:Arquivo anexado pelo usuário|Imagem anexada pelo usuário):[\s\S]*?\]\s*/gi, '')
+    .trim();
+}
+
+async function handleRetryForError(msgIndex: number) {
+  if (isSubmitting.value) return;
+  for (let i = msgIndex - 1; i >= 0; i--) {
+    const prev = messages.value[i];
+    if (prev && prev.role === 'user' && prev.content) {
+      const cleanRetry = sanitizeVisibleUserMessage(prev.content)
+        .replace(/^(?:📎|🖼️)\s*\[[^\]]+\]\s*/, '')
+        .trim();
+      if (cleanRetry) {
+        await sendInBackground(cleanRetry);
+        scrollToBottom();
+      }
+      return;
+    }
+  }
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -269,7 +368,7 @@ onMounted(() => {
           <!-- Active Chat Transcript -->
           <div v-else class="p-4 space-y-3">
             <div
-              v-for="msg in messages"
+              v-for="(msg, mIdx) in messages"
               :key="msg.id"
               class="flex flex-col"
               :class="msg.role === 'user' ? 'items-end' : 'items-start'"
@@ -288,12 +387,28 @@ onMounted(() => {
                   <AlertCircle class="w-3.5 h-3.5" />
                   Aviso
                 </div>
-                <template v-if="msg.role === 'user'">{{ msg.content }}</template>
+                <template v-if="msg.role === 'user'">{{ sanitizeVisibleUserMessage(msg.content) }}</template>
                 <div
                   v-else
                   class="agent-md-content [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-                  v-html="renderAgentMarkdown(msg.content)"
+                  v-html="renderAgentMarkdown(sanitizeVisibleAssistantMessage(msg.content))"
                 />
+
+                <!-- Retry Button on Error -->
+                <div
+                  v-if="msg.role === 'assistant' && msg.status === 'error'"
+                  class="mt-2.5 pt-2 border-t border-rose-300/60 dark:border-rose-800/60 flex items-center"
+                >
+                  <button
+                    type="button"
+                    @click="handleRetryForError(mIdx)"
+                    :disabled="isSubmitting || runningJobsCount > 0"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[0.72rem] font-bold bg-surface border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <RotateCcw class="w-3 h-3" />
+                    <span>Tentar novamente</span>
+                  </button>
+                </div>
 
                 <!-- Action Verification Links -->
                 <div v-if="msg.actions && msg.actions.length > 0" class="mt-2.5 pt-2 border-t border-border/60 flex flex-wrap gap-1.5">
@@ -332,26 +447,77 @@ onMounted(() => {
 
         <!-- Stacked Composer Footer (Hostinger Style) -->
         <footer class="shrink-0 p-3 border-t border-border/70 bg-surface space-y-1.5">
-          <div class="rounded-2xl border border-border bg-input focus-within:border-primary transition-colors px-3 py-2 flex items-end gap-2">
+          <!-- Attached File / Photo Preview (Foto, PDF, Word, Excel, Áudio) -->
+          <div
+            v-if="attachedFileDataUrl"
+            class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-bg-secondary border border-primary/40"
+          >
+            <img
+              v-if="attachedIsImage"
+              :src="attachedFileDataUrl"
+              alt="Imagem anexada"
+              class="w-10 h-10 rounded-lg object-cover border border-border shrink-0"
+            />
+            <div
+              v-else
+              class="w-10 h-10 rounded-lg bg-primary/15 text-primary border border-primary/30 flex items-center justify-center shrink-0"
+            >
+              <FileText class="w-5 h-5" />
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="text-[0.72rem] font-semibold text-text truncate">{{ attachedFileName || 'anexo' }}</div>
+              <div class="text-[0.66rem] text-emerald-500">
+                {{ attachedIsImage ? 'Foto/print' : 'Arquivo' }} pronto para envio ({{ attachedFileSizeLabel }})
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="clearAttachedFile"
+              class="p-1 rounded-lg hover:bg-surface text-text-muted hover:text-text cursor-pointer"
+              title="Remover anexo"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.mp3,.ogg,.wav,.m4a"
+            class="hidden"
+            @change="handleFilePick"
+          />
+
+          <div class="rounded-2xl border border-border bg-input focus-within:border-primary transition-colors px-2.5 py-2 flex items-end gap-1.5">
+            <button
+              type="button"
+              @click="fileInputRef?.click()"
+              title="Anexar foto, PDF, Word, planilha ou áudio (ou cole print com Ctrl+V)"
+              aria-label="Anexar arquivo"
+              class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-text-muted hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+            >
+              <Paperclip class="w-4 h-4" />
+            </button>
             <textarea
               ref="textareaRef"
               v-model="inputText"
               rows="1"
               maxlength="10000"
-              placeholder="Peça algo para o Taty's Agent..."
+              placeholder="Peça algo, anexe foto/PDF/Word ou cole print (Ctrl+V)..."
               aria-label="Enviar mensagem para Taty's Agent"
               @input="autoResizeTextarea"
               @keydown="handleKeydown"
+              @paste="handlePaste"
               class="flex-1 resize-none bg-transparent text-[0.82rem] text-text placeholder:text-text-muted focus:outline-none max-h-[132px] py-1 leading-snug"
             />
             <button
               type="button"
               @click="handleSend()"
-              :disabled="!inputText.trim() || isSubmitting"
+              :disabled="(!inputText.trim() && !attachedFileDataUrl) || isSubmitting"
               aria-label="Enviar"
               class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               :class="
-                inputText.trim() && !isSubmitting
+                (inputText.trim() || attachedFileDataUrl) && !isSubmitting
                   ? 'bg-primary text-white hover:bg-primary-hover shadow-sm'
                   : 'bg-bg-secondary text-text-muted'
               "
@@ -361,7 +527,7 @@ onMounted(() => {
             </button>
           </div>
           <p class="text-[0.66rem] text-text-muted text-center">
-            Histórico salvo automaticamente · continua rodando em segundo plano mesmo se você sair.
+            Anexe foto, PDF, Word ou cole prints (Ctrl+V) para o agente enviar no WhatsApp.
           </p>
         </footer>
       </section>
