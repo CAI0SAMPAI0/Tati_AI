@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
 import {
   Target,
   HeartHandshake,
@@ -140,7 +141,9 @@ function formatRunDate(iso?: string | null) {
             </div>
             <div>
               <h2 class="text-base font-display font-bold text-text">Identidade e objetivo</h2>
-              <p class="text-xs text-text-muted">Atende todos os alunos da escola e atua 24h como copiloto da Taty.</p>
+              <HelpDrawer title="Identidade e objetivo">
+                <p>Atende todos os alunos da escola e atua 24h como copiloto da Taty.</p>
+              </HelpDrawer>
             </div>
           </div>
           <button
@@ -264,7 +267,9 @@ function formatRunDate(iso?: string | null) {
           </div>
           <div>
             <h2 class="text-base font-display font-bold text-text">Personalidade e tom de voz</h2>
-            <p class="text-xs text-text-muted">Como o Taty's Agent fala com você e com os alunos.</p>
+            <HelpDrawer title="Personalidade e tom de voz">
+              <p>Como o Taty's Agent fala com você e com os alunos.</p>
+            </HelpDrawer>
           </div>
         </div>
 
@@ -342,7 +347,9 @@ function formatRunDate(iso?: string | null) {
           </div>
           <div>
             <h2 class="text-base font-display font-bold text-text">Ritmo de Exams e relatório</h2>
-            <p class="text-xs text-text-muted">Frequência das avaliações e gatilho para alertas de inatividade.</p>
+            <HelpDrawer title="Ritmo de Exams e relatório">
+              <p>Frequência das avaliações e gatilho para alertas de inatividade.</p>
+            </HelpDrawer>
           </div>
         </div>
 

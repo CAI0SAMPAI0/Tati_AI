@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue';
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -289,8 +290,10 @@ defineExpose({ reload: () => loadApprovals(true) });
     </div>
 
     <!-- Loading -->
-    <div v-if="isLoading" class="py-12 flex justify-center">
-      <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
+    <div v-if="isLoading" class="space-y-3" aria-busy="true">
+      <SkeletonBlock class="h-6 w-1/3" />
+      <SkeletonBlock class="h-24 w-full" />
+      <SkeletonBlock class="h-24 w-full" />
     </div>
 
     <!-- Empty -->

@@ -64,7 +64,7 @@ DEFAULT_WHATSAPP_TEMPLATES: List[Dict[str, Any]] = [
         "category": "activity",
         "attach_activity_card": True,
         "body_template": (
-            "Oi pessoal! 💜\n"
+            "Hi, guys!\n"
             "A atividade desta semana já está liberada na plataforma:\n"
             "🎯 *{atividade}* ({nivel})\n\n"
             "Acesse pelo app e marque como concluída assim que terminar:\n"

@@ -62,7 +62,6 @@ const allNavItems: Array<{ id: DashSection; icon: any; label: string; programmer
   { id: 'exams', icon: ExamIcon, label: 'Exams' },
   { id: 'learning_trails', icon: Compass, label: 'Learning Trails' },
   { id: 'premium', icon: Zap, label: "Taty's Materials" },
-  { id: 'feedbacks', icon: MessageSquare, label: 'Feedbacks' },
   { id: 'whatsapp', icon: WhatsAppIcon, label: 'WhatsApp Config' },
   { id: 'agent', icon: Bot, label: "Taty's Agent" },
 ];
@@ -162,4 +161,3 @@ function handleSelectSection(id: DashSection) {
     </aside>
   </div>
 </template>
-

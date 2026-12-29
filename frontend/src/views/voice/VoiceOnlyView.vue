@@ -158,7 +158,7 @@ function toggleSession() {
 </script>
 
 <template>
-  <div class="fixed inset-0 bg-[#0e0c1a] text-white flex flex-col items-center justify-between p-8 z-[100] safe-area-inset select-none font-sans tati-page-enter">
+  <div class="fixed inset-0 bg-[#131114] text-white flex flex-col items-center justify-between p-8 z-[100] safe-area-inset select-none font-sans tati-page-enter">
     <audio ref="audioEl" playsinline @ended="state = 'idle'" />
 
     <!-- Header -->
@@ -200,7 +200,7 @@ function toggleSession() {
         />
         <div
           v-if="state === 'listening' || state === 'processing'"
-          class="absolute inset-[-20px] rounded-full bg-purple-500/30 animate-pulse pointer-events-none"
+          class="absolute inset-[-20px] rounded-full bg-primary/30 animate-pulse pointer-events-none"
         />
 
         <button

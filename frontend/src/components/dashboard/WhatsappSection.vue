@@ -25,6 +25,9 @@ import { apiGet, apiPost, apiPut, apiFetch } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activityCache';
 import WhatsAppIcon from '../icons/WhatsAppIcon.vue';
+import SkeletonBlock from '../ui/SkeletonBlock.vue';
+import LoadingButton from '../ui/LoadingButton.vue';
+import HelpDrawer from '../ui/HelpDrawer.vue';
 import WhatsAppAgentConfigPanel, {
   type WhatsAppScopeInfo,
   type WhatsAppGroupItem,
@@ -90,9 +93,9 @@ const agentGroups = ref<WhatsAppGroupItem[]>([]);
 const agentTemplates = ref<WhatsAppTemplateItem[]>([]);
 const agentSchedules = ref<WhatsAppScheduleItem[]>([]);
 
-// Quick direct test sender (Sandbox Programador: 24 99913-9693 / caio.sampaio / grupo permitido)
+// Quick direct test sender 
 const quickTestPhone = ref('24 99913-9693');
-const quickTestMessage = ref('🎯 Oi! Nova atividade liberada no app: *Character Adjectives*! Acesse e complete hoje. 💜');
+const quickTestMessage = ref("Hi! It's a new activity: *BASED*! Access and do now!");
 const quickTestWithCard = ref(true);
 const quickTestActivityTitle = ref('Character Adjectives');
 const quickTestFileInput = ref<HTMLInputElement | null>(null);
@@ -135,6 +138,7 @@ const loadingQr = ref(false);
 const qrError = ref<string | null>(null);
 const isStartingOrStopping = ref(false);
 const isRefetching = ref(false);
+const sessionsLoaded = ref(false);
 
 // Students state
 const studentsData = ref<WhatsAppStudentsResponse | null>(null);
@@ -169,6 +173,7 @@ async function loadSessions(silent = false) {
     console.error('Error fetching WAHA sessions:', err);
   } finally {
     isRefetching.value = false;
+    sessionsLoaded.value = true;
   }
 }
 
@@ -432,7 +437,7 @@ onUnmounted(() => {
           :class="activeSubTab === 'connection' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
         >
           <WhatsAppIcon class="w-3.5 h-3.5" />
-          <span>Conexão ({{ agentScope?.provider === 'evolution' ? 'Evolution API' : 'WhatsApp' }})</span>
+          <span>Conexão</span>
         </button>
 
         <button
@@ -442,7 +447,7 @@ onUnmounted(() => {
           :class="activeSubTab === 'groups' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
         >
           <Users class="w-3.5 h-3.5" />
-          <span>Grupos do Agente ({{ agentGroups.filter((g) => g.is_allowed).length }})</span>
+          <span>Grupos</span>
         </button>
 
         <button
@@ -452,7 +457,7 @@ onUnmounted(() => {
           :class="activeSubTab === 'templates_schedules' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
         >
           <CalendarClock class="w-3.5 h-3.5" />
-          <span>Formatos &amp; Mensais ({{ agentSchedules.length }})</span>
+          <span>Mensagens</span>
         </button>
 
         <button
@@ -462,7 +467,7 @@ onUnmounted(() => {
           :class="activeSubTab === 'students' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
         >
           <Bell class="w-3.5 h-3.5" />
-          <span>Alunos ({{ studentsData?.total_students ?? 0 }})</span>
+          <span>Alunos</span>
         </button>
       </div>
 
@@ -487,15 +492,12 @@ onUnmounted(() => {
           </div>
           <div>
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">
-              WhatsApp Connection ({{ agentScope?.provider === 'evolution' ? 'Evolution API v2' : 'WAHA' }})
+              WhatsApp
             </h2>
-            <p class="text-xs text-text-muted">
-              {{
-                agentScope?.is_programmer_sandbox
-                  ? 'Instância isolada do Programador para testes locais (somente caio.sampaio, 24 99913-9693 e grupos autorizados)'
-                  : 'Conexão oficial da Teacher Tatiana para envios do Taty\'s Agent, grupos, atividades e lembretes'
-              }}
-            </p>
+            <HelpDrawer title="Conexão do WhatsApp">
+              <p>Este número enviará lembretes (pagamentos da mensalidade do curso, por exemplo), atividades e relatórios aos alunos e grupos.</p>
+              <p>Para conectar: no celular, abra Aparelhos conectados, toque em Conectar um aparelho e leia o QR Code.</p>
+            </HelpDrawer>
           </div>
         </div>
 
@@ -511,11 +513,15 @@ onUnmounted(() => {
       </div>
 
       <!-- Status Card Body -->
-      <div class="p-6 md:p-8 space-y-6">
+      <div v-if="!sessionsLoaded" class="p-6 space-y-3">
+        <SkeletonBlock class="h-4 w-24" />
+        <SkeletonBlock class="h-10 w-64" />
+      </div>
+      <div v-else class="p-6 md:p-8 space-y-6">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-6 p-6 bg-bg-secondary/40 border border-border/50 rounded-2xl">
           <div class="space-y-2">
             <div class="flex items-center gap-2">
-              <span class="text-xs font-black uppercase tracking-wider text-text-subtle">Active Session</span>
+              <span class="text-xs text-text-muted">Sessão</span>
               <span
                 class="text-[10px] font-bold px-2 py-0.5 rounded-full border"
                 :class="
@@ -524,7 +530,7 @@ onUnmounted(() => {
                     : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
                 "
               >
-                {{ agentScope?.is_programmer_sandbox ? 'Sandbox Programador (Dev)' : 'Teacher Tatiana (Production)' }}
+                {{ agentScope?.is_programmer_sandbox ? 'Teste' : 'Produção' }}
               </span>
             </div>
 
@@ -537,7 +543,7 @@ onUnmounted(() => {
                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
               >
                 <CheckCircle class="w-3.5 h-3.5" />
-                <span>Connected (WORKING)</span>
+                <span>Conectado</span>
               </span>
 
               <span
@@ -545,7 +551,7 @@ onUnmounted(() => {
                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-amber-500/10 text-amber-500 border border-amber-500/20 animate-pulse"
               >
                 <QrCode class="w-3.5 h-3.5" />
-                <span>Waiting for Scan (SCAN_QR_CODE)</span>
+                <span>Aguardando leitura</span>
               </span>
 
               <span
@@ -553,13 +559,9 @@ onUnmounted(() => {
                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-danger/10 text-danger border border-danger/20"
               >
                 <AlertCircle class="w-3.5 h-3.5" />
-                <span>Disconnected ({{ sessionStatus }})</span>
+                <span>Desconectado</span>
               </span>
             </div>
-
-            <p class="text-xs text-text-muted max-w-lg leading-relaxed">
-              Teacher Tatiana's automated background agent uses this session to dispatch reminder messages, weekly study reports, and encouragement to students.
-            </p>
           </div>
 
           <!-- Session Action Buttons -->
@@ -583,7 +585,7 @@ onUnmounted(() => {
               class="px-5 py-2.5 rounded-xl bg-danger text-white text-xs font-bold hover:bg-danger/90 shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               <Power class="w-4 h-4" />
-              <span>Desconectar Sessão</span>
+              <span>Desconectar</span>
             </button>
 
             <button
@@ -594,7 +596,7 @@ onUnmounted(() => {
               class="px-6 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
             >
               <Power class="w-4 h-4" :class="isStartingOrStopping ? 'animate-spin' : ''" />
-              <span>Conectar WhatsApp / Escanear QR</span>
+              <span>Conectar</span>
             </button>
           </div>
         </div>
@@ -619,47 +621,16 @@ onUnmounted(() => {
             <img v-else-if="qrBlobUrl" :src="qrBlobUrl" alt="WhatsApp QR Code" class="w-full h-full object-contain" />
             <div v-else class="text-xs text-text-muted space-y-2">
               <p>{{ qrError || 'Gerando QR code...' }}</p>
-              <button
-                type="button"
-                @click="handleRestartSession()"
-                :disabled="isStartingOrStopping"
-                class="px-3 py-1.5 rounded-lg border border-border text-xs font-bold text-primary hover:underline cursor-pointer disabled:opacity-50"
-              >
-                Gerar Novo QR Code
-              </button>
             </div>
           </div>
-
-          <button
-            type="button"
-            @click="handleRestartSession"
-            :disabled="isStartingOrStopping"
-            class="text-xs text-text-muted hover:text-primary transition-colors flex items-center gap-1.5 underline underline-offset-4 cursor-pointer"
-          >
-            <RotateCw class="w-3.5 h-3.5" :class="isStartingOrStopping ? 'animate-spin' : ''" />
-            QR Code expirou ou não carrega? Clique aqui para renovar
-          </button>
         </div>
       </div>
     </div>
 
     <!-- Quick Test Sender (Text + Activity Print Card) -->
-    <div class="bg-surface border border-border rounded-3xl p-6 space-y-4 shadow-xs">
-      <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-          <ImageIcon class="w-4 h-4" />
-        </div>
-        <div>
-          <h3 class="text-sm font-bold text-text">Teste Rápido (Texto + Print 1:1 do Sistema ou Arquivo)</h3>
-          <p class="text-xs text-text-muted">
-            {{
-              agentScope?.is_programmer_sandbox
-                ? 'Restrito no Sandbox ao número 24 99913-9693 (foto, PDF, Word ou print 1:1 da atividade).'
-                : 'Envie uma mensagem de validação rápida com arquivo (foto/PDF/Word) ou print 1:1 da atividade.'
-            }}
-          </p>
-        </div>
-      </div>
+    <details class="bg-surface border border-border rounded-3xl p-6 shadow-xs">
+      <summary class="cursor-pointer text-sm font-bold text-text">Enviar teste</summary>
+      <div class="space-y-4 pt-4">
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <input
@@ -695,7 +666,7 @@ onUnmounted(() => {
         <div class="flex items-center gap-3 flex-wrap">
           <label class="flex items-center gap-2 text-xs text-text cursor-pointer">
             <input v-model="quickTestWithCard" type="checkbox" :disabled="Boolean(quickTestFileBase64)" class="rounded accent-primary" />
-            <span>Anexar print 1:1 do Taty's Hub com contorno verde</span>
+            <span>Anexar print da atividade</span>
           </label>
 
           <button
@@ -704,7 +675,7 @@ onUnmounted(() => {
             class="px-3 py-1.5 rounded-xl border border-border bg-bg-secondary/40 hover:bg-surface-hover text-xs font-semibold text-text flex items-center gap-1.5 cursor-pointer"
           >
             <Paperclip class="w-3.5 h-3.5 text-primary" />
-            <span>{{ quickTestFileName ? `Anexo: ${quickTestFileName}` : 'Anexar Foto / PDF / Word' }}</span>
+            <span>{{ quickTestFileName ? `Anexo: ${quickTestFileName}` : 'Anexar arquivo' }}</span>
           </button>
 
           <button
@@ -725,10 +696,11 @@ onUnmounted(() => {
         >
           <Loader2 v-if="sendingQuickTest" class="w-3.5 h-3.5 animate-spin" />
           <Send v-else class="w-3.5 h-3.5" />
-          <span>{{ sendingQuickTest ? 'Enviando...' : 'Enviar Teste' }}</span>
+          <span>{{ sendingQuickTest ? 'Enviando...' : 'Enviar' }}</span>
         </button>
       </div>
-    </div>
+      </div>
+    </details>
     </div>
 
     <!-- TAB 2 & TAB 3: GROUPS + TEMPLATES & MONTHLY SCHEDULES -->
@@ -755,10 +727,7 @@ onUnmounted(() => {
             <Users class="w-5 h-5" />
           </div>
           <div>
-            <h2 class="font-bold text-sm uppercase tracking-wider text-text">Student WhatsApp Directory</h2>
-            <p class="text-xs text-text-muted">
-              Manage student phone numbers for automated notifications and streak alerts
-            </p>
+            <h2 class="font-bold text-sm uppercase tracking-wider text-text">Alunos</h2>
           </div>
         </div>
 
@@ -769,40 +738,8 @@ onUnmounted(() => {
           class="p-2.5 rounded-xl border border-border hover:bg-surface-hover text-text-muted transition-colors flex items-center gap-2 text-xs font-semibold cursor-pointer"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="isRefetchingStudents ? 'animate-spin' : ''" />
-          <span>Refresh List</span>
+          <span>Atualizar</span>
         </button>
-      </div>
-
-      <!-- Metrics Grid -->
-      <div class="p-4 sm:p-6 border-b border-border/60 bg-bg-secondary/10 grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="p-4 rounded-2xl bg-surface border border-border flex flex-col justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-text-muted">Total Students</span>
-          <div class="text-2xl font-black text-text mt-2">{{ studentsData?.total_students ?? 0 }}</div>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-emerald-500/5 border border-emerald-500/20 flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Active WhatsApp</span>
-            <CheckCircle class="w-3.5 h-3.5 text-emerald-500" />
-          </div>
-          <div class="text-2xl font-black text-emerald-600 mt-2">{{ studentsData?.active_count ?? 0 }}</div>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Missing Phone</span>
-            <AlertCircle class="w-3.5 h-3.5 text-amber-500" />
-          </div>
-          <div class="text-2xl font-black text-amber-600 mt-2">{{ studentsData?.missing_count ?? 0 }}</div>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-surface border border-border flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-text-subtle">Notif. Paused</span>
-            <BellOff class="w-3.5 h-3.5 text-text-subtle" />
-          </div>
-          <div class="text-2xl font-black text-text-subtle mt-2">{{ studentsData?.disabled_count ?? 0 }}</div>
-        </div>
       </div>
 
       <!-- Search & Status Abas de filtro -->
@@ -812,7 +749,7 @@ onUnmounted(() => {
           <input
             v-model="searchTerm"
             type="text"
-            placeholder="Search student by name, @username or phone..."
+            placeholder="Buscar aluno"
             class="w-full pl-10 pr-8 py-2.5 rounded-xl bg-surface border border-border text-xs text-text placeholder:text-text-subtle focus:outline-none focus:border-primary transition-all font-medium"
           />
         </div>
@@ -825,7 +762,7 @@ onUnmounted(() => {
             class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
             :class="statusFilter === 'all' ? 'bg-primary text-white shadow-xs' : 'text-text-muted hover:text-text'"
           >
-            All ({{ studentsData?.total_students ?? 0 }})
+            Todos ({{ studentsData?.total_students ?? 0 }})
           </button>
           <button
             type="button"
@@ -833,7 +770,7 @@ onUnmounted(() => {
             class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
             :class="statusFilter === 'active' ? 'bg-emerald-500 text-white shadow-xs' : 'text-text-muted hover:text-emerald-500'"
           >
-            Active ({{ studentsData?.active_count ?? 0 }})
+            Ativos ({{ studentsData?.active_count ?? 0 }})
           </button>
           <button
             type="button"
@@ -841,7 +778,7 @@ onUnmounted(() => {
             class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
             :class="statusFilter === 'missing' ? 'bg-amber-500 text-white shadow-xs' : 'text-text-muted hover:text-amber-500'"
           >
-            Missing ({{ studentsData?.missing_count ?? 0 }})
+            Sem número ({{ studentsData?.missing_count ?? 0 }})
           </button>
           <button
             type="button"
@@ -849,7 +786,7 @@ onUnmounted(() => {
             class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
             :class="statusFilter === 'disabled' ? 'bg-zinc-600 text-white shadow-xs' : 'text-text-muted hover:text-text'"
           >
-            Disabled ({{ studentsData?.disabled_count ?? 0 }})
+            Pausados ({{ studentsData?.disabled_count ?? 0 }})
           </button>
         </div>
       </div>
@@ -859,14 +796,19 @@ onUnmounted(() => {
         <table class="w-full text-left border-collapse text-xs">
           <thead class="bg-bg-secondary/40 text-[0.65rem] font-bold text-text-subtle uppercase tracking-widest border-b border-border">
             <tr>
-              <th class="px-5 py-3">Student</th>
-              <th class="px-5 py-3">WhatsApp Phone</th>
-              <th class="px-5 py-3">Notifications</th>
-              <th class="px-5 py-3">Status</th>
-              <th class="px-5 py-3 text-right">Actions</th>
+              <th class="px-5 py-3">Aluno</th>
+              <th class="px-5 py-3">Telefone</th>
+              <th class="px-5 py-3">Avisos</th>
+              <th class="px-5 py-3 text-right">Ações</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
+            <template v-if="loadingStudents && !studentsData">
+              <tr v-for="n in 5" :key="n">
+                <td colspan="4" class="px-5 py-3.5"><SkeletonBlock class="h-8 w-full" /></td>
+              </tr>
+            </template>
+
             <tr
               v-for="s in filteredStudents"
               :key="s.username"
@@ -913,7 +855,7 @@ onUnmounted(() => {
 
                 <div v-else class="flex items-center gap-2">
                   <span class="font-mono text-xs" :class="s.whatsapp_number ? 'text-text font-semibold' : 'text-text-subtle italic'">
-                    {{ s.formatted_phone || s.whatsapp_number || 'Not registered' }}
+                    {{ s.formatted_phone || s.whatsapp_number || 'Sem número' }}
                   </span>
                   <button
                     type="button"
@@ -940,24 +882,8 @@ onUnmounted(() => {
                 >
                   <Bell v-if="s.allow_whatsapp_notifications" class="w-3.5 h-3.5" />
                   <BellOff v-else class="w-3.5 h-3.5" />
-                  <span>{{ s.allow_whatsapp_notifications ? 'Allowed' : 'Paused' }}</span>
+                  <span>{{ s.allow_whatsapp_notifications ? 'Ativos' : 'Pausados' }}</span>
                 </button>
-              </td>
-
-              <!-- Status Badge -->
-              <td class="px-5 py-3.5">
-                <span
-                  class="px-2 py-0.5 rounded-full text-[0.65rem] font-bold"
-                  :class="
-                    s.whatsapp_status === 'active'
-                      ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
-                      : s.whatsapp_status === 'missing'
-                      ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                      : 'bg-zinc-500/10 text-zinc-500 border border-zinc-500/20'
-                  "
-                >
-                  {{ s.whatsapp_status === 'active' ? 'Active' : s.whatsapp_status === 'missing' ? 'Missing Phone' : 'Disabled' }}
-                </span>
               </td>
 
               <!-- Actions: Test Dispatch -->
@@ -970,14 +896,14 @@ onUnmounted(() => {
                   title="Send test WhatsApp message"
                 >
                   <Send class="w-3 h-3 text-emerald-500" />
-                  <span>{{ testingStudent === s.username ? 'Sending...' : 'Test WhatsApp' }}</span>
+                  <span>{{ testingStudent === s.username ? 'Enviando...' : 'Testar' }}</span>
                 </button>
               </td>
             </tr>
 
-            <tr v-if="filteredStudents.length === 0">
-              <td colspan="5" class="py-12 text-center text-xs text-text-muted italic">
-                No students match the current filter or search query.
+            <tr v-if="!loadingStudents && filteredStudents.length === 0">
+              <td colspan="4" class="py-12 text-center text-xs text-text-muted italic">
+                Nenhum aluno encontrado.
               </td>
             </tr>
           </tbody>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
 import { Lock, Users, Clock, Sparkles, Compass, Inbox, Plug } from 'lucide-vue-next';
 
 defineProps<{
@@ -23,10 +24,10 @@ const emit = defineEmits<{
       <h2 class="text-xl font-display font-bold text-text">
         Assistente de Aulas (Individual &amp; Grupos)
       </h2>
-      <p class="text-xs sm:text-sm text-text-muted leading-relaxed">
-        Esta seção está temporariamente bloqueada enquanto estruturamos o suporte completo tanto para
-        <strong class="text-text">aulas individuais</strong> quanto para <strong class="text-text">turmas / grupos de alunos</strong>.
-      </p>
+      <HelpDrawer title="Assistente de Aulas (Individual &amp; Grupos)">
+        <p>Esta seção está temporariamente bloqueada enquanto estruturamos o suporte completo tanto para
+        <strong class="text-text">aulas individuais</strong> quanto para <strong class="text-text">turmas / grupos de alunos</strong>.</p>
+      </HelpDrawer>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl mx-auto text-left">

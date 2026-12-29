@@ -659,106 +659,71 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6 animate-fade-in">
-    <!-- 1. TOP HEADER & METRIC CARDS -->
-    <div class="space-y-4">
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 class="text-xl md:text-2xl font-black text-text tracking-tight flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-              <ExamIcon class="w-4 h-4" />
-            </span>
-            <span>Exams &amp; Evaluations</span>
-          </h2>
-          <p class="text-xs text-text-muted mt-0.5">
-            Review generated student exams based on their Learning Trail and level activities, adjust questions with AI, and grade submissions.
-          </p>
+  <div class="space-y-5">
+    <!-- 1. COMPACT UNIFIED HEADER & FILTERS -->
+    <div class="bg-surface border border-border rounded-2xl p-4 md:p-5 shadow-xs space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-primary/12 border border-primary/20 text-primary flex items-center justify-center shrink-0">
+            <ExamIcon class="w-5 h-5" />
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-base font-bold text-text leading-tight">Exams &amp; Evaluations</h2>
+              <div class="inline-flex flex-wrap items-center gap-2 text-[0.7rem] font-semibold text-text-muted bg-bg-secondary border border-border rounded-full px-2.5 py-0.5">
+                <span><strong class="text-text">{{ overviewSummary.pending_review_exams }}</strong> pendentes</span>
+                <span class="opacity-40">/</span>
+                <span><strong class="text-text">{{ overviewSummary.approved_exams }}</strong> aprovados</span>
+                <span class="opacity-40">/</span>
+                <span><strong class="text-text">{{ overviewSummary.completed_exams }}</strong> concluídos</span>
+              </div>
+            </div>
+            <p class="text-xs text-text-muted mt-0.5">
+              Revise questões geradas a partir da trilha do aluno, ajuste com IA e lance notas.
+            </p>
+          </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <!-- Search Input -->
-          <div class="relative w-64 sm:w-72">
-            <Search class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle" />
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="relative flex-1 sm:w-64">
+            <Search class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle" />
             <input
               v-model="searchQuery"
               type="text"
-              placeholder="Search student or @username..."
-              class="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all shadow-2xs"
+              placeholder="Buscar aluno ou @username..."
+              class="w-full pl-9 pr-3 py-2 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all"
             />
           </div>
 
           <button
             type="button"
             @click="loadOverview(true)"
-            class="p-2.5 rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 transition-colors cursor-pointer shadow-2xs"
-            title="Refresh list"
+            class="p-2 rounded-xl bg-bg border border-border text-text-muted hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
+            title="Atualizar lista"
           >
             <RefreshCw class="w-4 h-4" :class="isLoadingOverview ? 'animate-spin text-primary' : ''" />
           </button>
         </div>
       </div>
 
-      <!-- 4 Compact Stat Cards -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="p-3.5 bg-surface border border-border rounded-2xl shadow-2xs flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-bg-secondary flex items-center justify-center text-text-muted shrink-0">
-            <UserCheck class="w-4 h-4" />
-          </div>
-          <div>
-            <span class="text-[0.68rem] font-bold text-text-muted uppercase tracking-wider block">Students</span>
-            <span class="text-lg font-black text-text">{{ overviewSummary.filtered_students }}</span>
-          </div>
-        </div>
-
-        <div class="p-3.5 bg-surface border border-border rounded-2xl shadow-2xs flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <Clock class="w-4 h-4" />
-          </div>
-          <div>
-            <span class="text-[0.68rem] font-bold text-primary uppercase tracking-wider block">Pending Review</span>
-            <span class="text-lg font-black text-text">{{ overviewSummary.pending_review_exams }}</span>
-          </div>
-        </div>
-
-        <div class="p-3.5 bg-surface border border-border rounded-2xl shadow-2xs flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-success/10 text-success flex items-center justify-center shrink-0">
-            <CheckCircle2 class="w-4 h-4" />
-          </div>
-          <div>
-            <span class="text-[0.68rem] font-bold text-success uppercase tracking-wider block">Approved Exams</span>
-            <span class="text-lg font-black text-text">{{ overviewSummary.approved_exams }}</span>
-          </div>
-        </div>
-
-        <div class="p-3.5 bg-surface border border-border rounded-2xl shadow-2xs flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <GraduationCap class="w-4 h-4" />
-          </div>
-          <div>
-            <span class="text-[0.68rem] font-bold text-text-muted uppercase tracking-wider block">Completed Exams</span>
-            <span class="text-lg font-black text-text">{{ overviewSummary.completed_exams }}</span>
-          </div>
-        </div>
-      </div>
-
       <!-- CEFR Level Pills -->
-      <div class="flex items-center gap-1.5 overflow-x-auto py-1 custom-scrollbar">
+      <div class="flex items-center gap-1.5 overflow-x-auto pt-3 border-t border-border/70 custom-scrollbar">
         <button
           v-for="lvl in LEVELS"
           :key="lvl"
           type="button"
           @click="handleChangeLevel(lvl)"
-          class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border"
           :class="
             selectedLevel === lvl
               ? 'bg-primary text-white border-primary shadow-xs'
-              : 'bg-surface border-border text-text-muted hover:text-primary hover:border-primary/40'
+              : 'bg-bg border-border text-text-muted hover:text-text hover:border-primary/35'
           "
         >
-          <span>{{ lvl === 'ALL' ? 'All Levels' : lvl }}</span>
+          <span>{{ lvl === 'ALL' ? 'Todos' : lvl }}</span>
           <span
             class="text-[0.62rem] px-1.5 py-0.2 rounded-full font-bold"
-            :class="selectedLevel === lvl ? 'bg-white/20 text-white' : 'bg-bg-secondary text-text-muted'"
+            :class="selectedLevel === lvl ? 'bg-white/20 text-white' : 'bg-bg-secondary text-text-subtle'"
           >
             {{ levelCounts[lvl] ?? 0 }}
           </span>
@@ -766,38 +731,42 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 2. TWO-COLUMN WORKSPACE -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+    <!-- 2. TWO-COLUMN WORKSPACE (Sticky sidebar, natural page scroll) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <!-- LEFT: Students Sidebar -->
-      <div class="lg:col-span-4 bg-surface border border-border rounded-2xl overflow-hidden shadow-xs flex flex-col lg:h-[76vh]">
+      <div class="lg:col-span-4 xl:col-span-3 bg-surface border border-border rounded-2xl overflow-hidden shadow-xs flex flex-col lg:sticky lg:top-0 lg:max-h-[calc(100vh-8rem)]">
         <div class="px-4 py-3 border-b border-border bg-bg-secondary/30 flex items-center justify-between shrink-0">
-          <span class="text-xs font-bold uppercase tracking-wider text-text-muted">
-            Students ({{ filteredStudents.length }})
+          <span class="text-xs font-bold text-text-muted">
+            Alunos ({{ filteredStudents.length }})
           </span>
-          <span v-if="selectedLevel !== 'ALL'" class="text-[0.65rem] font-black px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+          <span v-if="selectedLevel !== 'ALL'" class="text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
             {{ selectedLevel }}
           </span>
         </div>
 
         <div v-if="isLoadingOverview" class="p-8 text-center space-y-2 flex-1 flex flex-col items-center justify-center">
-          <div class="w-7 h-7 mx-auto rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
-          <p class="text-xs text-text-muted">Loading students...</p>
+          <div class="w-6 h-6 mx-auto rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
+          <p class="text-xs text-text-muted">Carregando alunos...</p>
         </div>
 
         <div v-else-if="filteredStudents.length === 0" class="p-8 text-center text-xs text-text-muted flex-1 flex items-center justify-center">
-          No students found for this filter.
+          Nenhum aluno encontrado para este filtro.
         </div>
 
-        <div v-else class="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 custom-scrollbar">
+        <div v-else class="flex-1 min-h-0 overflow-y-auto divide-y divide-border/50 custom-scrollbar">
           <div
             v-for="stu in filteredStudents"
             :key="stu.username"
             @click="selectStudent(stu.username)"
-            class="w-full p-3.5 text-left transition-all cursor-pointer flex items-center gap-3 hover:bg-bg-secondary/40"
-            :class="selectedUsername === stu.username ? 'bg-primary/8 border-l-4 border-l-primary' : ''"
+            class="w-full px-3.5 py-3 text-left transition-colors cursor-pointer flex items-center gap-3"
+            :class="
+              selectedUsername === stu.username
+                ? 'bg-primary/10 border-l-2 border-l-primary'
+                : 'hover:bg-bg-secondary/40'
+            "
           >
             <!-- Avatar -->
-            <div class="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-primary shrink-0 overflow-hidden">
+            <div class="w-8 h-8 rounded-full bg-primary/12 flex items-center justify-center text-xs font-bold text-primary shrink-0 overflow-hidden">
               <img
                 v-if="stu.avatar_url && stu.avatar_url !== DEFAULT_AVATAR_URL"
                 :src="stu.avatar_url"
@@ -810,41 +779,38 @@ onUnmounted(() => {
             </div>
 
             <!-- Info -->
-            <div class="min-w-0 flex-1 space-y-1">
+            <div class="min-w-0 flex-1 space-y-0.5">
               <div class="flex items-center justify-between gap-1.5">
                 <span class="text-xs font-bold text-text truncate">{{ stu.name || stu.username }}</span>
-                <span class="text-[0.62rem] font-black px-2 py-0.5 rounded-full bg-primary/10 text-primary shrink-0">
+                <span class="text-[0.62rem] font-bold px-1.5 py-0.2 rounded-md bg-bg-secondary border border-border text-text-muted shrink-0">
                   {{ stu.level }}
                 </span>
               </div>
 
-              <div class="text-[0.65rem] text-text-muted truncate">@{{ stu.username }}</div>
-
-              <!-- Status badge -->
-              <div class="flex items-center gap-1.5 pt-0.5">
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-[0.65rem] text-text-subtle truncate">@{{ stu.username }}</span>
                 <span
                   v-if="stu.completed_exams_count > 0"
-                  class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center gap-1"
+                  class="text-[0.62rem] font-bold text-primary shrink-0"
                 >
-                  <Award class="w-2.5 h-2.5" />
-                  <span>{{ stu.completed_exams_count }} completed • {{ stu.latest_completed_exam?.score }}%</span>
+                  {{ stu.latest_completed_exam?.score }}%
                 </span>
                 <span
                   v-else-if="stu.active_exam"
-                  class="text-[0.6rem] font-bold px-2 py-0.5 rounded-md border"
+                  class="text-[0.62rem] font-semibold shrink-0"
                   :class="
                     stu.active_exam.approval_summary?.overall_status === 'approved'
-                      ? 'bg-success/10 text-success border-success/20'
-                      : 'bg-bg-secondary text-text border-border'
+                      ? 'text-primary'
+                      : 'text-text-muted'
                   "
                 >
                   {{
                     stu.active_exam.approval_summary?.overall_status === 'approved'
-                      ? 'Approved'
-                      : `${stu.active_exam.approval_summary?.approved}/10 Approved`
+                      ? 'Aprovado'
+                      : `${stu.active_exam.approval_summary?.approved}/10`
                   }}
                 </span>
-                <span v-else class="text-[0.6rem] text-text-subtle">No active exam</span>
+                <span v-else class="text-[0.62rem] text-text-subtle shrink-0">—</span>
               </div>
             </div>
           </div>
@@ -852,7 +818,7 @@ onUnmounted(() => {
       </div>
 
       <!-- RIGHT: Student Workspace -->
-      <div class="lg:col-span-8 flex flex-col gap-4 lg:h-[76vh] min-h-0">
+      <div class="lg:col-span-8 xl:col-span-9 flex flex-col gap-4 min-w-0">
         <div
           v-if="isLoadingStudent"
           class="bg-surface border border-border rounded-2xl p-12 text-center space-y-3 flex-1 flex flex-col items-center justify-center shadow-xs"
@@ -909,10 +875,10 @@ onUnmounted(() => {
                   type="button"
                   @click="handleApproveAll"
                   :disabled="isBulkApproving"
-                  class="px-3 py-2 rounded-xl bg-success/15 border border-success/30 text-xs font-bold text-success hover:bg-success/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  class="px-3 py-2 rounded-xl bg-bg border border-border text-xs font-semibold text-text hover:border-primary/40 hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <CheckCircle2 class="w-3.5 h-3.5" />
-                  <span>Approve All</span>
+                  <CheckCircle2 class="w-3.5 h-3.5 text-primary" />
+                  <span>Aprovar todas</span>
                 </button>
 
                 <!-- Reset Options -->
@@ -971,7 +937,7 @@ onUnmounted(() => {
           </div>
 
           <!-- TAB 1: EXAM QUESTIONS -->
-          <div v-if="activeTab === 'questions'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
+          <div v-if="activeTab === 'questions'" class="space-y-3">
             <div v-if="!activeExam" class="p-12 bg-surface border border-border rounded-2xl text-center space-y-3">
               <Sparkles class="w-8 h-8 mx-auto text-primary/60" />
               <p class="text-sm font-bold text-text">No active exam generated for this student yet.</p>
@@ -1034,20 +1000,20 @@ onUnmounted(() => {
                       <span>Edit</span>
                     </button>
 
-                    <!-- Approve Toggle -->
+                    <!-- Approve Toggle (cohesive plum/neutral styling) -->
                     <button
                       type="button"
                       @click="handleSetQuestionStatus(q, q.approval_status === 'approved' ? 'pending' : 'approved')"
                       :disabled="statusLoadingByQuestion[q.id]"
-                      class="px-2.5 py-1 rounded-lg text-[0.7rem] font-bold transition-all inline-flex items-center gap-1 cursor-pointer border"
+                      class="px-2.5 py-1 rounded-lg text-[0.7rem] font-semibold transition-all inline-flex items-center gap-1 cursor-pointer border"
                       :class="
                         q.approval_status === 'approved'
-                          ? 'bg-success text-white border-success'
-                          : 'bg-surface border-border text-text-muted hover:border-success/50 hover:text-success'
+                          ? 'bg-primary/12 text-primary border-primary/35'
+                          : 'bg-bg border-border text-text-muted hover:border-primary/40 hover:text-text'
                       "
                     >
                       <Check class="w-3 h-3" />
-                      <span>{{ q.approval_status === 'approved' ? 'Approved' : 'Approve' }}</span>
+                      <span>{{ q.approval_status === 'approved' ? 'Aprovada' : 'Aprovar' }}</span>
                     </button>
                   </div>
                 </div>
@@ -1107,7 +1073,7 @@ onUnmounted(() => {
           </div>
 
           <!-- TAB 2: STUDENT ANSWERS & TEACHER GRADING -->
-          <div v-else-if="activeTab === 'answers'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
+          <div v-else-if="activeTab === 'answers'" class="space-y-4">
             <div v-if="!answerableExams.length" class="p-12 bg-surface border border-border rounded-2xl text-center text-xs text-text-muted">
               No completed exams or submitted answers for this student yet.
             </div>
@@ -1373,7 +1339,7 @@ onUnmounted(() => {
           </div>
 
           <!-- TAB 3: TRAIL & LEVEL ACTIVITIES -->
-          <div v-else-if="activeTab === 'activities'" class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1 custom-scrollbar">
+          <div v-else-if="activeTab === 'activities'" class="space-y-4">
             <div class="bg-surface border border-border rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-4">
               <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-text">

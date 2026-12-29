@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -28,6 +29,7 @@ import { peekActivityCache, setActivityCache, TTL_1_DAY_MS } from '@/utils/activ
 
 import AgentObjectiveTab from './AgentObjectiveTab.vue';
 import AgentApprovalsTab from './AgentApprovalsTab.vue';
+import FeedbacksSection from '../FeedbacksSection.vue';
 import AgentWorkflowsTab from './AgentWorkflowsTab.vue';
 import AgentKnowledgeTab from './AgentKnowledgeTab.vue';
 import AgentConnectionsTab from './AgentConnectionsTab.vue';
@@ -77,10 +79,11 @@ const isSyncingDrive = ref(false);
 const pendingApprovalsCount = ref(0);
 const approvalsTabRef = ref<InstanceType<typeof AgentApprovalsTab> | null>(null);
 
-type AgentTabId = 'objective' | 'approvals' | 'workflows' | 'knowledge' | 'connections' | 'voice_clone' | 'sandbox' | 'report' | 'prompts';
+type AgentTabId = 'objective' | 'approvals' | 'feedbacks' | 'workflows' | 'knowledge' | 'connections' | 'voice_clone' | 'sandbox' | 'report' | 'prompts';
 const VALID_AGENT_TABS: AgentTabId[] = [
   'objective',
   'approvals',
+  'feedbacks',
   'workflows',
   'knowledge',
   'connections',
@@ -155,6 +158,7 @@ function handleTabClick(tabId: AgentTabId) {
 const TABS: Array<{ id: AgentTabId; label: string; icon: any }> = [
   { id: 'objective', label: 'Objetivo e Tom', icon: Target },
   { id: 'approvals', label: 'Inbox de Aprovações', icon: Inbox },
+  { id: 'feedbacks', label: 'Feedbacks', icon: Inbox },
   { id: 'workflows', label: 'Assistente de Aulas', icon: Wand2 },
   { id: 'knowledge', label: 'Conhecimento', icon: BookOpen },
   { id: 'connections', label: 'Conexões', icon: Plug },
@@ -313,6 +317,7 @@ function safeParseJsonObj(raw?: string): Record<string, string> {
 }
 
 function hydrateIntegrations(res: any) {
+  queueMicrotask(markSaved);
   if (!res) return;
   if (res.account) accountScope.value = res.account;
   if (Array.isArray(res.providers_catalog)) providersCatalog.value = res.providers_catalog;
@@ -540,8 +545,41 @@ function handlePreviewFloatingWidget() {
   floatingWidget.openWidget();
 }
 
-async function handleSaveIntegrations(alsoSyncHermes = false) {
-  if (isSavingConfig.value || isSyncingHermes.value) return;
+// Salvamento automático
+let lastSaved = '';
+let autoTimer: ReturnType<typeof setTimeout> | undefined;
+function snapshot() {
+  return JSON.stringify([
+    notionEnabled.value, notionWorkspaceName.value, notionDefaultParentUrl.value, notionDefaultParentId.value, notionPages.value,
+    hermesProfileName.value, hermesProvider.value, hermesModel.value, hermesCustomBaseUrl.value, hermesChannel.value,
+    hermesContextMode.value, hermesMaxContextTurns.value, hermesEnableTatiMcp.value, hermesSyncNotion.value, hermesPersona.value,
+    trailAgent.value, telegramReleaseEnabled.value, telegramVoiceNotesEnabled.value, telegramChatId.value, telegramAllowedUsers.value,
+    hermesMcpServers.value, hermesCustomSkills.value, hermesPlugins.value, googleCalendar.value, heygen.value,
+    Array.from(secretsToClear.value),
+  ]);
+}
+function markSaved() {
+  lastSaved = snapshot();
+}
+function scheduleAutoSave() {
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(() => handleSaveIntegrations(true, true), 2000);
+}
+// Chaves secretas só são salvas quando a pessoa sai do campo
+function handleFieldCommit() {
+  const typed = [notionApiKeyInput, hermesAiKeyInput, telegramBotTokenInput, googleCalendarIcalUrlInput, heygenApiKeyInput];
+  if (typed.some((r) => r.value.trim())) handleSaveIntegrations(true);
+}
+watch(snapshot, (now) => {
+  if (lastSaved && now !== lastSaved) scheduleAutoSave();
+});
+
+async function handleSaveIntegrations(alsoSyncHermes = false, auto = false) {
+  if (isSavingConfig.value || isSyncingHermes.value) {
+    scheduleAutoSave();
+    return;
+  }
+  const sent = snapshot();
   isSavingConfig.value = true;
   try {
     const payload: any = {
@@ -614,6 +652,7 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
       clear_secrets: Array.from(secretsToClear.value),
     };
 
+    if (!auto) {
     if (notionApiKeyInput.value.trim()) payload.secrets.notion_api_key = notionApiKeyInput.value.trim();
     if (hermesAiKeyInput.value.trim()) payload.secrets.hermes_ai_api_key = hermesAiKeyInput.value.trim();
     if (telegramBotTokenInput.value.trim()) payload.secrets.telegram_bot_token = telegramBotTokenInput.value.trim();
@@ -623,20 +662,25 @@ async function handleSaveIntegrations(alsoSyncHermes = false) {
     if (heygenApiKeyInput.value.trim()) {
       payload.secrets.heygen_api_key = heygenApiKeyInput.value.trim();
     }
+    }
 
     const updated = await apiPut<any>(ENDPOINTS.DASHBOARD_CONFIG_INTEGRATIONS, payload);
     setActivityCache(getIntegrationsCacheKey(), updated, TTL_1_DAY_MS);
-    hydrateIntegrations(updated);
-    notionApiKeyInput.value = '';
-    hermesAiKeyInput.value = '';
-    telegramBotTokenInput.value = '';
-    googleCalendarIcalUrlInput.value = '';
-    heygenApiKeyInput.value = '';
+    if (auto) {
+      lastSaved = sent;
+    } else {
+      hydrateIntegrations(updated);
+      notionApiKeyInput.value = '';
+      hermesAiKeyInput.value = '';
+      telegramBotTokenInput.value = '';
+      googleCalendarIcalUrlInput.value = '';
+      heygenApiKeyInput.value = '';
+    }
     secretsToClear.value = new Set();
 
     if (alsoSyncHermes) {
       await handleSyncHermes(true);
-    } else {
+    } else if (!auto) {
       toast.success("Configurações do Taty's Agent salvas!");
     }
   } catch (err: any) {
@@ -742,7 +786,7 @@ function selectAllRootNotionPages() {
       toggleNotionPageSelection(it);
     }
   }
-  toast.info('Todas as páginas principais selecionadas — clique em Salvar para aplicar.');
+  toast.info('Todas as páginas principais selecionadas — salvando automaticamente.');
 }
 
 function addManualNotionPage() {
@@ -760,7 +804,9 @@ function addManualNotionPage() {
 }
 
 function markClearSecret(field: string) {
-  secretsToClear.value.add(field);
+  const next = new Set(secretsToClear.value);
+  next.add(field);
+  secretsToClear.value = next;
   if (field === 'notion_api_key') {
     notionApiKeyConfigured.value = false;
     notionApiKeyMasked.value = '';
@@ -784,7 +830,7 @@ function markClearSecret(field: string) {
     heygenApiKeyInput.value = '';
     heygenSampleAvatars.value = [];
   }
-  toast.info('Chave marcada para remoção — clique em Salvar para confirmar.');
+  toast.info('Chave removida — salvando automaticamente.');
 }
 
 // Extensions Handlers
@@ -1221,7 +1267,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6 text-text">
+  <div @change="handleFieldCommit" class="space-y-6 text-text">
     <!-- Clean Agent Identity & Status Strip -->
     <header class="bg-surface border border-border rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
       <div class="flex items-start sm:items-center gap-3.5 min-w-0">
@@ -1268,24 +1314,9 @@ onUnmounted(() => {
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': isLoadingHermesStatus }" />
         </button>
-        <button
-          type="button"
-          @click="handleSaveIntegrations(false)"
-          :disabled="isSavingConfig || isLoadingConfig"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-border bg-bg-secondary text-text text-xs font-bold hover:border-primary disabled:opacity-50 transition-colors cursor-pointer"
-        >
-          <Save class="w-4 h-4" />
-          {{ isSavingConfig ? 'Salvando...' : 'Salvar' }}
-        </button>
-        <button
-          type="button"
-          @click="handleSaveIntegrations(true)"
-          :disabled="isSavingConfig || isSyncingHermes || isLoadingConfig"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors cursor-pointer shadow-sm"
-        >
-          <Sparkles class="w-4 h-4" />
-          {{ isSyncingHermes ? 'Sincronizando...' : 'Salvar e sincronizar' }}
-        </button>
+        <span class="text-xs text-text-muted" role="status">
+          {{ isSavingConfig || isSyncingHermes ? 'Salvando...' : 'Salvamento automático' }}
+        </span>
       </div>
     </header>
 
@@ -1338,8 +1369,10 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <div v-if="isLoadingConfig && !['report', 'prompts', 'approvals', 'workflows', 'voice_clone'].includes(activeTab)" class="py-16 flex justify-center">
-      <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
+    <div v-if="isLoadingConfig && !['report', 'prompts', 'approvals', 'feedbacks', 'workflows', 'voice_clone'].includes(activeTab)" class="space-y-3" aria-busy="true">
+      <SkeletonBlock class="h-6 w-1/3" />
+      <SkeletonBlock class="h-24 w-full" />
+      <SkeletonBlock class="h-24 w-full" />
     </div>
 
     <template v-else>
@@ -1356,6 +1389,7 @@ onUnmounted(() => {
         @run-cefr-review-now="handleRunCefrReviewNow"
       />
 
+      <FeedbacksSection v-else-if="activeTab === 'feedbacks'" />
       <AgentApprovalsTab
         v-else-if="activeTab === 'approvals'"
         ref="approvalsTabRef"

@@ -29,9 +29,9 @@
   --danger: hsl(355 78% 60%);
   --accent: hsl(330 85% 55%);
 
-  --shadow-sm: 0 1px 2px rgba(0,0,0,0.05);
-  --shadow-md: 0 4px 12px rgba(0,0,0,0.06);
-  --shadow-lg: 0 12px 32px rgba(0,0,0,0.08);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.08);
   --shadow-glow: 0 0 20px hsla(258, 80%, 58%, 0.12);
 
   --primary-soft: hsl(258 45% 95%);
@@ -53,26 +53,33 @@
 }
 
 /* DARK MODE */
-.dark, [data-theme='dark'] {
-  --bg: hsl(250 28% 7%);
-  --bg-secondary: hsl(250 25% 10%);
-  --surface: hsl(250 22% 13%);
-  --surface-hover: hsl(250 20% 16%);
-  --surface-hover-list-chat: #795b8082;
-  --card: hsl(250 22% 13%);
-  
-  --border: hsla(258 40% 55% / 0.18);
-  --text: hsl(250 20% 94%);
-  --text-muted: hsl(250 12% 58%);
-  --text-subtle: hsl(250 10% 42%);
-  
-  --input-bg: hsl(250 25% 9%);
+.dark,
+[data-theme='dark'] {
+  --bg: #131114;
+  --bg-secondary: #19161B;
+  --surface: #211D23;
+  --surface-hover: #2A252D;
+  --surface-hover-list-chat: #2A252D;
+  --card: #211D23;
+  --input-bg: #19161B;
+
+  --border: #362F39;
+  --border-focus: rgba(184, 145, 191, 0.55);
+
+  --text: #EFEAF0;
+  --text-muted: #A097A3;
+  --text-subtle: #736B77;
+
+  --primary: #B891BF;
+  --primary-hover: #C7A5CD;
+  --primary-dim: rgba(184, 145, 191, 0.14);
+  --primary-glow: rgba(184, 145, 191, 0.25);
   --accent: hsl(330 75% 65%);
-  
-  --shadow-sm: 0 1px 3px rgba(0,0,0,0.4);
-  --shadow-md: 0 4px 16px rgba(0,0,0,0.45);
-  --shadow-lg: 0 12px 40px rgba(0,0,0,0.55);
-  --shadow-glow: 0 0 24px hsla(258, 80%, 58%, 0.18);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --shadow-glow: 0 0 24px rgba(184, 145, 191, 0.14);
 }
 
 /* Base */
@@ -98,13 +105,19 @@
     color: var(--text);
   }
 
-  h1, h2, h3, h4, h5, h6 {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
     font-family: var(--font-display, 'Sora', sans-serif);
     font-weight: 700;
     line-height: 1.2;
   }
 
-  img, video {
+  img,
+  video {
     max-width: 100%;
     height: auto;
   }
@@ -131,15 +144,44 @@
     background-color: var(--surface);
     color: var(--text);
   }
+
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  input:not([type=checkbox], [type=radio], [type=range], [type=file]),
+  textarea,
+  select {
+    background-color: var(--input-bg);
+    color: var(--text);
+  }
+}
+
+.bg-input {
+  background-color: var(--input-bg);
+}
+
+.dark .bg-primary.text-white {
+  color: var(--bg);
 }
 
 /* Scrollbar */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
   background-color: var(--border);
   border-radius: 9999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--text-subtle);
 }
@@ -150,27 +192,39 @@
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
+
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
+
   .custom-scrollbar::-webkit-scrollbar {
     width: 4px;
   }
+
   .custom-scrollbar::-webkit-scrollbar-track {
     background: transparent;
   }
+
   .custom-scrollbar::-webkit-scrollbar-thumb {
     background-color: var(--primary-dim);
     border-radius: 9999px;
   }
+
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background-color: var(--border-focus);
   }
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .animate-fade-in {
@@ -180,30 +234,71 @@
 
 /* Voice Avatar Animations & Rings */
 @keyframes ring-idle {
-  0%, 100% { opacity: 0.4; transform: scale(1); }
-  50%       { opacity: 0.8; transform: scale(1.02); }
+
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.8;
+    transform: scale(1.02);
+  }
 }
 
 @keyframes ring-listen {
-  0%   { box-shadow: 0 0 0 0    rgba(52, 211, 153, 0.5); opacity: 0.7; }
-  60%  { box-shadow: 0 0 0 12px rgba(52, 211, 153, 0);   opacity: 1; }
-  100% { box-shadow: 0 0 0 0    rgba(52, 211, 153, 0);   opacity: 0.7; }
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
+    opacity: 0.7;
+  }
+
+  60% {
+    box-shadow: 0 0 0 12px rgba(52, 211, 153, 0);
+    opacity: 1;
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+    opacity: 0.7;
+  }
 }
 
 @keyframes ring-process {
-  0%, 100% { opacity: 0.5; transform: scale(1); }
-  50%       { opacity: 0.9; transform: scale(1.02); }
+
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.9;
+    transform: scale(1.02);
+  }
 }
 
 @keyframes ring-speak {
-  0%   { box-shadow: 0 0 0 0    rgba(124, 58, 237, 0.55); opacity: 0.7; }
-  60%  { box-shadow: 0 0 0 14px rgba(124, 58, 237, 0);    opacity: 1; }
-  100% { box-shadow: 0 0 0 0    rgba(124, 58, 237, 0);    opacity: 0.7; }
+  0% {
+    box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.55);
+    opacity: 0.7;
+  }
+
+  60% {
+    box-shadow: 0 0 0 14px rgba(124, 58, 237, 0);
+    opacity: 1;
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(124, 58, 237, 0);
+    opacity: 0.7;
+  }
 }
 
 .animate-ring-idle {
   animation: ring-idle 3s ease-in-out infinite;
 }
+
 .animate-ring-idle-delayed {
   animation: ring-idle 3s ease-in-out infinite 0.8s;
 }
@@ -211,6 +306,7 @@
 .animate-ring-listen {
   animation: ring-listen 1.4s ease-in-out infinite;
 }
+
 .animate-ring-listen-delayed {
   animation: ring-listen 1.4s ease-in-out infinite 0.35s;
 }
@@ -218,6 +314,7 @@
 .animate-ring-process {
   animation: ring-process 1.8s ease-in-out infinite;
 }
+
 .animate-ring-process-delayed {
   animation: ring-process 1.8s ease-in-out infinite 0.5s;
 }
@@ -225,6 +322,7 @@
 .animate-ring-speak {
   animation: ring-speak 1.2s ease-in-out infinite;
 }
+
 .animate-ring-speak-delayed {
   animation: ring-speak 1.2s ease-in-out infinite 0.3s;
 }
@@ -237,6 +335,7 @@
     opacity: 0;
     transform: translateY(10px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -248,10 +347,12 @@
     opacity: 0;
     transform: translate3d(0, 10px, 0) scale(0.84);
   }
+
   70% {
     opacity: 1;
     transform: translate3d(0, -2px, 0) scale(1.03);
   }
+
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
@@ -259,19 +360,39 @@
 }
 
 @keyframes tatiHaloRotate {
-  from { transform: rotate(0deg) translateZ(0); }
-  to   { transform: rotate(360deg) translateZ(0); }
+  from {
+    transform: rotate(0deg) translateZ(0);
+  }
+
+  to {
+    transform: rotate(360deg) translateZ(0);
+  }
 }
 
 @keyframes tatiAmbientFloat {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50%      { transform: translate3d(0, -4px, 0); }
+
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
 }
 
 @keyframes tatiIntroFadeOut {
-  0%   { opacity: 1; }
-  72%  { opacity: 1; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 1;
+  }
+
+  72% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
 }
 
 @keyframes dashSectionEnter {
@@ -279,6 +400,7 @@
     opacity: 0;
     transform: translate3d(0, 14px, 0) scale(0.99);
   }
+
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
@@ -311,15 +433,19 @@
 .dash-enter {
   animation: dashSectionEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
 .dash-stagger-1 {
   animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
 }
+
 .dash-stagger-2 {
   animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 130ms both;
 }
+
 .dash-stagger-3 {
   animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
 }
+
 .dash-stagger-4 {
   animation: dashSectionEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) 270ms both;
 }
@@ -355,6 +481,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .tati-page-enter,
   .tati-logo-entrance,
   .tati-logo-halo-spin,

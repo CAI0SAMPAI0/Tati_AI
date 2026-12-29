@@ -18,9 +18,32 @@ export interface User {
   focus?: string;
 }
 
+export type TwoFactorChannel = 'email' | 'whatsapp';
+
 export interface AuthLoginResponse {
   access_token: string;
+  refresh_token?: string;
   user: User;
+}
+
+export interface TwoFactorChallengeResponse {
+  requires_2fa: true;
+  challenge_token: string;
+  preferred_channel: TwoFactorChannel;
+  has_email: boolean;
+  masked_email?: string;
+  has_whatsapp: boolean;
+  masked_whatsapp?: string;
+}
+
+export type AuthLoginResult = AuthLoginResponse | TwoFactorChallengeResponse;
+
+export interface TwoFactorSendResponse {
+  otp_id: string;
+  channel: TwoFactorChannel;
+  masked_destination: string;
+  expires_in?: number;
+  cooldown_seconds?: number;
 }
 
 export interface RegisterPayload {

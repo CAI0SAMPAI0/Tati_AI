@@ -183,11 +183,10 @@ const testQueryResults = ref<RagQueryResultItem[]>([]);
 const testQueryExecuted = ref(false);
 const testQueryTotalIndexed = ref(0);
 
-// Google Drive (20 GB Streaming) Connector Panel
-const showDrivePanel = ref(true);
-const driveFolderUrl = ref(
-  'https://drive.google.com/drive/folders/11V1PBdnTc51UC2giYb8kUwKuzgpodlMY?usp=sharing',
-);
+// Google Drive Connector Panel (recolhido por padrão para manter a tela limpa)
+const showDrivePanel = ref(false);
+const editingFolder = ref(false);
+const driveFolderUrl = ref('');
 const driveSubfolders = ref<DriveSubfolderItem[]>([]);
 const selectedDriveFolderIds = ref<string[]>([]);
 const isLoadingDriveFolders = ref(false);
@@ -238,14 +237,12 @@ function formatBytes(bytes?: number): string {
 
 function sourceBadgeClass(source: string): string {
   switch (source) {
-    case 'GOOGLE_DRIVE':
-      return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20';
-    case 'NOTION':
-      return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20';
     case 'CEFR':
-      return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20';
+      return 'bg-primary/10 text-primary border-primary/20';
+    case 'GOOGLE_DRIVE':
+    case 'NOTION':
     default:
-      return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20';
+      return 'bg-bg-secondary text-text-muted border-border';
   }
 }
 
@@ -567,7 +564,10 @@ async function fetchDriveConfig() {
       if (res.last_synced_at) driveLastSyncedAt.value = res.last_synced_at;
       if (res.job) {
         driveJob.value = res.job;
-        if (res.job.running) startDrivePolling();
+        if (res.job.running) {
+          showDrivePanel.value = true;
+          startDrivePolling();
+        }
       }
     }
   } catch {}
@@ -673,170 +673,146 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Top Banner & Actions -->
-    <div class="bg-surface border border-border rounded-2xl p-5 md:p-6 shadow-xs">
+  <div class="space-y-5">
+    <!-- Compact Header & Primary Actions -->
+    <div class="bg-surface border border-border rounded-2xl p-5 shadow-xs">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div class="flex items-start gap-3.5">
-          <div class="w-11 h-11 rounded-xl bg-primary/15 border border-primary/20 flex items-center justify-center shrink-0 text-primary">
-            <Brain class="w-6 h-6" />
+        <div class="flex items-center gap-3.5 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-primary/12 border border-primary/20 flex items-center justify-center shrink-0 text-primary">
+            <Brain class="w-5 h-5" />
           </div>
-          <div>
-            <h2 class="text-lg font-bold text-text leading-tight">
-              RAG & Knowledge Base
-            </h2>
-            <p class="text-xs text-text-muted mt-0.5 max-w-2xl">
-              Manage every knowledge source Tatiana AI retrieves from during student chats: CEFR curriculum guides & decks, Google Drive mirror (privacy-filtered), selected Notion pages, and direct uploads.
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h2 class="text-base font-bold text-text leading-tight">
+                RAG &amp; Knowledge Base
+              </h2>
+              <div class="inline-flex items-center gap-2 text-[0.7rem] font-semibold text-text-muted bg-bg-secondary border border-border rounded-full px-2.5 py-0.5">
+                <span><strong class="text-text">{{ stats.active }}</strong> ativos</span>
+                <span class="opacity-40">/</span>
+                <span><strong class="text-text">{{ stats.vector_store_chunks }}</strong> chunks</span>
+              </div>
+            </div>
+            <p class="text-xs text-text-muted mt-0.5">
+              Fontes de conhecimento usadas pela Tatiana AI no chat (CEFR, Drive, Notion e uploads).
             </p>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             @click="showTestQuery = !showTestQuery"
-            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer"
             :class="
               showTestQuery
-                ? 'bg-primary/15 text-primary border-primary/30'
-                : 'bg-bg border-border text-text hover:bg-surface-hover'
+                ? 'bg-primary/12 text-primary border-primary/30'
+                : 'bg-bg border-border text-text-muted hover:text-text hover:bg-surface-hover'
             "
           >
-            <Sparkles class="w-4 h-4" />
-            <span>Test RAG Search</span>
+            <Sparkles class="w-3.5 h-3.5" />
+            <span>Testar busca</span>
           </button>
 
           <button
             type="button"
             @click="handleSyncSources"
             :disabled="isSyncing"
-            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs transition-all cursor-pointer"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-bg border border-border hover:bg-surface-hover hover:border-primary/40 disabled:opacity-60 text-text transition-all cursor-pointer"
           >
-            <RefreshCw class="w-4 h-4" :class="isSyncing ? 'animate-spin' : ''" />
-            <span>{{ isSyncing ? 'Syncing Sources...' : 'Sync External Sources' }}</span>
+            <RefreshCw class="w-3.5 h-3.5 text-primary" :class="isSyncing ? 'animate-spin' : ''" />
+            <span>{{ isSyncing ? 'Sincronizando...' : 'Sincronizar' }}</span>
           </button>
 
           <button
             type="button"
             @click="openAddModal"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white shadow-glow transition-all cursor-pointer"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-hover text-white shadow-xs transition-all cursor-pointer"
           >
-            <Plus class="w-4 h-4" />
-            <span>Add Material</span>
+            <Plus class="w-3.5 h-3.5" />
+            <span>Adicionar</span>
           </button>
-        </div>
-      </div>
-
-      <!-- KPI Summary Cards -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5 pt-5 border-t border-border">
-        <div class="rounded-xl bg-bg-secondary/60 border border-border p-3.5">
-          <div class="flex items-center justify-between text-text-muted text-[0.68rem] font-bold uppercase tracking-wider">
-            <span>Total Materials</span>
-            <Database class="w-3.5 h-3.5 text-primary" />
-          </div>
-          <div class="text-2xl font-extrabold text-text mt-1">{{ stats.total }}</div>
-          <div class="text-[0.7rem] text-text-muted mt-0.5">
-            {{ stats.active }} active · {{ stats.inactive }} paused
-          </div>
-        </div>
-
-        <div class="rounded-xl bg-bg-secondary/60 border border-border p-3.5">
-          <div class="flex items-center justify-between text-text-muted text-[0.68rem] font-bold uppercase tracking-wider">
-            <span>Vector Index</span>
-            <Layers class="w-3.5 h-3.5 text-indigo-500" />
-          </div>
-          <div class="text-2xl font-extrabold text-text mt-1">{{ stats.vector_store_chunks }}</div>
-          <div class="text-[0.7rem] text-text-muted mt-0.5">
-            chunks searchable live
-          </div>
-        </div>
-
-        <div class="rounded-xl bg-bg-secondary/60 border border-border p-3.5">
-          <div class="flex items-center justify-between text-text-muted text-[0.68rem] font-bold uppercase tracking-wider">
-            <span>CEFR & Guides</span>
-            <BookOpen class="w-3.5 h-3.5 text-blue-500" />
-          </div>
-          <div class="text-2xl font-extrabold text-text mt-1">{{ stats.by_source?.CEFR ?? 0 }}</div>
-          <div class="text-[0.7rem] text-text-muted mt-0.5">
-            curricular sources
-          </div>
-        </div>
-
-        <div class="rounded-xl bg-bg-secondary/60 border border-border p-3.5">
-          <div class="flex items-center justify-between text-text-muted text-[0.68rem] font-bold uppercase tracking-wider">
-            <span>Drive / Notion / Local</span>
-            <HardDrive class="w-3.5 h-3.5 text-emerald-500" />
-          </div>
-          <div class="text-2xl font-extrabold text-text mt-1">
-            {{ (stats.by_source?.GOOGLE_DRIVE ?? 0) + (stats.by_source?.NOTION ?? 0) + (stats.by_source?.LOCAL_UPLOAD ?? 0) }}
-          </div>
-          <div class="text-[0.7rem] text-text-muted mt-0.5">
-            {{ stats.by_source?.GOOGLE_DRIVE ?? 0 }} Drive · {{ stats.by_source?.NOTION ?? 0 }} Notion · {{ stats.by_source?.LOCAL_UPLOAD ?? 0 }} Local
-          </div>
         </div>
       </div>
     </div>
 
-    <!-- Google Drive Streaming Connector (20 GB Safe + pgvector + PDF Page Citations) -->
+    <!-- Google Drive Connector (compacto e sem expor o link da pasta) -->
     <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">
       <button
         type="button"
         @click="showDrivePanel = !showDrivePanel"
-        class="w-full px-5 py-4 flex items-center justify-between gap-3 hover:bg-bg-secondary/30 transition-colors cursor-pointer"
+        class="w-full px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-bg-secondary/30 transition-colors cursor-pointer"
       >
-        <div class="flex items-center gap-3 text-left">
-          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-            <CloudDownload class="w-5 h-5" />
+        <div class="flex items-center gap-3 text-left min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
+            <CloudDownload class="w-4 h-4" />
           </div>
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <h3 class="text-sm font-bold text-text">Google Drive Streaming Connector (pgvector)</h3>
-              <span class="text-[0.62rem] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                0 GB Disk · Up to 300 MB/PDF · Page Citations
-              </span>
-              <span
-                v-if="driveJob.running"
-                class="text-[0.62rem] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary animate-pulse"
-              >
-                Indexing {{ driveProgressPct }}%
-              </span>
-            </div>
-            <p class="text-[0.7rem] text-text-muted mt-0.5">
-              Connect a shared Google Drive folder link, pick which pedagogical subfolders to index (PESSOAIS is always hard-blocked), and stream PDFs/DOCX/PPTX directly into pgvector.
-            </p>
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <h3 class="text-xs font-bold text-text">Google Drive</h3>
+            <span class="text-[0.68rem] font-medium px-2 py-0.5 rounded-full bg-bg-secondary border border-border text-text-muted">
+              {{ driveFolderUrl ? 'Pasta conectada' : 'Pasta não configurada' }}
+            </span>
+            <span
+              v-if="driveJob.running"
+              class="text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary animate-pulse"
+            >
+              Indexando {{ driveProgressPct }}%
+            </span>
           </div>
         </div>
         <ChevronUp v-if="showDrivePanel" class="w-4 h-4 text-text-muted shrink-0" />
         <ChevronDown v-else class="w-4 h-4 text-text-muted shrink-0" />
       </button>
 
-      <div v-if="showDrivePanel" class="px-5 pb-5 pt-1 border-t border-border space-y-4">
-        <!-- Folder Link Input -->
-        <div class="flex flex-col md:flex-row gap-2.5 pt-3">
-          <input
-            v-model="driveFolderUrl"
-            type="text"
-            placeholder="https://drive.google.com/drive/folders/..."
-            class="flex-1 px-3.5 py-2.5 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500/50"
-          />
-          <button
-            type="button"
-            @click="handleLoadDriveFolders"
-            :disabled="isLoadingDriveFolders"
-            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-bg border border-border hover:bg-surface-hover text-text transition-all cursor-pointer disabled:opacity-60 shrink-0"
-          >
-            <FolderOpen class="w-4 h-4 text-emerald-500" />
-            <span>{{ isLoadingDriveFolders ? 'Loading Folders...' : 'Load Drive Folders' }}</span>
-          </button>
-          <button
-            type="button"
-            @click="handleStartDriveSync"
-            :disabled="isStartingDriveSync || driveJob.running"
-            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white shadow-xs transition-all cursor-pointer shrink-0"
-          >
-            <RefreshCw class="w-4 h-4" :class="driveJob.running || isStartingDriveSync ? 'animate-spin' : ''" />
-            <span>{{ driveJob.running ? 'Indexing in Background...' : 'Index Selected Folders' }}</span>
-          </button>
+      <div v-if="showDrivePanel" class="px-5 pb-4 pt-3 border-t border-border space-y-3.5">
+        <!-- Folder controls (link oculto por padrão) -->
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div v-if="!editingFolder" class="flex items-center gap-2.5 text-xs text-text-muted">
+            <span>{{ driveFolderUrl ? 'Pasta do Google Drive vinculada.' : 'Nenhuma pasta vinculada ainda.' }}</span>
+            <button
+              type="button"
+              class="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              @click="editingFolder = true"
+            >
+              {{ driveFolderUrl ? 'Alterar pasta' : 'Definir pasta' }}
+            </button>
+          </div>
+          <div v-else class="flex flex-1 min-w-[260px] items-center gap-2">
+            <input
+              v-model="driveFolderUrl"
+              type="password"
+              autocomplete="off"
+              placeholder="Cole o link da pasta do Google Drive..."
+              class="flex-1 px-3 py-2 bg-bg border border-border rounded-xl text-xs text-text outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/50"
+            />
+            <button
+              type="button"
+              @click="editingFolder = false"
+              class="px-3 py-2 rounded-xl text-xs font-semibold bg-bg border border-border text-text-muted hover:text-text cursor-pointer"
+            >
+              Concluir
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              @click="handleLoadDriveFolders"
+              :disabled="isLoadingDriveFolders"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-bg border border-border hover:bg-surface-hover text-text transition-all cursor-pointer disabled:opacity-60"
+            >
+              <FolderOpen class="w-3.5 h-3.5 text-primary" />
+              <span>{{ isLoadingDriveFolders ? 'Carregando...' : 'Listar pastas' }}</span>
+            </button>
+            <button
+              type="button"
+              @click="handleStartDriveSync"
+              :disabled="isStartingDriveSync || driveJob.running"
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-hover disabled:opacity-60 text-white shadow-xs transition-all cursor-pointer"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="driveJob.running || isStartingDriveSync ? 'animate-spin' : ''" />
+              <span>{{ driveJob.running ? 'Indexando...' : 'Indexar selecionadas' }}</span>
+            </button>
+          </div>
         </div>
 
         <!-- Live Progress Banner -->
@@ -848,7 +824,7 @@ onUnmounted(() => {
               ? 'bg-red-500/5 border-red-500/25'
               : driveJob.running
               ? 'bg-primary/5 border-primary/25'
-              : 'bg-emerald-500/5 border-emerald-500/25'
+              : 'bg-primary/5 border-primary/25'
           "
         >
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -857,7 +833,7 @@ onUnmounted(() => {
             </span>
             <span class="text-[0.7rem] font-semibold text-text-muted">
               {{ driveJob.processed || 0 }} / {{ driveJob.total_discovered || 0 }} files ·
-              <strong class="text-emerald-600 dark:text-emerald-400">{{ driveJob.indexed_files || 0 }} indexed</strong> ·
+              <strong class="text-primary dark:text-primary">{{ driveJob.indexed_files || 0 }} indexed</strong> ·
               {{ driveJob.skipped_files || 0 }} skipped ·
               +{{ driveJob.total_chunks_added || 0 }} chunks
             </span>
@@ -865,7 +841,7 @@ onUnmounted(() => {
           <div class="w-full h-2 rounded-full bg-bg-secondary overflow-hidden">
             <div
               class="h-full transition-all duration-300 rounded-full"
-              :class="driveJob.status === 'error' ? 'bg-red-500' : 'bg-emerald-500'"
+              :class="driveJob.status === 'error' ? 'bg-red-500' : 'bg-primary'"
               :style="{ width: `${driveJob.running ? driveProgressPct : 100}%` }"
             />
           </div>
@@ -922,7 +898,7 @@ onUnmounted(() => {
                 sf.is_forbidden
                   ? 'bg-red-500/5 border-red-500/20 text-red-500/80 cursor-not-allowed'
                   : selectedDriveFolderIds.includes(sf.id)
-                  ? 'bg-emerald-500/10 border-emerald-500/35 text-text font-semibold cursor-pointer'
+                  ? 'bg-primary/10 border-primary/35 text-text font-semibold cursor-pointer'
                   : 'bg-bg border-border text-text-muted hover:bg-surface-hover cursor-pointer'
               "
             >
@@ -932,7 +908,7 @@ onUnmounted(() => {
                   v-else
                   type="checkbox"
                   :checked="selectedDriveFolderIds.includes(sf.id)"
-                  class="rounded border-border text-emerald-600 pointer-events-none shrink-0"
+                  class="rounded border-border text-primary pointer-events-none shrink-0"
                   readonly
                 />
                 <span class="truncate">{{ sf.name }}</span>
@@ -1012,13 +988,13 @@ onUnmounted(() => {
               <span class="font-bold text-xs text-text">{{ hit.title }}</span>
               <span
                 v-if="hit.page"
-                class="text-[0.65rem] font-extrabold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/20"
+                class="text-[0.65rem] font-extrabold px-2 py-0.5 rounded-full bg-primary/15 text-primary dark:text-primary border border-primary/20"
               >
                 Page {{ hit.page }}
               </span>
             </div>
             <div class="flex items-center gap-2">
-              <span class="text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <span class="text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary dark:text-primary">
                 Score: {{ Math.round(hit.score * 100) }}%
               </span>
               <span class="text-[0.65rem] font-semibold px-2 py-0.5 rounded-full bg-surface border border-border text-text-muted uppercase">
@@ -1095,7 +1071,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="handleSyncSources"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary cursor-pointer"
           >
             Sync Sources
           </button>
@@ -1198,7 +1174,7 @@ onUnmounted(() => {
                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[0.68rem] font-bold border transition-all cursor-pointer disabled:opacity-50"
                   :class="
                     m.is_active
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25 hover:bg-emerald-500/20'
+                      ? 'bg-primary/10 text-primary dark:text-primary border-primary/25 hover:bg-primary/20'
                       : 'bg-bg-secondary text-text-muted border-border hover:text-text'
                   "
                   :title="m.is_active ? 'Click to pause from RAG search' : 'Click to enable & index in RAG'"
@@ -1225,7 +1201,7 @@ onUnmounted(() => {
                     type="button"
                     @click="openEditModal(m)"
                     title="Edit material"
-                    class="p-1.5 rounded-lg border border-border bg-bg hover:bg-surface-hover text-text-muted hover:text-indigo-500 transition-colors cursor-pointer"
+                    class="p-1.5 rounded-lg border border-border bg-bg hover:bg-surface-hover text-text-muted hover:text-primary transition-colors cursor-pointer"
                   >
                     <PenLine class="w-3.5 h-3.5" />
                   </button>

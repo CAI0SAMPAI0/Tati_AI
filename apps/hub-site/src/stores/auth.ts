@@ -42,8 +42,8 @@ export const useAuthStore = defineStore('hubAuth', () => {
     }
   }
 
-  function saveSession(nextToken: string, nextUser: User) {
-    saveStoredSession({ token: nextToken, user: nextUser });
+  function saveSession(nextToken: string, nextUser: User, nextRefreshToken?: string) {
+    saveStoredSession({ token: nextToken, user: nextUser, refreshToken: nextRefreshToken });
     token.value = nextToken;
     user.value = nextUser;
   }

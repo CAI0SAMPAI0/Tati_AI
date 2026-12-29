@@ -557,7 +557,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="fixed inset-0 bg-[#f4f7ff] dark:bg-[#05060b] flex flex-col md:flex-row font-sans overflow-hidden">
+  <div class="fixed inset-0 bg-[#f4f7ff] dark:bg-[var(--bg)] flex flex-col md:flex-row font-sans overflow-hidden">
     <div
       class="fixed inset-0 pointer-events-none overflow-hidden z-0 bg-gradient-to-b from-primary/[0.03] to-transparent" />
 
@@ -584,17 +584,17 @@ onUnmounted(() => {
 
     <!-- Left Column (Desktop) / Top Section (Mobile) -->
     <div
-      class="w-full md:w-[42%] lg:w-[38%] h-[34vh] sm:h-[32vh] md:h-full shrink-0 relative flex flex-col items-center justify-center px-2.5 pt-2 pb-1.5 sm:p-8 bg-white/95 dark:bg-[#0f1120]/95 border-b md:border-b-0 md:border-r border-border z-20 shadow-xl transition-all animate-in fade-in slide-in-from-left-8 duration-300">
+      class="w-full md:w-[42%] lg:w-[38%] h-[34vh] sm:h-[32vh] md:h-full shrink-0 relative flex flex-col items-center justify-center px-2.5 pt-2 pb-1.5 sm:p-8 bg-white/95 dark:bg-[var(--bg-secondary)] border-b md:border-b-0 md:border-r border-border z-20 shadow-xl transition-all animate-in fade-in slide-in-from-left-8 duration-300">
       <!-- Top Left: Back Button & New Conversation -->
       <div class="absolute top-2.5 sm:top-6 left-3 sm:left-6 flex items-center gap-2 sm:gap-3">
         <button type="button" @click="handleGoBack"
-          class="flex items-center gap-2 px-2.5 sm:px-4 py-1 sm:py-2 rounded-xl bg-white dark:bg-[#1a1c2e] border border-border text-text hover:text-primary transition-all active:scale-95 shadow-sm group cursor-pointer">
+          class="flex items-center gap-2 px-2.5 sm:px-4 py-1 sm:py-2 rounded-xl bg-white dark:bg-[var(--surface)] border border-border text-text hover:text-primary transition-all active:scale-95 shadow-sm group cursor-pointer">
           <ArrowLeft class="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
           <span class="text-[9px] sm:text-[10px] font-black uppercase tracking-widest">Back</span>
         </button>
 
         <button v-if="!simulationId" type="button" @click="handleNewVoiceConversation"
-          class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-2 rounded-xl bg-white dark:bg-[#1a1c2e] border border-border text-text-muted hover:text-primary transition-all active:scale-95 shadow-sm cursor-pointer"
+          class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-2 rounded-xl bg-white dark:bg-[var(--surface)] border border-border text-text-muted hover:text-primary transition-all active:scale-95 shadow-sm cursor-pointer"
           title="Start a new voice conversation">
           <Plus class="w-3.5 h-3.5" />
           <span class="text-[9px] sm:text-[10px] font-black uppercase tracking-widest">New</span>
@@ -616,7 +616,7 @@ onUnmounted(() => {
         </button>
 
         <button type="button" @click="themeStore.toggleTheme"
-          class="p-1 sm:p-2.5 rounded-xl bg-white dark:bg-[#1a1c2e] border border-border text-text-muted hover:text-primary transition-all active:scale-95 shadow-sm cursor-pointer"
+          class="p-1 sm:p-2.5 rounded-xl bg-white dark:bg-[var(--surface)] border border-border text-text-muted hover:text-primary transition-all active:scale-95 shadow-sm cursor-pointer"
           title="Toggle theme">
           <Sun v-if="themeStore.isDark" class="w-4 h-4" />
           <Moon v-else class="w-4 h-4" />
@@ -659,7 +659,7 @@ onUnmounted(() => {
 
               <!-- Globe button opening full accent modal -->
               <button type="button" @click="isAccentMenuOpen = true" title="View and choose all accents"
-                class="p-1 sm:p-1.5 rounded-full bg-white/50 dark:bg-[#1a1c2e]/60 border border-white/60 dark:border-white/10 text-text-muted hover:text-primary transition-all active:scale-95 shadow-md text-xs flex items-center justify-center cursor-pointer">
+                class="p-1 sm:p-1.5 rounded-full bg-white/50 dark:bg-[var(--surface)] border border-white/60 dark:border-border text-text-muted hover:text-primary transition-all active:scale-95 shadow-md text-xs flex items-center justify-center cursor-pointer">
                 <Globe class="w-3.5 h-3.5 text-primary" />
               </button>
             </div>
@@ -672,7 +672,7 @@ onUnmounted(() => {
                 class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] sm:text-[10px] font-bold transition-all active:scale-95 cursor-pointer shadow-sm"
                 :class="idx === accentIndex
                     ? 'bg-primary text-white shadow-primary/30 ring-2 ring-primary/40 font-black scale-105'
-                    : 'bg-white/50 dark:bg-[#1a1c2e]/60 border border-white/60 dark:border-white/10 text-text-muted hover:text-primary hover:bg-white/80'
+                    : 'bg-white/50 dark:bg-[var(--surface)] border border-white/60 dark:border-border text-text-muted hover:text-primary hover:bg-white/80'
                   ">
                 <span>{{ acc.flag }}</span>
                 <span>{{ acc.shortLabel }}</span>
@@ -688,7 +688,7 @@ onUnmounted(() => {
           class="fixed inset-0 z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 dark:bg-black/85 animate-in fade-in duration-200">
           <div class="fixed inset-0 cursor-pointer" @click="isAccentMenuOpen = false" />
           <div
-            class="relative w-full sm:max-w-md bg-white dark:bg-[#111322] border border-border/80 dark:border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 sm:p-6 z-10 max-h-[85vh] flex flex-col space-y-4 animate-in slide-in-from-bottom-5 duration-300">
+            class="relative w-full sm:max-w-md bg-white dark:bg-[var(--surface)] border border-border/80 dark:border-border rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 sm:p-6 z-10 max-h-[85vh] flex flex-col space-y-4 animate-in slide-in-from-bottom-5 duration-300">
             <div class="flex items-center justify-between border-b border-border/40 pb-3 shrink-0">
               <div class="space-y-0.5">
                 <h3 class="text-base sm:text-lg font-black text-text flex items-center gap-2">
@@ -734,7 +734,7 @@ onUnmounted(() => {
 
     <!-- Right Column: Conversation Stream & Bottom Player Footer -->
     <div
-      class="flex-1 flex flex-col min-h-0 bg-white/5 dark:bg-[#05060b]/40 relative z-10 animate-in fade-in slide-in-from-right-8 duration-300">
+      class="flex-1 flex flex-col min-h-0 bg-white/5 dark:bg-[var(--bg)] relative z-10 animate-in fade-in slide-in-from-right-8 duration-300">
       <!-- Scrollable Message Transcript -->
       <div ref="scrollRef"
         class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-12 py-6 sm:py-10 space-y-6 sm:space-y-8 scrollbar-hide mask-fade-top-giant">
@@ -798,7 +798,7 @@ onUnmounted(() => {
               </span>
             </div>
             <div
-              class="px-5 py-3.5 rounded-[22px] rounded-tl-md bg-surface/90 dark:bg-[#151726]/80 backdrop-blur-2xl border border-border/60 dark:border-white/10 text-text shadow-xl flex items-center gap-2">
+              class="px-5 py-3.5 rounded-[22px] rounded-tl-md bg-surface/90 dark:bg-[var(--surface)] backdrop-blur-2xl border border-border/60 dark:border-border text-text shadow-xl flex items-center gap-2">
               <div class="flex items-center gap-1.5">
                 <span class="w-2.5 h-2.5 rounded-full bg-primary animate-bounce [animation-delay:-0.32s]" />
                 <span class="w-2.5 h-2.5 rounded-full bg-primary animate-bounce [animation-delay:-0.16s]" />
@@ -820,11 +820,11 @@ onUnmounted(() => {
 
       <!-- Bottom Audio Player & Big Floating Mic Footer -->
       <footer
-        class="p-2 sm:p-4 md:p-6 bg-white/95 dark:bg-[#0a0b14]/95 border-t border-border shrink-0 pb-safe max-w-full overflow-x-hidden">
+        class="p-2 sm:p-4 md:p-6 bg-white/95 dark:bg-[var(--bg-secondary)] border-t border-border shrink-0 pb-safe max-w-full overflow-x-hidden">
         <div class="max-w-full mx-auto flex flex-col md:flex-row items-center gap-4 md:gap-8 w-full overflow-x-hidden">
           <!-- Audio Playback & Speed Scrubber Bar -->
           <div
-            class="flex-1 w-full max-w-full min-w-0 bg-white/30 dark:bg-white/5 rounded-2xl sm:rounded-3xl p-2 sm:p-4 space-y-2 shadow-lg border border-white/20 overflow-x-hidden">
+            class="flex-1 w-full max-w-full min-w-0 bg-white/30 dark:bg-[var(--surface)] rounded-2xl sm:rounded-3xl p-2 sm:p-4 space-y-2 shadow-lg border border-white/20 dark:border-border overflow-x-hidden">
             <div class="flex items-center gap-2 sm:gap-4 max-w-full min-w-0 overflow-x-hidden">
               <button type="button" @click="togglePlayback" :disabled="!audioRef?.src"
                 class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl flex items-center justify-center transition-all shadow-md active:scale-90 shrink-0 cursor-pointer disabled:opacity-40"
@@ -873,7 +873,7 @@ onUnmounted(() => {
           <button type="button" title="Start speaking" aria-label="Start speaking"
             @click="state === 'listening' ? stopRecording() : startRecording()"
             :disabled="state === 'processing' || (!convId && !!simulationId)"
-            class="w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center transition-all duration-500 shadow-2xl active:scale-95 border-4 border-white/20 shrink-0 cursor-pointer"
+            class="w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center transition-all duration-500 shadow-2xl active:scale-95 border-4 border-white/20 dark:border-border shrink-0 cursor-pointer"
             :class="[
               !convId && simulationId
                 ? 'bg-text-subtle/20 opacity-50 cursor-not-allowed'

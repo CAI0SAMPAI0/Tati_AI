@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
 import { ref, computed } from 'vue';
 import {
   BookOpen,
@@ -198,9 +199,9 @@ const filteredPages = computed(() => {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-display font-bold text-text">Fontes de conhecimento do agente</h2>
-          <p class="text-xs text-text-muted">
-            Escolha quais materiais do Taty's English Class o agente usa para montar trilhas e responder dúvidas.
-          </p>
+          <HelpDrawer title="Fontes de conhecimento do agente">
+            <p>Escolha quais materiais do Taty's English Class o agente usa para montar trilhas e responder dúvidas.</p>
+          </HelpDrawer>
         </div>
         <span class="px-3 py-1 rounded-full text-xs font-bold bg-primarySoft dark:bg-bg-secondary text-primary">
           {{ activeSourcesCount }} de {{ APP_SOURCES.length }} ativas
@@ -242,9 +243,9 @@ const filteredPages = computed(() => {
         </div>
         <div>
           <h2 class="text-base font-display font-bold text-text">Regras das trilhas</h2>
-          <p class="text-xs text-text-muted">
-            Critérios pedagógicos que o agente segue ao sequenciar atividades e adaptar trilhas após a avaliação mensal.
-          </p>
+          <HelpDrawer title="Regras das trilhas">
+            <p>Critérios pedagógicos que o agente segue ao sequenciar atividades e adaptar trilhas após a avaliação mensal.</p>
+          </HelpDrawer>
         </div>
       </div>
 

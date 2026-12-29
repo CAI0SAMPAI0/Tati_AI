@@ -457,15 +457,32 @@ class GoogleCallbackView(APIView):
                     access_token=access_token_str,
                 )
                 if isinstance(token_res, dict) and token_res.get("requires_2fa"):
-                    fallback_front = get_frontend_url()
-                    ch_token = token_res.get("challenge_token", "")
+                    raw_2fa_origin = (origin_meta_tmp or {}).get("origin")
+                    target_front = (
+                        raw_2fa_origin
+                        if is_allowed_frontend_origin(raw_2fa_origin)
+                        else get_frontend_url()
+                    )
+                    ch_params = {
+                        "challenge_token": str(token_res.get("challenge_token") or ""),
+                        "preferred_channel": str(token_res.get("preferred_channel") or "email"),
+                        "has_email": "1" if token_res.get("has_email") else "0",
+                        "has_whatsapp": "1" if token_res.get("has_whatsapp") else "0",
+                    }
+                    if token_res.get("masked_email"):
+                        ch_params["masked_email"] = str(token_res["masked_email"])
+                    if token_res.get("masked_whatsapp"):
+                        ch_params["masked_whatsapp"] = str(token_res["masked_whatsapp"])
                     cache.set(
                         f"google_oauth_state_{state}",
                         {"ready": True, "requires_2fa": True, **token_res},
                         timeout=300,
                     )
+                    target_2fa_url = (
+                        f"{target_front.rstrip('/')}/login?{urlencode(ch_params)}"
+                    )
                     return HttpResponse(
-                        f"<script>window.location.replace({json.dumps(f'{fallback_front}/login?challenge_token={ch_token}')});</script>",
+                        f"<script>window.location.replace({json.dumps(target_2fa_url)});</script>",
                         content_type="text/html; charset=utf-8",
                     )
                 user_dict = token_res["user"]

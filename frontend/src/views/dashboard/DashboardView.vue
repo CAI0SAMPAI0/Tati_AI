@@ -23,7 +23,6 @@ import FlashcardsSection from '@/components/dashboard/FlashcardsSection.vue';
 import SimulationsSection from '@/components/dashboard/SimulationsSection.vue';
 import GamesSection from '@/components/dashboard/GamesSection.vue';
 import NewsSection from '@/components/dashboard/NewsSection.vue';
-import FeedbacksSection from '@/components/dashboard/FeedbacksSection.vue';
 import WhatsappSection from '@/components/dashboard/WhatsappSection.vue';
 import CefrSection from '@/components/dashboard/CefrSection.vue';
 import RagMaterialsSection from '@/components/dashboard/RagMaterialsSection.vue';
@@ -31,7 +30,6 @@ import ExamSection from '@/components/dashboard/ExamSection.vue';
 import LearningTrailsSection from '@/components/dashboard/LearningTrailsSection.vue';
 import PremiumSection from '@/components/dashboard/PremiumSection.vue';
 import TrailAgentSection from '@/components/dashboard/agent/TrailAgentSection.vue';
-import SystemHealthCard from '@/components/dashboard/SystemHealthCard.vue';
 import NotificationsDropdown from '@/components/layout/NotificationsDropdown.vue';
 import { useToast } from '@/composables/useToast';
 import {
@@ -80,7 +78,7 @@ const validSections: DashSection[] = [
 
 function normalizeSectionParam(raw?: string | null): DashSection | null {
   if (!raw) return null;
-  if (raw === 'config') return 'agent';
+  if (raw === 'config' || raw === 'feedbacks') return 'agent';
   return validSections.includes(raw as DashSection) ? (raw as DashSection) : null;
 }
 
@@ -132,6 +130,11 @@ function handleOpenStudentExam(username: string) {
 watch(
   () => route.query.tab,
   (newTab) => {
+    if (newTab === 'feedbacks') {
+      activeSection.value = 'agent';
+      router.replace({ query: { ...route.query, tab: 'agent', agent_tab: 'feedbacks' } });
+      return;
+    }
     const resolved = normalizeSectionParam(newTab as string);
     if (resolved && resolved !== activeSection.value) {
       activeSection.value = resolved;
@@ -140,7 +143,9 @@ watch(
 );
 
 onMounted(() => {
-  if (!route.query.tab) {
+  if (route.query.tab === 'feedbacks') {
+    router.replace({ query: { ...route.query, tab: 'agent', agent_tab: 'feedbacks' } });
+  } else if (!route.query.tab) {
     router.replace({ query: { ...route.query, tab: activeSection.value } });
   }
 });
@@ -494,29 +499,8 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
             />
           </div>
 
-          <!-- Product Banner Dividers -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 dash-stagger-2">
-            <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-primary/5 border border-primary/15 transition-colors hover:bg-primary/10">
-              <Users class="w-4 h-4 text-primary shrink-0" />
-              <span class="text-xs font-semibold text-primary">
-                Taty's Hub — English learning app (role: student / staff)
-              </span>
-            </div>
-            <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-success/5 border border-success/15 transition-colors hover:bg-success/10">
-              <ShoppingBag class="w-4 h-4 text-success shrink-0" />
-              <span class="text-xs font-semibold text-success">
-                Taty's Materials — Material store (role: buyer)
-              </span>
-            </div>
-          </div>
-
-          <!-- System & Infrastructure Health Panel (exclusivo Programador) -->
-          <div v-if="isProgramador" class="dash-stagger-3">
-            <SystemHealthCard />
-          </div>
-
           <!-- Recent Students Table -->
-          <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs dash-stagger-4">
+          <div class="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs dash-stagger-2">
             <div class="p-5 border-b border-border flex items-center justify-between">
               <div class="flex items-center gap-2">
                 <Users class="w-4 h-4 text-primary" />
@@ -724,9 +708,6 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
 
         <!-- 9. PREMIUM MATERIALS SECTION -->
         <PremiumSection v-else-if="activeSection === 'premium'" />
-
-        <!-- 10. FEEDBACKS SECTION -->
-        <FeedbacksSection v-else-if="activeSection === 'feedbacks'" />
 
         <!-- 11. WHATSAPP CONFIG SECTION -->
         <WhatsappSection v-else-if="activeSection === 'whatsapp'" />

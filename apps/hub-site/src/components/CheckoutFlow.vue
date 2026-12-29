@@ -209,8 +209,8 @@ async function handleCheckout() {
     } else if (data.username && data.password) {
       try {
         const loginRes = await loginWithCredentials(data.username, data.password);
-        if (loginRes?.data?.access_token && loginRes?.data?.user) {
-          authStore.saveSession(loginRes.data.access_token, loginRes.data.user);
+        if (loginRes?.data && 'access_token' in loginRes.data && loginRes.data.access_token && loginRes.data.user) {
+          authStore.saveSession(loginRes.data.access_token, loginRes.data.user, loginRes.data.refresh_token);
         }
       } catch (loginErr) {
         console.error('Erro ao autenticar automaticamente:', loginErr);

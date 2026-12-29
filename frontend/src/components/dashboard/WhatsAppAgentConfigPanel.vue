@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
 import { ref, computed } from 'vue';
 import {
   RefreshCw,
@@ -409,9 +410,9 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
           <h2 class="font-bold text-sm uppercase tracking-wider text-text">
             Grupos Permitidos para o Agente
           </h2>
-          <p class="text-xs text-text-muted">
-            Escolha exatamente quais grupos o Taty's Agent pode enviar mensagens quando você pedir pelo nome no chat.
-          </p>
+          <HelpDrawer title="Grupos Permitidos para o Agente">
+            <p>Escolha exatamente quais grupos o Taty's Agent pode enviar mensagens quando você pedir pelo nome no chat.</p>
+          </HelpDrawer>
         </div>
       </div>
 
@@ -564,9 +565,9 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">
               Formatos de Mensagem por Tipo de Notificação
             </h2>
-            <p class="text-xs text-text-muted">
-              Configure o jeito exato como você escreve avisos de atividades, mensalidades, aulas ou incentivos — o agente segue seus formatos automaticamente.
-            </p>
+            <HelpDrawer title="Formatos de Mensagem por Tipo de Notificação">
+              <p>Configure o jeito exato como você escreve avisos de atividades, mensalidades, aulas ou incentivos — o agente segue seus formatos automaticamente.</p>
+            </HelpDrawer>
           </div>
         </div>
 
@@ -713,9 +714,9 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">
               Agendamentos Mensais Automáticos
             </h2>
-            <p class="text-xs text-text-muted">
-              Defina quais notificações enviar todo mês, em qual dia/horário e se deve adiar para o próximo dia útil caso caia no sábado ou domingo.
-            </p>
+            <HelpDrawer title="Agendamentos Mensais Automáticos">
+              <p>Defina quais notificações enviar todo mês, em qual dia/horário e se deve adiar para o próximo dia útil caso caia no sábado ou domingo.</p>
+            </HelpDrawer>
           </div>
         </div>
 

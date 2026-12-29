@@ -1267,123 +1267,69 @@ async function handleExecuteClone() {
 </script>
 
 <template>
-  <div class="space-y-6 animate-fade-in">
-    <!-- Top Header & Controls -->
+  <div class="space-y-5">
+    <!-- Streamlined Top Header -->
     <div
-      class="bg-surface border border-border rounded-2xl p-5 md:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+      class="bg-surface border border-border rounded-2xl p-4 md:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4"
     >
-      <div class="flex items-center gap-3.5">
+      <div class="flex items-center gap-3.5 min-w-0">
         <div
-          class="w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"
+          class="w-10 h-10 rounded-xl bg-primary/12 border border-primary/20 flex items-center justify-center text-primary shrink-0"
         >
           <Compass class="w-5 h-5" />
         </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h2 class="text-lg md:text-xl font-display font-black text-text">Learning Trails</h2>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h2 class="text-base font-display font-bold text-text">Learning Trails</h2>
             <span
-              class="px-2 py-0.5 rounded-full text-[0.65rem] font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20"
+              class="inline-flex items-center gap-1.5 text-[0.7rem] font-medium text-text-muted"
+              role="status"
             >
-              Custom Per Student
+              <Loader2 v-if="autoSaveState === 'saving' || isSaving" class="w-3 h-3 animate-spin text-primary" />
+              <Check v-else-if="autoSaveState === 'saved'" class="w-3 h-3 text-primary" />
+              <span>
+                {{
+                  autoSaveState === 'saving' || isSaving
+                    ? 'Salvando...'
+                    : autoSaveState === 'saved'
+                    ? 'Salvo automaticamente'
+                    : 'Salvamento automático'
+                }}
+              </span>
             </span>
           </div>
           <p class="text-xs text-text-muted mt-0.5">
-            Create custom phases and activities for each student, clone trails across students, and generate exams directly from their trail.
+            Monte fases e atividades personalizadas por aluno, clone trilhas e gere provas por fase.
           </p>
         </div>
       </div>
 
-      <!-- Action Toolbar -->
-      <div class="flex flex-wrap items-center gap-2">
+      <!-- Compact Global Access Policy Toggle (sem verde berrante nem botão Salvar redundante) -->
+      <div class="flex items-center gap-2 shrink-0">
         <button
           type="button"
           :disabled="isTogglingTrailPolicy"
           @click="handleToggleTrailAccessPolicy"
           :class="[
-            'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50',
+            'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer disabled:opacity-50',
             trailRequiresPayment
-              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25'
-              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20',
+              ? 'bg-primary/12 text-primary border-primary/30 hover:bg-primary/20'
+              : 'bg-bg border-border text-text-muted hover:text-text hover:border-primary/35',
           ]"
-          title="Alternar entre acesso gratuito (atual) ou exclusivo para assinantes"
+          title="Alternar entre acesso gratuito ou exclusivo para assinantes"
         >
           <Loader2 v-if="isTogglingTrailPolicy" class="w-3.5 h-3.5 animate-spin" />
           <Lock v-else-if="trailRequiresPayment" class="w-3.5 h-3.5" />
-          <Unlock v-else class="w-3.5 h-3.5" />
-          <span>{{ trailRequiresPayment ? 'Trilha: Só Assinantes' : 'Trilha: Gratuita' }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="openCloneModal('from_student')"
-          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
-          title="Copy phases and activities from another student"
-        >
-          <Copy class="w-3.5 h-3.5 text-primary" />
-          <span>Copy from Student</span>
-        </button>
-
-        <button
-          type="button"
-          @click="openCloneModal('to_others')"
-          :disabled="!trail?.phases?.length"
-          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all disabled:opacity-50 cursor-pointer"
-          title="Clone this student's trail to other students"
-        >
-          <Users class="w-3.5 h-3.5 text-primary" />
-          <span>Clone to Students</span>
-        </button>
-
-        <button
-          type="button"
-          @click="handleAddPhase"
-          class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-surface hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
-        >
-          <Plus class="w-3.5 h-3.5 text-primary" />
-          <span>New Phase</span>
-        </button>
-
-        <button
-          v-if="trail?.phases?.length"
-          type="button"
-          @click="handleClearTrail"
-          class="p-2 rounded-xl text-xs font-bold bg-surface hover:bg-destructive/10 border border-border text-text-muted hover:text-destructive transition-all cursor-pointer"
-          title="Clear all phases from this student's trail"
-        >
-          <RotateCcw class="w-3.5 h-3.5" />
-        </button>
-
-        <span
-          v-if="autoSaveState === 'saving' || isSaving"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary/10 text-primary border border-primary/20"
-        >
-          <Loader2 class="w-3.5 h-3.5 animate-spin" />
-          <span>Auto-saving...</span>
-        </span>
-        <span
-          v-else-if="autoSaveState === 'saved'"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-success/10 text-success border border-success/25"
-        >
-          <Check class="w-3.5 h-3.5" />
-          <span>Saved</span>
-        </span>
-
-        <button
-          type="button"
-          @click="handleSaveTrail(false)"
-          :disabled="isSaving"
-          class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all disabled:opacity-50 cursor-pointer"
-        >
-          <Save class="w-3.5 h-3.5" />
-          <span>{{ isSaving ? 'Saving...' : 'Save Trail' }}</span>
+          <Unlock v-else class="w-3.5 h-3.5 text-primary" />
+          <span>{{ trailRequiresPayment ? 'Só assinantes' : 'Acesso gratuito' }}</span>
         </button>
       </div>
     </div>
 
-    <!-- Main Grid: Students Sidebar + Trail Workspace -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <!-- Main Grid: Sticky Students Sidebar + Trail Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <!-- Left Column: Students List -->
-      <div class="lg:col-span-4 xl:col-span-3 bg-surface border border-border rounded-2xl p-4 shadow-xs space-y-3.5">
+      <div class="lg:col-span-4 xl:col-span-3 bg-surface border border-border rounded-2xl p-4 shadow-xs space-y-3 lg:sticky lg:top-0 lg:max-h-[calc(100vh-8rem)] flex flex-col">
         <div class="flex items-center justify-between">
           <h3 class="text-xs font-bold uppercase tracking-wider text-text-muted">
             Students ({{ filteredStudents.length }})
@@ -1421,7 +1367,7 @@ async function handleExecuteClone() {
         </div>
 
         <!-- Students List -->
-        <div class="space-y-1 max-h-[560px] overflow-y-auto custom-scrollbar pr-1">
+        <div class="space-y-1 flex-1 min-h-0 max-h-[560px] lg:max-h-none overflow-y-auto custom-scrollbar pr-1">
           <button
             v-for="s in filteredStudents"
             :key="s.username"
@@ -1551,22 +1497,67 @@ async function handleExecuteClone() {
             </div>
           </div>
 
-          <!-- Editable Trail Title & Teacher Notes (Auto-saved silently) -->
-          <div v-if="trail" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-border/60">
-            <input
-              v-model="trail.title"
-              @input="scheduleAutoSave(650)"
-              type="text"
-              placeholder="Trail Title (e.g. Custom B1 Fluency Path)"
-              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary"
-            />
-            <input
-              v-model="trail.teacher_notes"
-              @input="scheduleAutoSave(650)"
-              type="text"
-              placeholder="Teacher guidance or notes for the student..."
-              class="w-full px-3 py-1.5 bg-bg-secondary border border-border rounded-xl text-xs text-text-muted focus:outline-none focus:border-primary"
-            />
+          <!-- Editable Trail Title & Teacher Notes + Contextual Actions -->
+          <div v-if="trail" class="space-y-3 pt-3 border-t border-border/60">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <input
+                v-model="trail.title"
+                @input="scheduleAutoSave(650)"
+                type="text"
+                placeholder="Título da trilha (ex.: Trilha B1 Conversação)"
+                class="w-full px-3 py-2 bg-bg border border-border rounded-xl text-xs font-semibold text-text focus:outline-none focus:border-primary"
+              />
+              <input
+                v-model="trail.teacher_notes"
+                @input="scheduleAutoSave(650)"
+                type="text"
+                placeholder="Orientações ou observações da professora..."
+                class="w-full px-3 py-2 bg-bg border border-border rounded-xl text-xs text-text-muted focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  @click="handleAddPhase"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover shadow-xs transition-all cursor-pointer"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                  <span>Nova Fase</span>
+                </button>
+                <button
+                  type="button"
+                  @click="openCloneModal('from_student')"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-bg hover:bg-surface-hover border border-border text-text transition-all cursor-pointer"
+                  title="Copiar fases e atividades de outro aluno"
+                >
+                  <Copy class="w-3.5 h-3.5 text-primary" />
+                  <span>Copiar de aluno</span>
+                </button>
+                <button
+                  type="button"
+                  @click="openCloneModal('to_others')"
+                  :disabled="!trail?.phases?.length"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-bg hover:bg-surface-hover border border-border text-text transition-all disabled:opacity-50 cursor-pointer"
+                  title="Clonar esta trilha para outros alunos"
+                >
+                  <Users class="w-3.5 h-3.5 text-primary" />
+                  <span>Clonar para alunos</span>
+                </button>
+              </div>
+
+              <button
+                v-if="trail?.phases?.length"
+                type="button"
+                @click="handleClearTrail"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-text-muted hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                title="Limpar todas as fases desta trilha"
+              >
+                <RotateCcw class="w-3.5 h-3.5" />
+                <span>Limpar trilha</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1622,23 +1613,35 @@ async function handleExecuteClone() {
               </div>
 
               <!-- Phase Controls -->
-              <div class="flex items-center gap-2 shrink-0">
-                <span class="text-xs font-semibold text-text-muted">
-                  {{ phase.steps.filter((s) => s.is_completed).length }} / {{ phase.steps.length }} completed
-                </span>
+              <div class="flex items-center gap-2.5 shrink-0">
+                <div class="flex items-center gap-2 min-w-[96px]">
+                  <div class="w-16 h-1.5 rounded-full bg-border/80 overflow-hidden">
+                    <div
+                      class="h-full rounded-full bg-primary transition-all duration-300"
+                      :style="{
+                        width: phase.steps.length
+                          ? `${Math.round((phase.steps.filter((s) => s.is_completed).length / phase.steps.length) * 100)}%`
+                          : '0%',
+                      }"
+                    />
+                  </div>
+                  <span class="text-[0.7rem] font-semibold text-text-muted tabular-nums">
+                    {{ phase.steps.filter((s) => s.is_completed).length }}/{{ phase.steps.length }}
+                  </span>
+                </div>
                 <button
                   type="button"
                   @click="openAddStepModal(phase.id)"
-                  class="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-all cursor-pointer"
+                  class="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-all cursor-pointer"
                 >
                   <Plus class="w-3.5 h-3.5" />
-                  <span>Add Activity</span>
+                  <span>Atividade</span>
                 </button>
                 <button
                   type="button"
                   @click="handleDeletePhase(pIdx)"
                   class="p-1.5 rounded-xl text-text-muted hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
-                  title="Delete phase"
+                  title="Excluir fase"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                 </button>

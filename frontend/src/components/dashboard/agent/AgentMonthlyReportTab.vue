@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue';
 import { ref, onMounted } from 'vue';
 import {
   TrendingUp,
@@ -87,9 +89,9 @@ onMounted(() => {
     <div class="bg-surface border border-border rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
       <div>
         <h2 class="text-base font-display font-bold text-text">Relatório mensal pra Taty</h2>
-        <p class="text-xs text-text-muted">
-          Visão direta de quem avançou, quem travou (e em quê) e quem sumiu no mês.
-        </p>
+        <HelpDrawer title="Relatório mensal pra Taty">
+          <p>Visão direta de quem avançou, quem travou (e em quê) e quem sumiu no mês.</p>
+        </HelpDrawer>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
@@ -131,8 +133,10 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-if="isLoading && !report" class="py-16 flex justify-center">
-      <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
+    <div v-if="isLoading && !report" class="space-y-3" aria-busy="true">
+      <SkeletonBlock class="h-6 w-1/3" />
+      <SkeletonBlock class="h-24 w-full" />
+      <SkeletonBlock class="h-24 w-full" />
     </div>
 
     <template v-else-if="report">

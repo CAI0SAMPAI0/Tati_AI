@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue';
 import { ref, computed } from 'vue';
 import {
   AlertTriangle,
@@ -127,8 +128,10 @@ defineExpose({ syncContentFromSelected });
       </div>
     </div>
 
-    <div v-if="isLoadingPrompts && promptsList.length === 0" class="py-12 flex justify-center">
-      <div class="w-7 h-7 rounded-full border-2 border-border border-t-primary animate-spin" />
+    <div v-if="isLoadingPrompts && promptsList.length === 0" class="space-y-3" aria-busy="true">
+      <SkeletonBlock class="h-6 w-1/3" />
+      <SkeletonBlock class="h-24 w-full" />
+      <SkeletonBlock class="h-24 w-full" />
     </div>
 
     <div

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HelpDrawer from '@/components/ui/HelpDrawer.vue';
 import { ref, computed } from 'vue';
 import {
   Server,
@@ -455,7 +456,7 @@ function submitVideo() {
               Apenas notificações
             </span>
           </div>
-          <h3 class="text-sm font-display font-bold text-text">WhatsApp (WAHA / Evolution)</h3>
+          <h3 class="text-sm font-display font-bold text-text">WhatsApp</h3>
           <p class="text-xs text-text-muted leading-relaxed">
             Mantido exclusivamente para notificações configuradas (em avaliação possível migração WAHA → Evolution API). Sem conversa automática do agente.
           </p>
@@ -944,7 +945,9 @@ function submitVideo() {
           </div>
           <div>
             <h2 class="text-base font-display font-bold text-text">Manual de Conexões — Passo a Passo para a Tatiana</h2>
-            <p class="text-xs text-text-muted">Guia direto de como conectar Google Calendar, Notion, Google Drive, E-mail/App e preparar o Telegram.</p>
+            <HelpDrawer title="Manual de Conexões — Passo a Passo para a Tatiana">
+              <p>Guia direto de como conectar Google Calendar, Notion, Google Drive, E-mail/App e preparar o Telegram.</p>
+            </HelpDrawer>
           </div>
         </div>
         <button

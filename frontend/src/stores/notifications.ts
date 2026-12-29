@@ -57,7 +57,7 @@ export function resolveNotificationTargetUrl(
   const text = `${n.title || ''} ${n.body || ''}`.toLowerCase();
 
   if (cat === 'student_feedback' || cat === 'feedback' || cat === 'bug_report') {
-    return isStaff ? '/dashboard?tab=feedbacks' : '/profile?tab=feedbacks';
+    return isStaff ? '/dashboard?tab=agent&agent_tab=feedbacks' : '/profile?tab=feedbacks';
   }
   if (cat === 'feedback_reply') {
     return '/profile?tab=feedbacks';
@@ -106,7 +106,7 @@ export function resolveNotificationTargetUrl(
   }
 
   // Keyword fallback for general notifications
-  if (text.includes('feedback')) return isStaff ? '/dashboard?tab=feedbacks' : '/profile?tab=feedbacks';
+  if (text.includes('feedback')) return isStaff ? '/dashboard?tab=agent&agent_tab=feedbacks' : '/profile?tab=feedbacks';
   if (text.includes('competition') || text.includes('competi') || text.includes('ranking')) return '/competitions';
   if (text.includes('trophy') || text.includes('troféu') || text.includes('achievement')) return '/achievements';
   if (text.includes('exam') || text.includes('prova') || text.includes('trimestral')) {
