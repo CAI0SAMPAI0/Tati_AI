@@ -26,7 +26,9 @@ from .report_pdf import generate_pdf_report
 logger = logging.getLogger(__name__)
 
 # Load diagnostic questions (leveling_data.json sits in apps/chat/)
-DATA_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "leveling_data.json")
+DATA_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(__file__)), "leveling_data.json"
+)
 
 
 def load_leveling_questions() -> Dict[str, List[Dict[str, Any]]]:
@@ -73,21 +75,30 @@ class LevelingService:
         try:
             conv = Conversation.objects.filter(id=conversation_id).first()
             if not conv or not (
-                conv.title.startswith("CEFR Leveling") or "leveling" in conv.title.lower()
+                conv.title.startswith("CEFR Leveling")
+                or "leveling" in conv.title.lower()
             ):
                 return False
 
             user_profile = (
-                User.objects.filter(username=user.username).values_list("profile", flat=True).first()
+                User.objects.filter(username=user.username)
+                .values_list("profile", flat=True)
+                .first()
             )
             if isinstance(user_profile, dict):
                 active = user_profile.get("active_leveling")
-                if isinstance(active, dict) and active.get("conversation_id") == conversation_id:
+                if (
+                    isinstance(active, dict)
+                    and active.get("conversation_id") == conversation_id
+                ):
                     return not active.get("completed", False)
 
             if hasattr(user, "profile") and isinstance(user.profile, dict):
                 active = user.profile.get("active_leveling")
-                if isinstance(active, dict) and active.get("conversation_id") == conversation_id:
+                if (
+                    isinstance(active, dict)
+                    and active.get("conversation_id") == conversation_id
+                ):
                     return not active.get("completed", False)
         except Exception as e:
             logger.error(f"[Leveling] Error checking is_leveling_conversation: {e}")
@@ -119,7 +130,9 @@ class LevelingService:
             remainder = 0
 
         levels = ["A1", "A2", "B1", "B2"]
-        extra_allocations = set(random.sample(levels, remainder)) if remainder > 0 else set()
+        extra_allocations = (
+            set(random.sample(levels, remainder)) if remainder > 0 else set()
+        )
 
         for lvl in levels:
             pool = bank.get(lvl, [])
@@ -156,10 +169,30 @@ class LevelingService:
             "current_index": 0,
             "total_questions": total_q,
             "scores": {
-                "A1": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "A1")},
-                "A2": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "A2")},
-                "B1": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "B1")},
-                "B2": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "B2")},
+                "A1": {
+                    "correct": 0,
+                    "total": sum(
+                        1 for q in selected_questions if q.get("level") == "A1"
+                    ),
+                },
+                "A2": {
+                    "correct": 0,
+                    "total": sum(
+                        1 for q in selected_questions if q.get("level") == "A2"
+                    ),
+                },
+                "B1": {
+                    "correct": 0,
+                    "total": sum(
+                        1 for q in selected_questions if q.get("level") == "B1"
+                    ),
+                },
+                "B2": {
+                    "correct": 0,
+                    "total": sum(
+                        1 for q in selected_questions if q.get("level") == "B2"
+                    ),
+                },
             },
             "answers": [],
             "completed": False,
@@ -221,9 +254,13 @@ class LevelingService:
             daily_key = f"daily_cefr_xp_{user.username}_{today_str}"
             if cache.add(daily_key, "1", timeout=86400):
                 XPService.award_xp(user, 25, "Desafio de Nivelamento CEFR (Diário)")
-                logger.info(f"[Leveling XP] +25 XP concedido a {user.username} pelo Desafio CEFR.")
+                logger.info(
+                    f"[Leveling XP] +25 XP concedido a {user.username} pelo Desafio CEFR."
+                )
                 return True
-            logger.info(f"[Leveling XP] Aluno {user.username} já recebeu os 25 XP do Desafio CEFR hoje.")
+            logger.info(
+                f"[Leveling XP] Aluno {user.username} já recebeu os 25 XP do Desafio CEFR hoje."
+            )
             return False
         except Exception as e:
             logger.error(f"[Leveling XP] Erro ao pontuar XP diário do CEFR: {e}")
@@ -393,9 +430,12 @@ class LevelingService:
                 "accent": session_accent,
                 "is_leveling": False,
             }
-        if target_conv_id and not Conversation.objects.filter(
-            id=target_conv_id, username=fresh_user.username
-        ).exists():
+        if (
+            target_conv_id
+            and not Conversation.objects.filter(
+                id=target_conv_id, username=fresh_user.username
+            ).exists()
+        ):
             return {
                 "ok": False,
                 "reply": "Conversation not found for this user.",
@@ -481,11 +521,18 @@ class LevelingService:
             }
 
         clean_input = user_text.strip().lower()
-        if (
-            clean_input in ["/finish", "/fim", "/encerrar", "/end", "/stop", "finish", "fim"]
-            or clean_input.startswith("/finish")
-        ):
-            return cls.finish_leveling_early(fresh_user, conversation_id, accent=session_accent)
+        if clean_input in [
+            "/finish",
+            "/fim",
+            "/encerrar",
+            "/end",
+            "/stop",
+            "finish",
+            "fim",
+        ] or clean_input.startswith("/finish"):
+            return cls.finish_leveling_early(
+                fresh_user, conversation_id, accent=session_accent
+            )
 
         questions = session.get("questions", [])
         curr_idx = session.get("current_index", 0)

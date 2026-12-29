@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 from django.db.models import Q
 
-from apps.dashboard.models import RagChunk, RagDriveConfig, RagMaterial, RagMaterialSource
+from apps.dashboard.models import (
+    RagChunk,
+    RagDriveConfig,
+    RagMaterial,
+    RagMaterialSource,
+)
 from shared.cache import (
     get_cache_version,
     invalidate_rag_materials_cache,
@@ -33,7 +38,9 @@ _DRIVE_SYNC_IN_MEMORY_STATUS: Dict[str, Any] = {
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".txt", ".md", ".pptx", ".ppt", ".docx"}
 
 
-MAX_UPLOAD_SIZE_BYTES = int(os.getenv("RAG_MAX_UPLOAD_MB", "300")) * 1024 * 1024  # 300 MB
+MAX_UPLOAD_SIZE_BYTES = (
+    int(os.getenv("RAG_MAX_UPLOAD_MB", "300")) * 1024 * 1024
+)  # 300 MB
 
 
 VALID_SOURCES = {choice.value for choice in RagMaterialSource}
@@ -99,7 +106,11 @@ def _infer_source_from_vector_path(source_str: str) -> str:
 
 def _build_module_text(mod) -> str:
     parts: List[str] = [f"CEFR Module: {mod.title}"]
-    levels = mod.levels if isinstance(mod.levels, list) and mod.levels else ([mod.level] if mod.level else [])
+    levels = (
+        mod.levels
+        if isinstance(mod.levels, list) and mod.levels
+        else ([mod.level] if mod.level else [])
+    )
     if levels:
         parts.append(f"CEFR Levels: {', '.join(str(lv) for lv in levels)}")
     if mod.description:

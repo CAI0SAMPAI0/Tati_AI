@@ -52,13 +52,17 @@ def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
 
         if not os.path.exists(input_pdf):
             if not ref.storage_url or not str(ref.storage_url).startswith("http"):
-                logger.error(f"[CEFR Task] Arquivo fonte indisponível para {ref.filename}.")
+                logger.error(
+                    f"[CEFR Task] Arquivo fonte indisponível para {ref.filename}."
+                )
                 return {"success": False, "error": "missing_source"}
             input_pdf = os.path.join(work_dir, "cefr_source.pdf")
             with httpx.Client(timeout=90.0, follow_redirects=True) as client:
                 resp = client.get(ref.storage_url)
             if resp.status_code != 200 or not resp.content:
-                logger.error(f"[CEFR Task] Falha ao baixar {ref.filename} (HTTP {resp.status_code}).")
+                logger.error(
+                    f"[CEFR Task] Falha ao baixar {ref.filename} (HTTP {resp.status_code})."
+                )
                 return {"success": False, "error": "download_failed"}
             with open(input_pdf, "wb") as f:
                 f.write(resp.content)
@@ -184,7 +188,9 @@ def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
 
             CEFRGeneratorService.extract_topics_from_references([str(ref.id)])
         except Exception as topic_err:
-            logger.warning(f"[CEFR Task] Erro ao pré-aquecer tópicos de '{ref.filename}': {topic_err}")
+            logger.warning(
+                f"[CEFR Task] Erro ao pré-aquecer tópicos de '{ref.filename}': {topic_err}"
+            )
 
         cache.delete(proc_cache_key)
         try:
@@ -209,7 +215,10 @@ def process_cefr_reference_task(reference_id: str, force_colab: bool = False):
             "engine": engine_used,
         }
     except Exception as exc:
-        logger.error(f"[CEFR Task] Erro ao processar referência {reference_id}: {exc}", exc_info=True)
+        logger.error(
+            f"[CEFR Task] Erro ao processar referência {reference_id}: {exc}",
+            exc_info=True,
+        )
         cache.delete(proc_cache_key)
         return {"success": False, "error": str(exc)}
     finally:
@@ -241,7 +250,11 @@ def reindex_cefr_embeddings_task(
     import json
     from django.db import connection
     from apps.chat.rag.embeddings import EmbeddingService
-    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+    from shared.colab_runner import (
+        ColabRunner,
+        ColabUnavailableError,
+        get_colab_script_path,
+    )
 
     model_name = os.getenv("COLAB_EMBED_MODEL", EmbeddingService.DEFAULT_MODEL)
     work_dir = tempfile.mkdtemp(prefix="tati_cefr_embed_")
@@ -277,7 +290,9 @@ def reindex_cefr_embeddings_task(
             )
             for row_id, content in cur.fetchall():
                 if content and str(content).strip():
-                    items.append({"id": f"pg:{row_id}", "text": str(content).strip()[:2000]})
+                    items.append(
+                        {"id": f"pg:{row_id}", "text": str(content).strip()[:2000]}
+                    )
 
         # Também inclui chunks do VectorStore local da Teacher Tati (se existirem)
         vs_chunks = []
@@ -290,7 +305,9 @@ def reindex_cefr_embeddings_task(
                 for idx, chunk in enumerate(vs.chunks):
                     if chunk.text and chunk.text.strip():
                         vs_chunks.append((idx, chunk))
-                        items.append({"id": f"vs:{idx}", "text": chunk.text.strip()[:2000]})
+                        items.append(
+                            {"id": f"vs:{idx}", "text": chunk.text.strip()[:2000]}
+                        )
             except Exception as vs_err:
                 logger.debug(f"[CEFR Embed] VectorStore indisponível: {vs_err}")
 
@@ -334,7 +351,9 @@ def reindex_cefr_embeddings_task(
                 vectors = out_data.get("vectors") or {}
                 engine_used = f"colab-gpu-{gpu}"
             except ColabUnavailableError as exc:
-                logger.warning(f"[CEFR Embed] Colab indisponível ({exc}); usando fallback local.")
+                logger.warning(
+                    f"[CEFR Embed] Colab indisponível ({exc}); usando fallback local."
+                )
 
         if not vectors:
             emb_svc = EmbeddingService(model_name=model_name)
@@ -346,7 +365,9 @@ def reindex_cefr_embeddings_task(
         pg_updates = [
             (key[3:], vec)
             for key, vec in vectors.items()
-            if key.startswith("pg:") and isinstance(vec, list) and len(vec) == EmbeddingService.TARGET_DIMENSION
+            if key.startswith("pg:")
+            and isinstance(vec, list)
+            and len(vec) == EmbeddingService.TARGET_DIMENSION
         ]
         if pg_updates:
             meta_patch = json.dumps(
@@ -371,7 +392,10 @@ def reindex_cefr_embeddings_task(
             changed_vs = False
             for idx, chunk in vs_chunks:
                 vec = vectors.get(f"vs:{idx}")
-                if isinstance(vec, list) and len(vec) == EmbeddingService.TARGET_DIMENSION:
+                if (
+                    isinstance(vec, list)
+                    and len(vec) == EmbeddingService.TARGET_DIMENSION
+                ):
                     chunk.embedding = vec
                     updated_vs += 1
                     changed_vs = True
@@ -434,8 +458,15 @@ def hermes_autonomous_cefr_review_task(
     try:
         from shared.hermes_autonomous_reviewer import HermesAutonomousCEFRReviewer
 
-        if trigger == "periodic" and not HermesAutonomousCEFRReviewer.is_proactive_enabled_globally():
-            return {"success": True, "skipped": True, "reason": "proactive_cefr_review_disabled"}
+        if (
+            trigger == "periodic"
+            and not HermesAutonomousCEFRReviewer.is_proactive_enabled_globally()
+        ):
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "proactive_cefr_review_disabled",
+            }
 
         return HermesAutonomousCEFRReviewer.review_recent_cefr_materials(
             trigger=trigger,
@@ -444,7 +475,9 @@ def hermes_autonomous_cefr_review_task(
             max_simulations=max_simulations,
         )
     except Exception as exc:
-        logger.error(f"[Hermes Auto-Review] Erro na revisão autônoma CEFR: {exc}", exc_info=True)
+        logger.error(
+            f"[Hermes Auto-Review] Erro na revisão autônoma CEFR: {exc}", exc_info=True
+        )
         return {"success": False, "error": str(exc)}
     finally:
         try:
@@ -468,15 +501,21 @@ def run_cefr_schedules_task():
     """
     try:
         from ..services.cefr_generator import CEFRGeneratorService
-        logger.info("[CEFR Scheduler] Executando verificação periódica de agendamentos...")
+
+        logger.info(
+            "[CEFR Scheduler] Executando verificação periódica de agendamentos..."
+        )
         res = CEFRGeneratorService.check_and_run_schedules(force=False)
         return res
     except Exception as e:
-        logger.error(f"[CEFR Scheduler] Erro ao executar agendamentos CEFR: {e}", exc_info=True)
+        logger.error(
+            f"[CEFR Scheduler] Erro ao executar agendamentos CEFR: {e}", exc_info=True
+        )
         return {"success": False, "error": str(e)}
     finally:
         try:
             from django.db import close_old_connections
+
             close_old_connections()
         except Exception:
             pass

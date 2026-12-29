@@ -1,32 +1,3 @@
-"""
-Job executado remotamente em VM GPU T4 do Google Colab via `google-colab-cli`.
-
-Gera imagens didáticas padronizadas, coerentes e estritamente SEM TEXTO em lote para flashcards
-usando `stabilityai/stable-diffusion-xl-base-1.0` com `DPMSolverMultistepScheduler` (Karras sigmas,
-18 steps, guidance_scale=7.5 e negative_prompt rigoroso contra letras/números/scoreboards),
-ou outro modelo configurado em `model`, e compacta tudo em `/content/flashcard_images.tar.gz`
-no formato WebP leve e nítido.
-
-Entradas esperadas em `/content/`:
-  - `/content/flashcard_prompts.json`:
-      {
-        "model": "stabilityai/stable-diffusion-xl-base-1.0",
-        "steps": 18,
-        "guidance_scale": 7.5,
-        "width": 768,
-        "height": 768,
-        "output_size": 640,
-        "quality": 85,
-        "negative_prompt": "...",
-        "items": [{"id": "card-uuid", "prompt": "...", "negative_prompt": "..."}]
-      }
-
-Saída gerada em `/content/`:
-  - `/content/flashcard_images.tar.gz`:
-      - `<card_id>.webp`
-      - `manifest.json`
-"""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +6,6 @@ import subprocess
 import sys
 import tarfile
 import time
-
 
 DEFAULT_MODEL_ID = "stabilityai/stable-diffusion-xl-base-1.0"
 DEFAULT_NEGATIVE_PROMPT = (
@@ -56,7 +26,9 @@ def _ensure_deps() -> None:
         except ImportError:
             missing.append("Pillow" if pkg == "PIL" else pkg)
     if missing:
-        print(f"[colab-img] Instalando dependências: {', '.join(missing)}...", flush=True)
+        print(
+            f"[colab-img] Instalando dependências: {', '.join(missing)}...", flush=True
+        )
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "-q", *missing],
             check=True,
@@ -162,14 +134,19 @@ def main() -> None:
                 kwargs["negative_prompt"] = neg_prompt
 
             image = pipe(**kwargs).images[0]
-            if output_size and (image.width > output_size or image.height > output_size):
+            if output_size and (
+                image.width > output_size or image.height > output_size
+            ):
                 image = image.resize((output_size, output_size), Image.LANCZOS)
             filename = f"{card_id}.webp"
             out_path = os.path.join(out_dir, filename)
             image.save(out_path, format="WEBP", quality=quality, method=4)
             generated.append({"id": card_id, "file": filename})
             if idx % 3 == 0 or idx == len(items):
-                print(f"[colab-img] Progresso: {idx}/{len(items)} imagens geradas.", flush=True)
+                print(
+                    f"[colab-img] Progresso: {idx}/{len(items)} imagens geradas.",
+                    flush=True,
+                )
         except Exception as exc:
             print(f"[colab-img] Falha no card {card_id}: {exc}", flush=True)
             failed.append({"id": card_id, "error": str(exc)[:200]})

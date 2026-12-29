@@ -1,15 +1,3 @@
-"""
-Script autocontido executado dentro de uma VM efêmera Google Colab (GPU T4)
-para extração avançada de texto e OCR em apostilas CEFR grandes ou escaneadas.
-
-Entradas esperadas em /content/:
-- /content/job_config.json {"input_file": "/content/cefr_source.pdf", "chunk_size": 1200, "min_native_chars": 120}
-- /content/cefr_source.pdf
-
-Saída gerada:
-- /content/cefr_chunks.json {"chunks": [...], "pages": N, "ocr_pages": M, "engine": "..."}
-"""
-
 import json
 import os
 import subprocess
@@ -20,13 +8,24 @@ def _ensure_deps() -> None:
     try:
         import fitz  # noqa: F401
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pymupdf"], check=True)
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "pymupdf"], check=True
+        )
 
     try:
         import rapidocr_onnxruntime  # noqa: F401
     except ImportError:
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "rapidocr-onnxruntime", "Pillow", "numpy"],
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "-q",
+                "rapidocr-onnxruntime",
+                "Pillow",
+                "numpy",
+            ],
             check=True,
         )
 

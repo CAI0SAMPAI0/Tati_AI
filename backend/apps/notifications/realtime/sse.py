@@ -7,7 +7,7 @@ from typing import AsyncGenerator
 from channels.layers import get_channel_layer
 from django.http import HttpRequest, HttpResponse, JsonResponse, StreamingHttpResponse
 
-from apps.authentication.security import decode_token
+from apps.authentication.security import _is_token_version_valid, decode_token
 from .presence import PresenceService
 from .websocket import (
     ALL_USERS_GROUP,
@@ -23,7 +23,11 @@ SSE_KEEPALIVE_SECONDS = 20.0
 
 
 def _extract_bearer_token(request: HttpRequest) -> str | None:
-    auth_header = request.headers.get("Authorization") or request.META.get("HTTP_AUTHORIZATION") or ""
+    auth_header = (
+        request.headers.get("Authorization")
+        or request.META.get("HTTP_AUTHORIZATION")
+        or ""
+    )
     if auth_header.lower().startswith("bearer "):
         tok = auth_header[7:].strip()
         if tok:
@@ -48,11 +52,16 @@ async def realtime_presence_sync_view(request: HttpRequest) -> HttpResponse:
 
     token = _extract_bearer_token(request)
     payload = decode_token(token) if token else None
-    if not payload or not payload.get("sub") or payload.get("token_type") == "hub_page_view":
+    if (
+        not payload
+        or not payload.get("sub")
+        or payload.get("token_type") == "hub_page_view"
+        or payload.get("type") == "refresh"
+    ):
         return JsonResponse({"detail": "Unauthorized"}, status=401)
 
     user = await aget_user_auth_by_username(payload["sub"])
-    if not user:
+    if not user or not _is_token_version_valid(user, payload):
         return JsonResponse({"detail": "Unauthorized"}, status=401)
 
     if not _is_teacher_user(user):
@@ -74,7 +83,7 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
 
     token = _extract_bearer_token(request)
     payload = decode_token(token) if token else None
-    if not payload or not payload.get("sub"):
+    if not payload or not payload.get("sub") or payload.get("type") == "refresh":
         return JsonResponse({"detail": "Unauthorized"}, status=401)
 
     if payload.get("token_type") == "hub_page_view":
@@ -82,7 +91,7 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
 
     username = str(payload["sub"])
     user = await aget_user_auth_by_username(username)
-    if not user:
+    if not user or not _is_token_version_valid(user, payload):
         return JsonResponse({"detail": "Unauthorized"}, status=401)
 
     register_main_event_loop()
@@ -107,12 +116,18 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
                 for grp in joined_groups:
                     await channel_layer.group_add(grp, channel_name)
 
-            effective_channel = channel_name or f"sse_local_{username}_{int(time.time() * 1000)}"
+            effective_channel = (
+                channel_name or f"sse_local_{username}_{int(time.time() * 1000)}"
+            )
 
             try:
                 await PresenceService.amark_online(effective_channel, username)
             except Exception as exc:
-                logger.warning("[RealtimeSSE] Presence mark_online warning for %s: %s", username, exc)
+                logger.warning(
+                    "[RealtimeSSE] Presence mark_online warning for %s: %s",
+                    username,
+                    exc,
+                )
 
             yield b": connected\n\n"
 
@@ -120,7 +135,10 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
                 try:
                     online_users = await PresenceService.aget_online_usernames()
                     init_msg = json.dumps(
-                        {"type": "presence_sync", "data": {"online_users": list(online_users)}},
+                        {
+                            "type": "presence_sync",
+                            "data": {"online_users": list(online_users)},
+                        },
                         ensure_ascii=False,
                     )
                     yield f"data: {init_msg}\n\n".encode("utf-8")
@@ -135,10 +153,14 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
                             timeout=SSE_KEEPALIVE_SECONDS,
                         )
                         msg_out = {
-                            "type": event.get("event_type") or event.get("type") or "message",
+                            "type": event.get("event_type")
+                            or event.get("type")
+                            or "message",
                             "data": event.get("data", {}),
                         }
-                        yield f"data: {json.dumps(msg_out, ensure_ascii=False)}\n\n".encode("utf-8")
+                        yield f"data: {json.dumps(msg_out, ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
                         continue
                     except asyncio.TimeoutError:
                         pass
@@ -156,7 +178,9 @@ async def realtime_sse_stream_view(request: HttpRequest) -> HttpResponse:
         except Exception as exc:
             logger.debug("[RealtimeSSE] Stream ended for %s: %s", username, exc)
         finally:
-            cleanup_channel = effective_channel or channel_name or f"sse_local_{username}"
+            cleanup_channel = (
+                effective_channel or channel_name or f"sse_local_{username}"
+            )
             try:
                 await PresenceService.amark_offline(cleanup_channel, username)
             except Exception:

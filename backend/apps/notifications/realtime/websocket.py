@@ -42,7 +42,9 @@ def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> Non
     """
     channel_layer = get_channel_layer()
     if channel_layer is None:
-        logger.warning(f"[WS] No channel_layer available to send '{event_type}' to group '{group_name}'")
+        logger.warning(
+            f"[WS] No channel_layer available to send '{event_type}' to group '{group_name}'"
+        )
         return
 
     payload = {
@@ -88,14 +90,20 @@ def send_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> Non
             try:
                 async_to_sync(channel_layer.group_send)(group_name, payload)
             except Exception as exc:
-                logger.warning(f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}")
+                logger.warning(
+                    f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}"
+                )
 
         threading.Thread(target=_dispatch_sync, daemon=True).start()
     except Exception as exc:
-        logger.warning(f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}")
+        logger.warning(
+            f"[WS] Failed sending '{event_type}' to group '{group_name}': {exc}"
+        )
 
 
-async def asend_to_group(group_name: str, event_type: str, data: Dict[str, Any]) -> None:
+async def asend_to_group(
+    group_name: str, event_type: str, data: Dict[str, Any]
+) -> None:
     """
     Async-native publisher for consumers already running inside the ASGI event loop.
     Avoids thread-hopping deadlocks when publishing from NotificationConsumer.
@@ -111,7 +119,9 @@ async def asend_to_group(group_name: str, event_type: str, data: Dict[str, Any])
     try:
         await channel_layer.group_send(group_name, payload)
     except Exception as exc:
-        logger.warning(f"[WS] Async failed sending '{event_type}' to group '{group_name}': {exc}")
+        logger.warning(
+            f"[WS] Async failed sending '{event_type}' to group '{group_name}': {exc}"
+        )
 
 
 async def anotify_teacher(event_type: str, data: Dict[str, Any]) -> None:
@@ -136,7 +146,9 @@ def notify_all_users(event_type: str, data: Dict[str, Any]) -> None:
     send_to_group(ALL_USERS_GROUP, event_type, data)
 
 
-def notify_user_and_teachers(user_identifier: Any, event_type: str, data: Dict[str, Any]) -> None:
+def notify_user_and_teachers(
+    user_identifier: Any, event_type: str, data: Dict[str, Any]
+) -> None:
     """Sends a WebSocket event to both a specific user and all teachers/admins."""
     if user_identifier:
         notify_user(user_identifier, event_type, data)

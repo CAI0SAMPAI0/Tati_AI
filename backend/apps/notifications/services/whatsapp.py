@@ -45,7 +45,9 @@ class WahaWhatsAppService:
         """
         from .eligibility import can_receive_system_notification
 
-        return can_receive_system_notification(user, channel="whatsapp", category="general")
+        return can_receive_system_notification(
+            user, channel="whatsapp", category="general"
+        )
 
     @staticmethod
     def send_message(
@@ -66,7 +68,11 @@ class WahaWhatsAppService:
         from .evolution_client import EvolutionClient
 
         if EvolutionClient.is_configured():
-            target_instance = session or os.getenv("EVOLUTION_DEFAULT_INSTANCE") or os.getenv("WAHA_SESSION", "professor")
+            target_instance = (
+                session
+                or os.getenv("EVOLUTION_DEFAULT_INSTANCE")
+                or os.getenv("WAHA_SESSION", "professor")
+            )
             if media_base64 or media_url:
                 ok, _ = EvolutionClient.send_media(
                     target_instance,
@@ -102,7 +108,11 @@ class WahaWhatsAppService:
         if len(clean_number) in (10, 11) and not clean_number.startswith("55"):
             clean_number = f"55{clean_number}"
 
-        chat_id = f"{clean_number}@c.us" if not clean_number.endswith("@c.us") else clean_number
+        chat_id = (
+            f"{clean_number}@c.us"
+            if not clean_number.endswith("@c.us")
+            else clean_number
+        )
 
         url = WahaHttpClient.build_url("/api/sendText", default="")
         headers = WahaHttpClient.get_headers(content_type="application/json")

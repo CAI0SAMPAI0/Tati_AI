@@ -3,12 +3,11 @@ from datetime import datetime, timezone, timedelta
 from django.utils import timezone as django_timezone
 from django.contrib.auth import get_user_model
 from django.conf import settings
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 
 from ..models import UserRole, CEFRLevel
-from ..schemas import RegisterInput, LoginInput, TokenResponse, UserOut, ConsentInput
 from ..security import (
     create_access_token,
     create_refresh_token,
@@ -49,7 +48,11 @@ def normalize_frontend_origin(origin: str | None) -> str | None:
             return canonical_origin
 
         # 1b. Túnel temporário de desenvolvimento (Cloudflare Quick Tunnel) apenas quando DEBUG=True
-        if getattr(settings, "DEBUG", False) and parsed.scheme == "https" and hostname.endswith(".trycloudflare.com"):
+        if (
+            getattr(settings, "DEBUG", False)
+            and parsed.scheme == "https"
+            and hostname.endswith(".trycloudflare.com")
+        ):
             return canonical_origin
 
         # 2-4. Origens configuradas centralizadamente via settings/env (sem hardcode)
@@ -60,12 +63,17 @@ def normalize_frontend_origin(origin: str | None) -> str | None:
 
         # 5. Domínios providos dinamicamente pela hospedagem (Railway / Vercel)
         railway_domain = (
-            os.getenv("RAILWAY_PUBLIC_DOMAIN")
-            or os.getenv("RAILWAY_STATIC_URL")
-            or ""
-        ).strip().lower()
+            (
+                os.getenv("RAILWAY_PUBLIC_DOMAIN")
+                or os.getenv("RAILWAY_STATIC_URL")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         if railway_domain and (
-            hostname == railway_domain or canonical_origin == f"https://{railway_domain}"
+            hostname == railway_domain
+            or canonical_origin == f"https://{railway_domain}"
         ):
             return canonical_origin
 
@@ -92,13 +100,14 @@ def is_allowed_frontend_origin(origin: str | None) -> bool:
 
 class AuthService:
     @staticmethod
-    def _build_user_out(user: User) -> UserOut:
+    def _build_user_out(user: User) -> dict:
         raw_prof = user.profile if isinstance(user.profile, dict) else {}
         # Remove chaves internas pesadas ou sensíveis do bootstrap /profile
         prof = {
             k: v
             for k, v in raw_prof.items()
-            if k not in (
+            if k
+            not in (
                 "leveling_history",
                 "active_leveling",
                 "staff_integrations",
@@ -112,41 +121,43 @@ class AuthService:
             prof["whatsapp_number"] = phone_val
         allow_wa = prof.get("allow_whatsapp_notifications", False)
         resp_email = prof.get("responsible_email", "")
-        tf_cfg = prof.get("two_factor") if isinstance(prof.get("two_factor"), dict) else {}
+        tf_cfg = (
+            prof.get("two_factor") if isinstance(prof.get("two_factor"), dict) else {}
+        )
         focus = (
             prof.get("focus") or getattr(user, "focus", None) or "General Conversation"
         )
         occupation = prof.get("occupation") or getattr(user, "occupation", None) or ""
         preferred_accent = prof.get("preferred_accent") or prof.get("accent") or "en-US"
-        return UserOut(
-            id=str(user.username),
-            username=user.username,
-            email=user.email or "",
-            name=user.name or user.username,
-            nickname=getattr(user, "nickname", "") or user.name or user.username,
-            role=user.role or "student",
-            level=user.level or "A1",
-            avatar_url=user.avatar_url,
-            native_language=user.native_language,
-            timezone=user.timezone,
-            focus=focus,
-            occupation=occupation,
-            phone=phone_val or None,
-            whatsapp_number=phone_val or None,
-            allow_whatsapp_notifications=bool(allow_wa),
-            responsible_email=resp_email or None,
-            profile=prof,
-            streak_count=user.streak_count,
-            total_xp=user.total_xp,
-            is_special_access=user.is_special_access,
-            is_hub_only=user.is_hub_only,
-            preferred_accent=preferred_accent,
-            two_factor_enabled=bool(tf_cfg.get("enabled", False)),
-            two_factor_channel=tf_cfg.get("channel", "email"),
-        )
+        return {
+            "id": str(user.username),
+            "username": user.username,
+            "email": user.email or "",
+            "name": user.name or user.username,
+            "nickname": getattr(user, "nickname", "") or user.name or user.username,
+            "role": user.role or "student",
+            "level": user.level or "A1",
+            "avatar_url": user.avatar_url,
+            "native_language": user.native_language,
+            "timezone": user.timezone,
+            "focus": focus,
+            "occupation": occupation,
+            "phone": phone_val or None,
+            "whatsapp_number": phone_val or None,
+            "allow_whatsapp_notifications": bool(allow_wa),
+            "responsible_email": resp_email or None,
+            "profile": prof,
+            "streak_count": user.streak_count,
+            "total_xp": user.total_xp,
+            "is_special_access": user.is_special_access,
+            "is_hub_only": user.is_hub_only,
+            "preferred_accent": preferred_accent,
+            "two_factor_enabled": bool(tf_cfg.get("enabled", False)),
+            "two_factor_channel": tf_cfg.get("channel", "email"),
+        }
 
     @classmethod
-    def build_token_response(cls, user: User) -> TokenResponse:
+    def build_token_response(cls, user: User) -> dict:
         prof = user.profile if isinstance(user.profile, dict) else {}
         token_version = int(prof.get("token_version") or 0)
         token_payload = {
@@ -157,21 +168,26 @@ class AuthService:
             "tv": token_version,
         }
         access_token = create_access_token(token_payload)
-        refresh_token = create_refresh_token({"sub": user.username, "tv": token_version})
-
-        return TokenResponse(
-            access_token=access_token,
-            token_type="bearer",
-            refresh_token=refresh_token,
-            user=cls._build_user_out(user),
+        refresh_token = create_refresh_token(
+            {"sub": user.username, "tv": token_version}
         )
 
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "refresh_token": refresh_token,
+            "user": cls._build_user_out(user),
+        }
+
     @classmethod
-    def authenticate_user(cls, login_data: LoginInput) -> TokenResponse | dict:
+    def authenticate_user(cls, login_data: dict) -> dict:
         identifier = (
-            login_data.username or login_data.email or login_data.identifier or ""
+            login_data.get("username")
+            or login_data.get("email")
+            or login_data.get("identifier")
+            or ""
         ).strip()
-        password = login_data.password
+        password = login_data.get("password") or ""
 
         if not identifier or not password:
             raise HttpError(422, "Identificador e senha são obrigatórios.")
@@ -194,6 +210,14 @@ class AuthService:
 
         if not password_ok and not temp_ok:
             logger.info(f"[Auth] Senha inválida para: {user.username}")
+            is_google_only = user.password == "google_authenticated" or (
+                bool(user.password) and not user.has_usable_password()
+            )
+            if is_google_only:
+                raise HttpError(
+                    401,
+                    "Esta conta utiliza login com Google. Entre com o botão Google ou redefina uma senha.",
+                )
             raise HttpError(401, "Usuário ou senha incorretos.")
 
         now = django_timezone.now()
@@ -220,7 +244,9 @@ class AuthService:
         return cls.build_token_response(user)
 
     @classmethod
-    def process_forgot_password(cls, identifier: str, base_url: str | None = None) -> dict:
+    def process_forgot_password(
+        cls, identifier: str, base_url: str | None = None
+    ) -> dict:
         import os
         import secrets
         from datetime import datetime, timedelta, timezone
@@ -266,7 +292,9 @@ class AuthService:
         if not site_url:
             raise HttpError(500, "FRONTEND_URL não configurada no servidor.")
         reset_link = f"{site_url.rstrip('/')}/reset-password?token={reset_token}"
-        requested_at = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M:%S GMT-03:00")
+        requested_at = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime(
+            "%d/%m/%Y %H:%M:%S GMT-03:00"
+        )
 
         link_box = (
             f'<div style="background: #f3f4f6; border-radius: 12px; padding: 14px 16px; '
@@ -274,9 +302,9 @@ class AuthService:
             f'<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; '
             f'letter-spacing: 0.05em; color: #6b7280; margin-bottom: 6px;">Link direto</div>'
             f'<a href="{reset_link}" style="color: #6366f1; text-decoration: none;">{reset_link}</a>'
-            f'</div>'
+            f"</div>"
             f'<p style="font-size: 13px; color: #6b7280; margin: 12px 0 0 0;">'
-            f'Este link expira em <strong>30 minutos</strong>.</p>'
+            f"Este link expira em <strong>30 minutos</strong>.</p>"
         )
 
         html_content = BrevoEmailService.build_standard_email_html(
@@ -335,7 +363,9 @@ class AuthService:
             raise HttpError(400, "Token inválido ou expirado.")
 
         prof = target_user.profile if isinstance(target_user.profile, dict) else {}
-        expires_str = prof.get("reset_token_expires") or getattr(target_user, "reset_token_expires", None)
+        expires_str = prof.get("reset_token_expires") or getattr(
+            target_user, "reset_token_expires", None
+        )
         if not expires_str:
             raise HttpError(400, "Token inválido ou expirado.")
         try:
@@ -343,9 +373,7 @@ class AuthService:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc) > exp:
-                raise HttpError(
-                    400, "Token expirado. Solicite uma nova redefinição."
-                )
+                raise HttpError(400, "Token expirado. Solicite uma nova redefinição.")
         except HttpError:
             raise
         except (ValueError, TypeError):
@@ -378,12 +406,7 @@ class AuthService:
                 **challenge,
             }
 
-        token_response = cls.build_token_response(target_user)
-        token_data = (
-            token_response.model_dump()
-            if hasattr(token_response, "model_dump")
-            else token_response.dict()
-        )
+        token_data = cls.build_token_response(target_user)
         return {
             "ok": True,
             "message": "Senha redefinida com sucesso.",
@@ -391,9 +414,9 @@ class AuthService:
         }
 
     @classmethod
-    def register_student(cls, data: RegisterInput) -> TokenResponse:
-        username = data.username.strip().lower()
-        email = data.email.strip().lower()
+    def register_student(cls, data: dict) -> dict:
+        username = str(data.get("username") or "").strip().lower()
+        email = str(data.get("email") or "").strip().lower()
 
         from shared.app_config import parse_csv_env
 
@@ -419,7 +442,7 @@ class AuthService:
 
         # Define papel inicial
         superadmins = getattr(settings, "SUPERADMIN_EMAILS", [])
-        if getattr(data, "is_hub_only", False):
+        if bool(data.get("is_hub_only", False)):
             role = UserRole.BUYER
         elif email in superadmins:
             role = UserRole.PROGRAMADOR
@@ -427,7 +450,9 @@ class AuthService:
             role = UserRole.STUDENT
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        from apps.notifications.services.eligibility import EMAIL_NOTIFICATION_CATEGORY_KEYS
+        from apps.notifications.services.eligibility import (
+            EMAIL_NOTIFICATION_CATEGORY_KEYS,
+        )
 
         profile_data = {
             "notifications_disabled": True,
@@ -441,20 +466,19 @@ class AuthService:
             "lgpd_consent": {
                 "accepted_at": now_iso,
                 "terms_version": "2.2",
-                "accepted_terms": bool(getattr(data, "accepted_terms", True)),
-                "parental_consent": bool(getattr(data, "parental_consent", True)),
+                "accepted_terms": bool(data.get("accepted_terms", True)),
+                "parental_consent": bool(data.get("parental_consent", True)),
             },
         }
 
+        level_raw = str(data.get("level") or "A1").upper()
         user = User.objects.create(
             username=username,
             email=email,
-            name=data.name.strip(),
-            password=hash_password(data.password),
+            name=str(data.get("name") or "").strip(),
+            password=hash_password(str(data.get("password") or "")),
             role=role,
-            level=data.level.upper()
-            if data.level.upper() in CEFRLevel.values
-            else CEFRLevel.A1,
+            level=level_raw if level_raw in CEFRLevel.values else CEFRLevel.A1,
             profile=profile_data,
         )
 
@@ -471,14 +495,14 @@ class AuthService:
         return cls.build_token_response(user)
 
     @classmethod
-    def record_user_consent(cls, user: User, data: ConsentInput) -> UserOut:
+    def record_user_consent(cls, user: User, data: dict) -> dict:
         prof = user.profile if isinstance(user.profile, dict) else {}
         now_iso = datetime.now(timezone.utc).isoformat()
         prof["lgpd_consent"] = {
             "accepted_at": now_iso,
             "terms_version": "2.2",
-            "accepted_terms": bool(data.accepted_terms),
-            "parental_consent": bool(data.parental_consent),
+            "accepted_terms": bool(data.get("accepted_terms", True)),
+            "parental_consent": bool(data.get("parental_consent", True)),
         }
         user.profile = prof
         user.save(update_fields=["profile"])
@@ -491,13 +515,17 @@ class AuthService:
         credential: str,
         is_hub_only: bool = False,
         access_token: str | None = None,
-    ) -> TokenResponse | dict:
+    ) -> dict:
         import os
 
         id_info = None
-        google_client_id = getattr(settings, "GOOGLE_CLIENT_ID", "") or os.getenv("GOOGLE_CLIENT_ID", "")
+        google_client_id = getattr(settings, "GOOGLE_CLIENT_ID", "") or os.getenv(
+            "GOOGLE_CLIENT_ID", ""
+        )
         extra_client_ids = [
-            c.strip() for c in os.getenv("GOOGLE_ALLOWED_CLIENT_IDS", "").split(",") if c.strip()
+            c.strip()
+            for c in os.getenv("GOOGLE_ALLOWED_CLIENT_IDS", "").split(",")
+            if c.strip()
         ]
         allowed_audiences = [
             cid for cid in [google_client_id, *extra_client_ids] if cid
@@ -531,11 +559,17 @@ class AuthService:
                     aud = data.get("aud")
                     if not allowed_audiences or aud in allowed_audiences:
                         id_info = data
-                        logger.info(f"[Auth] ID Token validado com sucesso via tokeninfo remoto do Google (aud={aud})")
+                        logger.info(
+                            f"[Auth] ID Token validado com sucesso via tokeninfo remoto do Google (aud={aud})"
+                        )
                     else:
-                        logger.warning(f"[Auth] Google tokeninfo retornou aud inesperado: {aud}")
+                        logger.warning(
+                            f"[Auth] Google tokeninfo retornou aud inesperado: {aud}"
+                        )
             except Exception as e:
-                logger.warning(f"[Auth] Validação remota via Google tokeninfo falhou: {e}")
+                logger.warning(
+                    f"[Auth] Validação remota via Google tokeninfo falhou: {e}"
+                )
 
         # 3. Fallback 2: Access Token — exige validação de audience via tokeninfo antes de confiar em userinfo
         if not id_info:
@@ -558,8 +592,13 @@ class AuthService:
                         if ti_resp.status_code != 200:
                             continue
                         ti_data = ti_resp.json()
-                        if ti_data.get("aud") not in allowed_audiences and ti_data.get("azp") not in allowed_audiences:
-                            logger.warning("[Auth] Google access_token rejeitado por audience/azp inválido.")
+                        if (
+                            ti_data.get("aud") not in allowed_audiences
+                            and ti_data.get("azp") not in allowed_audiences
+                        ):
+                            logger.warning(
+                                "[Auth] Google access_token rejeitado por audience/azp inválido."
+                            )
                             continue
 
                     resp = httpx.get(
@@ -569,7 +608,9 @@ class AuthService:
                     )
                     if resp.status_code == 200:
                         id_info = resp.json()
-                        logger.info("[Auth] Dados do usuário obtidos com sucesso via Google userinfo (Access Token)")
+                        logger.info(
+                            "[Auth] Dados do usuário obtidos com sucesso via Google userinfo (Access Token)"
+                        )
                         break
                 except Exception as e:
                     logger.warning(f"[Auth] Validação via Google userinfo falhou: {e}")
@@ -607,7 +648,9 @@ class AuthService:
                 role = UserRole.STUDENT
 
             now_iso = datetime.now(timezone.utc).isoformat()
-            from apps.notifications.services.eligibility import EMAIL_NOTIFICATION_CATEGORY_KEYS
+            from apps.notifications.services.eligibility import (
+                EMAIL_NOTIFICATION_CATEGORY_KEYS,
+            )
 
             profile_data = {"avatar_url": picture} if picture else {}
             profile_data["notifications_disabled"] = True
@@ -683,7 +726,7 @@ class AuthService:
         return cls.build_token_response(user)
 
     @classmethod
-    def refresh_access_token(cls, refresh_token: str) -> TokenResponse:
+    def refresh_access_token(cls, refresh_token: str) -> dict:
         from ..security import _is_token_version_valid
 
         payload = decode_token(refresh_token)
@@ -696,7 +739,9 @@ class AuthService:
             raise HttpError(401, "Refresh token inválido ou revogado.")
 
         try:
-            User.objects.filter(username=user.username).update(updated_at=django_timezone.now())
+            User.objects.filter(username=user.username).update(
+                updated_at=django_timezone.now()
+            )
         except Exception:
             pass
 

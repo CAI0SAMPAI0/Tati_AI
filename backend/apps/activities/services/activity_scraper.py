@@ -36,7 +36,9 @@ FORBIDDEN_ACTIVITY_TYPES = {
 
 _TABLE_READY = False
 _TABLE_LOCK = threading.Lock()
-_SCRAPE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pw_activity_scraper")
+_SCRAPE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="pw_activity_scraper"
+)
 _URL_LOCKS: Dict[str, threading.Lock] = {}
 _URL_LOCKS_GUARD = threading.Lock()
 
@@ -52,8 +54,7 @@ def ensure_scraped_activity_table() -> None:
         try:
             with connection.cursor() as cur:
                 if connection.vendor == "sqlite":
-                    cur.execute(
-                        """
+                    cur.execute("""
                         CREATE TABLE IF NOT EXISTS scraped_activity_contents (
                             id VARCHAR(36) PRIMARY KEY,
                             url VARCHAR(1000) UNIQUE NOT NULL,
@@ -68,11 +69,9 @@ def ensure_scraped_activity_table() -> None:
                             scraped_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
                         )
-                        """
-                    )
+                        """)
                 else:
-                    cur.execute(
-                        """
+                    cur.execute("""
                         CREATE TABLE IF NOT EXISTS scraped_activity_contents (
                             id UUID PRIMARY KEY,
                             url VARCHAR(1000) UNIQUE NOT NULL,
@@ -91,11 +90,12 @@ def ensure_scraped_activity_table() -> None:
                             ON scraped_activity_contents (category, level);
                         CREATE INDEX IF NOT EXISTS idx_scraped_activity_slug
                             ON scraped_activity_contents (slug);
-                        """
-                    )
+                        """)
             _TABLE_READY = True
         except Exception as e:
-            logger.warning(f"[ActivityPlaywrightScraper] Erro ao garantir tabela scraped_activity_contents: {e}")
+            logger.warning(
+                f"[ActivityPlaywrightScraper] Erro ao garantir tabela scraped_activity_contents: {e}"
+            )
 
 
 def _get_url_lock(url: str) -> threading.Lock:
@@ -120,14 +120,24 @@ class ActivityPlaywrightScraper:
         if not url:
             return ""
         cleaned = str(url).strip()
-        if cleaned.startswith("http") and "test-english.com" in cleaned and "?" in cleaned:
+        if (
+            cleaned.startswith("http")
+            and "test-english.com" in cleaned
+            and "?" in cleaned
+        ):
             cleaned = cleaned.split("?", 1)[0]
-        if cleaned.startswith("http") and "test-english.com" in cleaned and not cleaned.endswith("/"):
+        if (
+            cleaned.startswith("http")
+            and "test-english.com" in cleaned
+            and not cleaned.endswith("/")
+        ):
             cleaned += "/"
         return cleaned
 
     @classmethod
-    def classify_category(cls, activity_type: str, metadata: Dict[str, Any], url: str) -> Optional[str]:
+    def classify_category(
+        cls, activity_type: str, metadata: Dict[str, Any], url: str
+    ) -> Optional[str]:
         """
         Retorna 'grammar', 'vocabulary', 'listening' ou 'reading' se a atividade pertencer
         ao escopo permitido para exames. Caso seja Music, Flashcards, Simulations, Games, News, etc.,
@@ -137,12 +147,22 @@ class ActivityPlaywrightScraper:
         meta_cat_low = str((metadata or {}).get("category") or "").strip().lower()
         url_low = str(url or "").strip().lower()
 
-        if act_type_low in FORBIDDEN_ACTIVITY_TYPES or meta_cat_low in FORBIDDEN_ACTIVITY_TYPES:
+        if (
+            act_type_low in FORBIDDEN_ACTIVITY_TYPES
+            or meta_cat_low in FORBIDDEN_ACTIVITY_TYPES
+        ):
             return None
 
         if any(
             bad in url_low
-            for bad in ("wordwall.net", "lingoclip.com", "lyricstraining.com", "youtube.com", "youtu.be", "spotify.com")
+            for bad in (
+                "wordwall.net",
+                "lingoclip.com",
+                "lyricstraining.com",
+                "youtube.com",
+                "youtu.be",
+                "spotify.com",
+            )
         ):
             return None
 
@@ -170,7 +190,9 @@ class ActivityPlaywrightScraper:
         return None
 
     @classmethod
-    def extract_activity_levels(cls, metadata: Dict[str, Any], url: str, title: str = "") -> List[str]:
+    def extract_activity_levels(
+        cls, metadata: Dict[str, Any], url: str, title: str = ""
+    ) -> List[str]:
         """
         Identifica a quais níveis CEFR a atividade pertence (ex: ['A1'], ['B1', 'B2'] para /b1-b2/).
         """
@@ -184,7 +206,15 @@ class ActivityPlaywrightScraper:
             return [seg]
 
         # 2. Campo explícito no metadata
-        meta_lvl = str((metadata or {}).get("level") or (metadata or {}).get("cefr_level") or "").strip().upper()
+        meta_lvl = (
+            str(
+                (metadata or {}).get("level")
+                or (metadata or {}).get("cefr_level")
+                or ""
+            )
+            .strip()
+            .upper()
+        )
         if meta_lvl in ("B1+", "B1-B2"):
             return ["B1", "B2"]
         if meta_lvl in ("A1", "A2", "B1", "B2", "C1", "C2"):
@@ -192,7 +222,9 @@ class ActivityPlaywrightScraper:
 
         # 3. Sufixo no título (ex: "... – A2 English Vocabulary", "... – B1+ English Reading")
         title_str = str(title or (metadata or {}).get("title") or "")
-        tm = re.search(r"\b(A1|A2|B1\+|B1-B2|B1|B2|C1|C2)\b", title_str, flags=re.IGNORECASE)
+        tm = re.search(
+            r"\b(A1|A2|B1\+|B1-B2|B1|B2|C1|C2)\b", title_str, flags=re.IGNORECASE
+        )
         if tm:
             tok = tm.group(1).upper()
             if tok in ("B1+", "B1-B2"):
@@ -202,7 +234,9 @@ class ActivityPlaywrightScraper:
         return []
 
     @classmethod
-    def level_matches_student(cls, activity_levels: List[str], student_level: str) -> bool:
+    def level_matches_student(
+        cls, activity_levels: List[str], student_level: str
+    ) -> bool:
         """Verifica se o nível da atividade corresponde ao nível atual em que o aluno está."""
         target = (student_level or "A1").strip().upper()
         if not activity_levels:
@@ -242,14 +276,19 @@ class ActivityPlaywrightScraper:
         catalog_by_url: Dict[str, Dict[str, str]] = {}
         try:
             from .media_content import ExternalContentService
-            check_lvls = [target_level] if target_level else ["A1", "A2", "B1", "B2", "C1"]
+
+            check_lvls = (
+                [target_level] if target_level else ["A1", "A2", "B1", "B2", "C1"]
+            )
             if target_level == "C2" and "C1" not in check_lvls:
                 check_lvls.append("C1")
             for lv in check_lvls:
                 if not lv:
                     continue
                 for cat in ("grammar", "vocabulary", "listening", "reading"):
-                    for it in ExternalContentService.get_test_english_content(lv, cat).get("items", []):
+                    for it in ExternalContentService.get_test_english_content(
+                        lv, cat
+                    ).get("items", []):
                         u_norm = cls.normalize_url(it.get("url", ""))
                         if u_norm:
                             catalog_by_url[u_norm] = {
@@ -258,7 +297,9 @@ class ActivityPlaywrightScraper:
                                 "level": lv,
                                 "slug": it.get("slug", ""),
                             }
-                    for it in ExternalContentService.get_liveworksheets_content(lv, cat).get("items", []):
+                    for it in ExternalContentService.get_liveworksheets_content(
+                        lv, cat
+                    ).get("items", []):
                         u_norm = cls.normalize_url(it.get("url", ""))
                         if u_norm:
                             catalog_by_url[u_norm] = {
@@ -268,7 +309,9 @@ class ActivityPlaywrightScraper:
                                 "slug": it.get("slug", ""),
                             }
         except Exception as e:
-            logger.debug(f"[ActivityPlaywrightScraper] Aviso ao carregar catálogo auxiliar: {e}")
+            logger.debug(
+                f"[ActivityPlaywrightScraper] Aviso ao carregar catálogo auxiliar: {e}"
+            )
 
         seen_keys = set()
         matched_items: List[Dict[str, Any]] = []
@@ -280,23 +323,39 @@ class ActivityPlaywrightScraper:
             trail_user = User.objects.filter(username__iexact=username).first()
             if trail_user:
                 trail_data = None
-                if isinstance(trail_user.weekly_plan, dict) and "learning_trail" in trail_user.weekly_plan:
+                if (
+                    isinstance(trail_user.weekly_plan, dict)
+                    and "learning_trail" in trail_user.weekly_plan
+                ):
                     trail_data = trail_user.weekly_plan.get("learning_trail")
-                elif isinstance(trail_user.study_goals, dict) and "learning_trail" in trail_user.study_goals:
+                elif (
+                    isinstance(trail_user.study_goals, dict)
+                    and "learning_trail" in trail_user.study_goals
+                ):
                     trail_data = trail_user.study_goals.get("learning_trail")
 
                 if isinstance(trail_data, dict):
                     for ph in trail_data.get("phases") or []:
                         for st in ph.get("steps") or []:
                             raw_route = str(st.get("route") or "").strip()
-                            st_url = cls.normalize_url(raw_route) if raw_route.startswith("http") else ""
+                            st_url = (
+                                cls.normalize_url(raw_route)
+                                if raw_route.startswith("http")
+                                else ""
+                            )
                             st_title = str(st.get("title") or "").strip()
                             st_cat_raw = str(st.get("category") or "").strip().lower()
                             cat_info = catalog_by_url.get(st_url, {})
                             category = (
-                                cls.classify_category(st_cat_raw, {"category": st_cat_raw}, st_url)
+                                cls.classify_category(
+                                    st_cat_raw, {"category": st_cat_raw}, st_url
+                                )
                                 or cat_info.get("category")
-                                or (st_cat_raw if st_cat_raw in ALLOWED_EXAM_CATEGORIES else None)
+                                or (
+                                    st_cat_raw
+                                    if st_cat_raw in ALLOWED_EXAM_CATEGORIES
+                                    else None
+                                )
                             )
                             if not category:
                                 continue
@@ -305,29 +364,44 @@ class ActivityPlaywrightScraper:
                             if not slug and st_url:
                                 slug = urlparse(st_url).path.strip("/").split("/")[-1]
 
-                            dedup_key = st_url or f"{category}:{slug or st_title.lower()}"
+                            dedup_key = (
+                                st_url or f"{category}:{slug or st_title.lower()}"
+                            )
                             if not dedup_key or dedup_key in seen_keys:
                                 continue
                             seen_keys.add(dedup_key)
 
-                            act_levels = cls.extract_activity_levels({"title": st_title}, st_url, st_title)
-                            matched_items.append({
-                                "submission_id": str(st.get("id") or f"trail-{len(matched_items)}"),
-                                "url": st_url,
-                                "slug": slug,
-                                "title": st_title or cat_info.get("title") or st_url,
-                                "category": category,
-                                "level": target_level or (act_levels[0] if act_levels else "A1"),
-                                "activity_levels": act_levels,
-                                "score": 100 if st.get("is_completed") else 0,
-                                "completed_at": st.get("completed_at"),
-                                "is_student_completed": bool(st.get("is_completed")),
-                                "from_learning_trail": True,
-                                "phase_title": ph.get("title", ""),
-                                "description": st.get("description", ""),
-                            })
+                            act_levels = cls.extract_activity_levels(
+                                {"title": st_title}, st_url, st_title
+                            )
+                            matched_items.append(
+                                {
+                                    "submission_id": str(
+                                        st.get("id") or f"trail-{len(matched_items)}"
+                                    ),
+                                    "url": st_url,
+                                    "slug": slug,
+                                    "title": st_title
+                                    or cat_info.get("title")
+                                    or st_url,
+                                    "category": category,
+                                    "level": target_level
+                                    or (act_levels[0] if act_levels else "A1"),
+                                    "activity_levels": act_levels,
+                                    "score": 100 if st.get("is_completed") else 0,
+                                    "completed_at": st.get("completed_at"),
+                                    "is_student_completed": bool(
+                                        st.get("is_completed")
+                                    ),
+                                    "from_learning_trail": True,
+                                    "phase_title": ph.get("title", ""),
+                                    "description": st.get("description", ""),
+                                }
+                            )
         except Exception as trail_err:
-            logger.debug(f"[ActivityPlaywrightScraper] Warning reading student trail for {username}: {trail_err}")
+            logger.debug(
+                f"[ActivityPlaywrightScraper] Warning reading student trail for {username}: {trail_err}"
+            )
 
         # 2. Include activities completed by the student at their current CEFR level
         for s in subs:
@@ -336,11 +410,15 @@ class ActivityPlaywrightScraper:
             url = cls.normalize_url(raw_url) if str(raw_url).startswith("http") else ""
 
             cat_info = catalog_by_url.get(url, {})
-            category = cls.classify_category(s.activity_type, meta, url) or cat_info.get("category")
+            category = cls.classify_category(
+                s.activity_type, meta, url
+            ) or cat_info.get("category")
             if category not in ALLOWED_EXAM_CATEGORIES:
                 continue
 
-            title = str(meta.get("title") or cat_info.get("title") or meta.get("slug") or url).strip()
+            title = str(
+                meta.get("title") or cat_info.get("title") or meta.get("slug") or url
+            ).strip()
             slug = str(meta.get("slug") or cat_info.get("slug") or "").strip()
             if not slug and url:
                 slug = urlparse(url).path.strip("/").split("/")[-1]
@@ -351,7 +429,9 @@ class ActivityPlaywrightScraper:
 
             if target_level:
                 # Se a atividade tem nível identificável, exige compatibilidade com o nível atual do aluno
-                if act_levels and not cls.level_matches_student(act_levels, target_level):
+                if act_levels and not cls.level_matches_student(
+                    act_levels, target_level
+                ):
                     continue
                 # Se não tem URL/nível explícito (ex: tópico manual sem URL), ignora se não for do nível
                 if not act_levels and not url:
@@ -362,19 +442,21 @@ class ActivityPlaywrightScraper:
                 continue
             seen_keys.add(dedup_key)
 
-            matched_items.append({
-                "submission_id": str(s.id),
-                "url": url,
-                "slug": slug,
-                "title": title,
-                "category": category,
-                "level": target_level or (act_levels[0] if act_levels else "A1"),
-                "activity_levels": act_levels,
-                "score": s.score,
-                "completed_at": s.created_at.isoformat() if s.created_at else None,
-                "is_student_completed": True,
-                "from_learning_trail": False,
-            })
+            matched_items.append(
+                {
+                    "submission_id": str(s.id),
+                    "url": url,
+                    "slug": slug,
+                    "title": title,
+                    "category": category,
+                    "level": target_level or (act_levels[0] if act_levels else "A1"),
+                    "activity_levels": act_levels,
+                    "score": s.score,
+                    "completed_at": s.created_at.isoformat() if s.created_at else None,
+                    "is_student_completed": True,
+                    "from_learning_trail": False,
+                }
+            )
 
         # Anexa registros já salvos em scraped_activity_contents
         urls = [it["url"] for it in matched_items if it.get("url")]
@@ -384,7 +466,9 @@ class ActivityPlaywrightScraper:
                 for row in ScrapedActivityContent.objects.filter(url__in=urls):
                     scraped_map[row.url] = row
             except Exception as e:
-                logger.warning(f"[ActivityPlaywrightScraper] Erro ao consultar atividades extraídas: {e}")
+                logger.warning(
+                    f"[ActivityPlaywrightScraper] Erro ao consultar atividades extraídas: {e}"
+                )
 
         for it in matched_items:
             row = scraped_map.get(it["url"]) if it.get("url") else None
@@ -396,7 +480,9 @@ class ActivityPlaywrightScraper:
                 it["reading_text"] = row.reading_text or ""
                 it["audio_text"] = row.audio_text or ""
                 it["raw_content"] = row.raw_content or ""
-                it["scraped_at"] = row.scraped_at.isoformat() if row.scraped_at else None
+                it["scraped_at"] = (
+                    row.scraped_at.isoformat() if row.scraped_at else None
+                )
             else:
                 it["scraped"] = False
                 it["scraped_id"] = None
@@ -428,7 +514,9 @@ class ActivityPlaywrightScraper:
             url, allowed_domains=("test-english.com", "liveworksheets.com")
         )
         if not is_safe:
-            logger.warning(f"[ActivityScraper] Blocked unsafe scrape URL '{url}': {reason_or_url}")
+            logger.warning(
+                f"[ActivityScraper] Blocked unsafe scrape URL '{url}': {reason_or_url}"
+            )
             raise ValueError(f"Blocked unsafe scrape URL: {reason_or_url}")
 
         result: Dict[str, Any] = {
@@ -469,7 +557,11 @@ class ActivityPlaywrightScraper:
                     is_nav = route.request.is_navigation_request()
                     ok, _ = validate_outbound_url(
                         req_url,
-                        allowed_domains=("test-english.com", "liveworksheets.com") if is_nav else None,
+                        allowed_domains=(
+                            ("test-english.com", "liveworksheets.com")
+                            if is_nav
+                            else None
+                        ),
                     )
                     if not ok:
                         route.abort()
@@ -550,8 +642,7 @@ class ActivityPlaywrightScraper:
                     result["raw_content"] = (tab2_text or pre_quiz_text)[:3000]
 
                 # 2. Preenche respostas dummy e clica em Check Answers no WatuPRO para revelar gabaritos e explicações
-                has_submit = page.evaluate(
-                    """() => {
+                has_submit = page.evaluate("""() => {
                         document.querySelectorAll('select').forEach(s => {
                             if (s.options.length > 1) s.selectedIndex = 1;
                         });
@@ -574,8 +665,7 @@ class ActivityPlaywrightScraper:
                             return true;
                         }
                         return false;
-                    }"""
-                )
+                    }""")
 
                 if has_submit:
                     try:
@@ -584,8 +674,7 @@ class ActivityPlaywrightScraper:
                         page.wait_for_timeout(3500)
 
                 # 3. Extrai todas as questões corrigidas (.show-question)
-                post_questions = page.evaluate(
-                    """() => {
+                post_questions = page.evaluate("""() => {
                         const items = [];
                         const showEls = Array.from(document.querySelectorAll('.show-question'));
                         showEls.forEach((sq, idx) => {
@@ -647,26 +736,33 @@ class ActivityPlaywrightScraper:
                             }
                         });
                         return items;
-                    }"""
-                )
+                    }""")
 
                 cleaned_questions: List[Dict[str, Any]] = []
                 spoken_facts: List[str] = []
 
                 for i, q in enumerate(post_questions or []):
                     opts = q.get("options") or []
-                    if not opts and i < len(select_opts_by_idx) and select_opts_by_idx[i]:
+                    if (
+                        not opts
+                        and i < len(select_opts_by_idx)
+                        and select_opts_by_idx[i]
+                    ):
                         opts = select_opts_by_idx[i][:6]
                     expl = str(q.get("explanation") or "").strip()
                     if expl:
                         spoken_facts.append(expl)
-                    cleaned_questions.append({
-                        "number": q.get("number", i + 1),
-                        "question": str(q.get("question") or "").strip(),
-                        "options": opts,
-                        "correct_answer": str(q.get("correct_answer") or "").strip(),
-                        "explanation": expl,
-                    })
+                    cleaned_questions.append(
+                        {
+                            "number": q.get("number", i + 1),
+                            "question": str(q.get("question") or "").strip(),
+                            "options": opts,
+                            "correct_answer": str(
+                                q.get("correct_answer") or ""
+                            ).strip(),
+                            "explanation": expl,
+                        }
+                    )
 
                 result["questions"] = cleaned_questions
 
@@ -674,9 +770,17 @@ class ActivityPlaywrightScraper:
                 if category == "listening" and spoken_facts:
                     joined_facts = " | ".join(spoken_facts[:8])
                     if result["audio_text"]:
-                        result["audio_text"] = f"{result['audio_text']}\nKey spoken details from audio: {joined_facts}"[:4000]
+                        result["audio_text"] = (
+                            f"{result['audio_text']}\nKey spoken details from audio: {joined_facts}"[
+                                :4000
+                            ]
+                        )
                     else:
-                        result["audio_text"] = f"Spoken details from listening exercise: {joined_facts}"[:4000]
+                        result["audio_text"] = (
+                            f"Spoken details from listening exercise: {joined_facts}"[
+                                :4000
+                            ]
+                        )
 
             finally:
                 browser.close()
@@ -705,13 +809,19 @@ class ActivityPlaywrightScraper:
         url_lock = _get_url_lock(norm_url)
         with url_lock:
             existing = ScrapedActivityContent.objects.filter(url=norm_url).first()
-            if existing and (existing.questions or existing.reading_text or existing.audio_text) and not force_refresh:
+            if (
+                existing
+                and (existing.questions or existing.reading_text or existing.audio_text)
+                and not force_refresh
+            ):
                 return existing
 
             if not slug:
                 slug = urlparse(norm_url).path.strip("/").split("/")[-1]
 
-            logger.info(f"[ActivityPlaywrightScraper] Extraindo via Playwright [{level}][{category}]: {norm_url}")
+            logger.info(
+                f"[ActivityPlaywrightScraper] Extraindo via Playwright [{level}][{category}]: {norm_url}"
+            )
             try:
                 future = _SCRAPE_EXECUTOR.submit(
                     cls._playwright_scrape_worker,
@@ -722,7 +832,9 @@ class ActivityPlaywrightScraper:
                 )
                 scraped_data = future.result(timeout=65)
             except Exception as e:
-                logger.warning(f"[ActivityPlaywrightScraper] Falha ao extrair {norm_url} via Playwright: {e}")
+                logger.warning(
+                    f"[ActivityPlaywrightScraper] Falha ao extrair {norm_url} via Playwright: {e}"
+                )
                 return existing
 
             now = django_timezone.now()
@@ -762,7 +874,9 @@ class ActivityPlaywrightScraper:
                     )
                     return created
             except Exception as db_err:
-                logger.warning(f"[ActivityPlaywrightScraper] Erro ao salvar atividade extraída no banco: {db_err}")
+                logger.warning(
+                    f"[ActivityPlaywrightScraper] Erro ao salvar atividade extraída no banco: {db_err}"
+                )
                 return existing
 
     @classmethod
@@ -778,7 +892,9 @@ class ActivityPlaywrightScraper:
         e executa o Playwright para salvar no banco todas as que ainda não foram extraídas (até max_to_scrape por chamada).
         """
         lvl = (level or "A1").strip().upper()
-        completed_items = cls.get_student_completed_exam_activities(username=username, level=lvl)
+        completed_items = cls.get_student_completed_exam_activities(
+            username=username, level=lvl
+        )
 
         newly_scraped = 0
         for item in completed_items:
@@ -799,8 +915,12 @@ class ActivityPlaywrightScraper:
                     newly_scraped += 1
 
         # Recarrega com dados atualizados do banco
-        refreshed = cls.get_student_completed_exam_activities(username=username, level=lvl)
-        by_category = {cat: [] for cat in ("grammar", "vocabulary", "listening", "reading")}
+        refreshed = cls.get_student_completed_exam_activities(
+            username=username, level=lvl
+        )
+        by_category = {
+            cat: [] for cat in ("grammar", "vocabulary", "listening", "reading")
+        }
         for it in refreshed:
             cat = it.get("category")
             if cat in by_category:
@@ -812,7 +932,9 @@ class ActivityPlaywrightScraper:
             "total_completed": len(refreshed),
             "total_scraped": sum(1 for it in refreshed if it.get("scraped")),
             "newly_scraped": newly_scraped,
-            "counts_by_category": {cat: len(items) for cat, items in by_category.items()},
+            "counts_by_category": {
+                cat: len(items) for cat, items in by_category.items()
+            },
             "activities": refreshed,
             "by_category": by_category,
         }
@@ -839,10 +961,14 @@ class ActivityPlaywrightScraper:
         student_activities: List[Dict[str, Any]] = []
         if username:
             if scrape_missing:
-                sync_res = cls.sync_student_activities(username=username, level=lvl, max_to_scrape=5)
+                sync_res = cls.sync_student_activities(
+                    username=username, level=lvl, max_to_scrape=5
+                )
                 student_activities = sync_res["activities"]
             else:
-                student_activities = cls.get_student_completed_exam_activities(username=username, level=lvl)
+                student_activities = cls.get_student_completed_exam_activities(
+                    username=username, level=lvl
+                )
 
         by_cat: Dict[str, List[Dict[str, Any]]] = {
             "grammar": [],
@@ -867,13 +993,19 @@ class ActivityPlaywrightScraper:
                 if not by_cat[cat]:
                     # Verifica se já há atividade extraída desse nível/categoria no banco
                     db_cached = list(
-                        ScrapedActivityContent.objects.filter(category=cat, level__iexact=lvl)[:2]
+                        ScrapedActivityContent.objects.filter(
+                            category=cat, level__iexact=lvl
+                        )[:2]
                     )
                     if not db_cached and scrape_missing:
                         # Extrai 1 atividade de referência do nível via Playwright para garantir base real no banco
-                        cat_items = ExternalContentService.get_test_english_content(lvl, cat).get("items", [])
+                        cat_items = ExternalContentService.get_test_english_content(
+                            lvl, cat
+                        ).get("items", [])
                         if not cat_items and lvl == "C2":
-                            cat_items = ExternalContentService.get_test_english_content("C1", cat).get("items", [])
+                            cat_items = ExternalContentService.get_test_english_content(
+                                "C1", cat
+                            ).get("items", [])
                         if cat_items:
                             sample_it = cat_items[0]
                             scraped_row = cls.scrape_and_save_activity(
@@ -887,22 +1019,26 @@ class ActivityPlaywrightScraper:
                                 db_cached = [scraped_row]
 
                     for row in db_cached:
-                        by_cat[cat].append({
-                            "url": row.url,
-                            "slug": row.slug,
-                            "title": row.title,
-                            "category": row.category,
-                            "level": row.level,
-                            "scraped": True,
-                            "questions": row.questions or [],
-                            "reading_text": row.reading_text or "",
-                            "audio_text": row.audio_text or "",
-                            "raw_content": row.raw_content or "",
-                            "is_student_completed": False,
-                        })
+                        by_cat[cat].append(
+                            {
+                                "url": row.url,
+                                "slug": row.slug,
+                                "title": row.title,
+                                "category": row.category,
+                                "level": row.level,
+                                "scraped": True,
+                                "questions": row.questions or [],
+                                "reading_text": row.reading_text or "",
+                                "audio_text": row.audio_text or "",
+                                "raw_content": row.raw_content or "",
+                                "is_student_completed": False,
+                            }
+                        )
 
                     # Títulos do catálogo estritamente para Grammar..Reading do nível
-                    te_items = ExternalContentService.get_test_english_content(lvl, cat).get("items", [])
+                    te_items = ExternalContentService.get_test_english_content(
+                        lvl, cat
+                    ).get("items", [])
                     for it in te_items[:5]:
                         if it.get("title"):
                             fallback_titles_by_cat[cat].append(it["title"])
@@ -912,7 +1048,9 @@ class ActivityPlaywrightScraper:
                     if t.get("title"):
                         fallback_titles_by_cat["grammar"].append(t["title"])
         except Exception as e:
-            logger.debug(f"[ActivityPlaywrightScraper] Aviso ao complementar sílabo do nível {lvl}: {e}")
+            logger.debug(
+                f"[ActivityPlaywrightScraper] Aviso ao complementar sílabo do nível {lvl}: {e}"
+            )
 
         # Monta o bloco estruturado em inglês para o prompt da IA
         lines: List[str] = []
@@ -933,7 +1071,11 @@ class ActivityPlaywrightScraper:
                 from apps.authentication.models import User
 
                 t_user = User.objects.filter(username__iexact=username).first()
-                t_plan = (t_user.weekly_plan or {}).get("learning_trail") if t_user and isinstance(t_user.weekly_plan, dict) else None
+                t_plan = (
+                    (t_user.weekly_plan or {}).get("learning_trail")
+                    if t_user and isinstance(t_user.weekly_plan, dict)
+                    else None
+                )
                 if isinstance(t_plan, dict) and t_plan.get("phases"):
                     trail_summary_lines = []
                     for ph in t_plan.get("phases") or []:
@@ -941,12 +1083,24 @@ class ActivityPlaywrightScraper:
                         for st in ph.get("steps") or []:
                             st_cat = (st.get("category") or "activity").upper()
                             st_title = st.get("title") or ""
-                            st_desc = f" ({st.get('description')})" if st.get("description") else ""
-                            st_done = "Completed" if st.get("is_completed") else "Assigned in Trail"
+                            st_desc = (
+                                f" ({st.get('description')})"
+                                if st.get("description")
+                                else ""
+                            )
+                            st_done = (
+                                "Completed"
+                                if st.get("is_completed")
+                                else "Assigned in Trail"
+                            )
                             if st_title:
-                                trail_summary_lines.append(f"  - [{ph_title} | {st_cat} | {st_done}]: {st_title}{st_desc}")
+                                trail_summary_lines.append(
+                                    f"  - [{ph_title} | {st_cat} | {st_done}]: {st_title}{st_desc}"
+                                )
                     if trail_summary_lines:
-                        lines.append("\n### TEACHER'S CUSTOM LEARNING TRAIL FOR THIS STUDENT (Primary Exam Basis):")
+                        lines.append(
+                            "\n### TEACHER'S CUSTOM LEARNING TRAIL FOR THIS STUDENT (Primary Exam Basis):"
+                        )
                         lines.extend(trail_summary_lines[:15])
             except Exception:
                 pass
@@ -958,40 +1112,56 @@ class ActivityPlaywrightScraper:
             if not cat_acts:
                 if fallback_titles_by_cat[cat]:
                     titles_by_cat[cat].extend(fallback_titles_by_cat[cat][:4])
-                    lines.append(f"\n[{cat.upper()} - Level {lvl} Syllabus Topics]: {', '.join(fallback_titles_by_cat[cat][:4])}")
+                    lines.append(
+                        f"\n[{cat.upper()} - Level {lvl} Syllabus Topics]: {', '.join(fallback_titles_by_cat[cat][:4])}"
+                    )
                 continue
 
             lines.append(f"\n### {cat.upper()} BASE ACTIVITIES (Level {lvl}):")
             for act in cat_acts[:4]:
                 if act.get("from_learning_trail"):
-                    origin_tag = "ASSIGNED IN LEARNING TRAIL & COMPLETED" if act.get("is_student_completed") else "ASSIGNED IN LEARNING TRAIL BY TEACHER"
+                    origin_tag = (
+                        "ASSIGNED IN LEARNING TRAIL & COMPLETED"
+                        if act.get("is_student_completed")
+                        else "ASSIGNED IN LEARNING TRAIL BY TEACHER"
+                    )
                 elif act.get("is_student_completed"):
                     origin_tag = "COMPLETED BY STUDENT IN LEVEL"
                 else:
                     origin_tag = f"LEVEL {lvl} REFERENCE"
                 act_title = act.get("title") or act.get("slug") or cat
                 titles_by_cat[cat].append(act_title)
-                lines.append(f"- Activity ({origin_tag}): \"{act_title}\"")
+                lines.append(f'- Activity ({origin_tag}): "{act_title}"')
 
                 if cat == "reading" and act.get("reading_text"):
                     snippet = act["reading_text"].replace("\n", " ").strip()[:650]
-                    lines.append(f"  Base Reading Text Excerpt: \"{snippet}\"")
+                    lines.append(f'  Base Reading Text Excerpt: "{snippet}"')
                 elif cat == "listening" and act.get("audio_text"):
                     snippet = act["audio_text"].replace("\n", " ").strip()[:650]
-                    lines.append(f"  Base Listening Script/Audio Details: \"{snippet}\"")
+                    lines.append(f'  Base Listening Script/Audio Details: "{snippet}"')
                 elif act.get("raw_content"):
                     snippet = act["raw_content"].replace("\n", " ").strip()[:350]
-                    lines.append(f"  Lesson Notes: \"{snippet}\"")
+                    lines.append(f'  Lesson Notes: "{snippet}"')
 
                 qs = act.get("questions") or []
                 if qs:
-                    lines.append("  Sample Verified Questions & Correct Answers from this activity:")
+                    lines.append(
+                        "  Sample Verified Questions & Correct Answers from this activity:"
+                    )
                     for sq in qs[:4]:
                         q_str = sq.get("question", "")
                         ans_str = sq.get("correct_answer", "")
-                        opts_str = f" | Options: {sq['options']}" if sq.get("options") else ""
-                        expl_str = f" | Rule/Note: {sq['explanation']}" if sq.get("explanation") else ""
-                        lines.append(f"    * Q: {q_str}{opts_str} -> Correct Answer: {ans_str}{expl_str}")
+                        opts_str = (
+                            f" | Options: {sq['options']}" if sq.get("options") else ""
+                        )
+                        expl_str = (
+                            f" | Rule/Note: {sq['explanation']}"
+                            if sq.get("explanation")
+                            else ""
+                        )
+                        lines.append(
+                            f"    * Q: {q_str}{opts_str} -> Correct Answer: {ans_str}{expl_str}"
+                        )
 
         return {
             "prompt_context": "\n".join(lines),

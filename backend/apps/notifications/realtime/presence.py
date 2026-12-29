@@ -58,12 +58,18 @@ class PresenceService:
     def _update_online_set(cls, username: str, *, add: bool) -> None:
         with cls._distributed_lock("online_users"):
             raw_online = cache.get(PRESENCE_ONLINE_USERS_KEY)
-            online_set = set(raw_online) if isinstance(raw_online, (set, list, tuple)) else set()
+            online_set = (
+                set(raw_online) if isinstance(raw_online, (set, list, tuple)) else set()
+            )
             if add:
                 online_set.add(username)
             else:
                 online_set.discard(username)
-            cache.set(PRESENCE_ONLINE_USERS_KEY, online_set, timeout=PRESENCE_CACHE_TTL_SECONDS)
+            cache.set(
+                PRESENCE_ONLINE_USERS_KEY,
+                online_set,
+                timeout=PRESENCE_CACHE_TTL_SECONDS,
+            )
 
     @staticmethod
     def _coerce_channels(raw, now_ts: float) -> Dict[str, float]:
@@ -84,7 +90,9 @@ class PresenceService:
         return channels
 
     @classmethod
-    def _get_live_channels(cls, username: str, now_ts: Optional[float] = None) -> Dict[str, float]:
+    def _get_live_channels(
+        cls, username: str, now_ts: Optional[float] = None
+    ) -> Dict[str, float]:
         if not username:
             return {}
         now_val = now_ts if now_ts is not None else time.time()
@@ -121,10 +129,18 @@ class PresenceService:
         if len(live) != len(candidates):
             with cls._distributed_lock("online_users"):
                 latest_raw = cache.get(PRESENCE_ONLINE_USERS_KEY)
-                latest_set = set(latest_raw) if isinstance(latest_raw, (set, list, tuple)) else set()
+                latest_set = (
+                    set(latest_raw)
+                    if isinstance(latest_raw, (set, list, tuple))
+                    else set()
+                )
                 stale = candidates - live
                 latest_set.difference_update(stale)
-                cache.set(PRESENCE_ONLINE_USERS_KEY, latest_set, timeout=PRESENCE_CACHE_TTL_SECONDS)
+                cache.set(
+                    PRESENCE_ONLINE_USERS_KEY,
+                    latest_set,
+                    timeout=PRESENCE_CACHE_TTL_SECONDS,
+                )
                 return latest_set & (live | latest_set)
         return live
 
@@ -186,7 +202,9 @@ class PresenceService:
         ).start()
 
     @classmethod
-    def _register_online_state(cls, channel_name: str, username: str) -> tuple[bool, str, int]:
+    def _register_online_state(
+        cls, channel_name: str, username: str
+    ) -> tuple[bool, str, int]:
         now_ts = time.time()
         now_iso = datetime.now(timezone.utc).isoformat()
         chan_key = f"{PRESENCE_CHANNELS_KEY_PREFIX}{username}"
@@ -209,7 +227,9 @@ class PresenceService:
         return was_empty, now_iso, total_channels
 
     @classmethod
-    def mark_online(cls, channel_name: str, username: str, broadcast: bool = True) -> bool:
+    def mark_online(
+        cls, channel_name: str, username: str, broadcast: bool = True
+    ) -> bool:
         """
         Registra a conexão de um canal WebSocket para o usuário.
         Retorna True se o usuário acabou de ficar online (primeiro canal ativo).
@@ -217,10 +237,14 @@ class PresenceService:
         if not username:
             return False
 
-        was_empty, now_iso, total_channels = cls._register_online_state(channel_name, username)
+        was_empty, now_iso, total_channels = cls._register_online_state(
+            channel_name, username
+        )
 
         if broadcast:
-            logger.info(f"[PresenceWS] Aluno '{username}' agora está ONLINE (canais={total_channels})")
+            logger.info(
+                f"[PresenceWS] Aluno '{username}' agora está ONLINE (canais={total_channels})"
+            )
             notify_teacher(
                 "user_presence_changed",
                 {
@@ -233,7 +257,9 @@ class PresenceService:
         return was_empty
 
     @classmethod
-    def _unregister_offline_state(cls, channel_name: str, username: str) -> tuple[bool, str]:
+    def _unregister_offline_state(
+        cls, channel_name: str, username: str
+    ) -> tuple[bool, str]:
         now_ts = time.time()
         now_iso = datetime.now(timezone.utc).isoformat()
         chan_key = f"{PRESENCE_CHANNELS_KEY_PREFIX}{username}"
@@ -261,7 +287,9 @@ class PresenceService:
         return is_now_offline, now_iso
 
     @classmethod
-    def mark_offline(cls, channel_name: str, username: str, broadcast: bool = True) -> bool:
+    def mark_offline(
+        cls, channel_name: str, username: str, broadcast: bool = True
+    ) -> bool:
         """
         Registra a desconexão de um canal WebSocket.
         Quando não restam canais abertos, marca o usuário como offline e notifica os professores imediatamente.
@@ -312,7 +340,9 @@ class PresenceService:
             return
         now_ts = time.time()
         now_iso = datetime.now(timezone.utc).isoformat()
-        cache.set(f"{PRESENCE_USER_LAST_ACTIVE_KEY_PREFIX}{username}", now_iso, timeout=86400)
+        cache.set(
+            f"{PRESENCE_USER_LAST_ACTIVE_KEY_PREFIX}{username}", now_iso, timeout=86400
+        )
         if channel_name:
             chan_key = f"{PRESENCE_CHANNELS_KEY_PREFIX}{username}"
             with cls._distributed_lock(f"user:{username}"):
@@ -328,10 +358,12 @@ class PresenceService:
     async def amark_online(cls, channel_name: str, username: str) -> bool:
         if not username:
             return False
-        was_empty, now_iso, total_channels = await sync_to_async(cls._register_online_state)(
-            channel_name, username
+        was_empty, now_iso, total_channels = await sync_to_async(
+            cls._register_online_state
+        )(channel_name, username)
+        logger.info(
+            f"[PresenceWS] Aluno '{username}' agora está ONLINE (canais={total_channels})"
         )
-        logger.info(f"[PresenceWS] Aluno '{username}' agora está ONLINE (canais={total_channels})")
         await anotify_teacher(
             "user_presence_changed",
             {
@@ -370,5 +402,7 @@ class PresenceService:
         return await sync_to_async(cls.get_online_usernames)()
 
     @classmethod
-    async def arecord_activity(cls, username: str, channel_name: Optional[str] = None) -> None:
+    async def arecord_activity(
+        cls, username: str, channel_name: Optional[str] = None
+    ) -> None:
         await sync_to_async(cls.record_activity)(username, channel_name)

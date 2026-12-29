@@ -2,7 +2,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from django.conf import settings
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from ..models import StudentFeedback, DeveloperBugReport
 
@@ -21,7 +21,9 @@ class StudentFeedbackService:
             user = User.objects.filter(username=student_username).first()
             if user:
                 if not student_name:
-                    student_name = (getattr(user, "name", None) or user.username or "").strip()
+                    student_name = (
+                        getattr(user, "name", None) or user.username or ""
+                    ).strip()
                 if not data.get("cefr_level") and getattr(user, "level", None):
                     cefr_level = str(user.level)
 
@@ -43,7 +45,10 @@ class StudentFeedbackService:
         # Cria notificação persistente in-app + alerta em tempo real via WebSocket para a Professora Tatiana e equipe
         try:
             from apps.notifications.models import Notification
-            from apps.notifications.realtime.websocket import notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_teacher,
+                notify_user,
+            )
             from apps.notifications.services import NotificationDispatcher
 
             display_name = (student_name or student_username or "Student").strip()
@@ -66,7 +71,9 @@ class StudentFeedbackService:
                 "programmer",
             ]
             staff_users = list(
-                User.objects.filter(role__in=staff_roles).exclude(username=student_username)
+                User.objects.filter(role__in=staff_roles).exclude(
+                    username=student_username
+                )
             )
             for staff_user in staff_users:
                 try:
@@ -87,9 +94,11 @@ class StudentFeedbackService:
                             "body": notif.body,
                             "is_read": False,
                             "target_url": "/dashboard?tab=feedbacks",
-                            "created_at": notif.created_at.isoformat()
-                            if notif.created_at
-                            else datetime.now(timezone.utc).isoformat(),
+                            "created_at": (
+                                notif.created_at.isoformat()
+                                if notif.created_at
+                                else datetime.now(timezone.utc).isoformat()
+                            ),
                         },
                     )
                     NotificationDispatcher.send_push_to_user(
@@ -106,14 +115,20 @@ class StudentFeedbackService:
 
             notify_teacher(
                 "feedback_updated",
-                {"id": str(feedback.id), "action": "created", "student_username": student_username},
+                {
+                    "id": str(feedback.id),
+                    "action": "created",
+                    "student_username": student_username,
+                },
             )
             notify_teacher(
                 "dashboard_updated",
                 {"section": "feedbacks", "action": "created", "id": str(feedback.id)},
             )
         except Exception as fb_notif_err:
-            logger.warning(f"[StudentFeedback] Erro no despacho de notificações: {fb_notif_err}")
+            logger.warning(
+                f"[StudentFeedback] Erro no despacho de notificações: {fb_notif_err}"
+            )
         return {
             "success": True,
             "id": str(feedback.id),
@@ -121,9 +136,16 @@ class StudentFeedbackService:
         }
 
     @staticmethod
-    def list_feedbacks(level: str = None, area: str = None, student: str = None, status: str = None) -> list[dict]:
+    def list_feedbacks(
+        level: str = None, area: str = None, student: str = None, status: str = None
+    ) -> list[dict]:
         from django.db.models import Q
-        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+        from shared.cache import (
+            get_cache_version,
+            make_cache_segment,
+            sync_cache_get,
+            sync_cache_set,
+        )
 
         ver = get_cache_version("dashboard_feedbacks_ver")
         cache_key = (
@@ -147,13 +169,16 @@ class StudentFeedbackService:
 
         if student and student.strip():
             term = student.strip()
-            qs = qs.filter(Q(student_username__icontains=term) | Q(student_name__icontains=term))
+            qs = qs.filter(
+                Q(student_username__icontains=term) | Q(student_name__icontains=term)
+            )
 
         if status and status.lower() != "all":
             qs = qs.filter(status__iexact=status.strip())
 
         results = []
         from apps.authentication.models import User
+
         usernames = list({f.student_username for f in qs if f.student_username})
         user_avatars = {}
         if usernames:
@@ -163,23 +188,25 @@ class StudentFeedbackService:
                     user_avatars[u.username] = av
 
         for f in qs:
-            results.append({
-                "id": str(f.id),
-                "username": f.student_username,
-                "student_username": f.student_username,
-                "student_name": f.student_name or f.student_username,
-                "student_avatar_url": user_avatars.get(f.student_username, ""),
-                "cefr_level": f.cefr_level,
-                "area": f.area,
-                "activity_id": f.activity_id,
-                "activity_title": f.activity_title,
-                "rating": f.rating,
-                "comment": f.comment,
-                "teacher_reply": f.teacher_reply,
-                "status": f.status,
-                "is_resolved": f.status == "resolved",
-                "created_at": f.created_at.isoformat() if f.created_at else None,
-            })
+            results.append(
+                {
+                    "id": str(f.id),
+                    "username": f.student_username,
+                    "student_username": f.student_username,
+                    "student_name": f.student_name or f.student_username,
+                    "student_avatar_url": user_avatars.get(f.student_username, ""),
+                    "cefr_level": f.cefr_level,
+                    "area": f.area,
+                    "activity_id": f.activity_id,
+                    "activity_title": f.activity_title,
+                    "rating": f.rating,
+                    "comment": f.comment,
+                    "teacher_reply": f.teacher_reply,
+                    "status": f.status,
+                    "is_resolved": f.status == "resolved",
+                    "created_at": f.created_at.isoformat() if f.created_at else None,
+                }
+            )
         sync_cache_set(cache_key, results, ttl=120)
         return results
 
@@ -192,36 +219,45 @@ class StudentFeedbackService:
         if cached is not None:
             return cached
 
-        qs = StudentFeedback.objects.filter(student_username=student_username).order_by("-created_at")
+        qs = StudentFeedback.objects.filter(student_username=student_username).order_by(
+            "-created_at"
+        )
         results = []
         for f in qs:
-            results.append({
-                "id": str(f.id),
-                "student_username": f.student_username,
-                "student_name": f.student_name,
-                "cefr_level": f.cefr_level,
-                "area": f.area,
-                "activity_id": f.activity_id,
-                "activity_title": f.activity_title,
-                "rating": f.rating,
-                "comment": f.comment,
-                "teacher_reply": f.teacher_reply,
-                "status": f.status,
-                "created_at": f.created_at.isoformat() if f.created_at else None,
-                "updated_at": f.updated_at.isoformat() if hasattr(f, "updated_at") and f.updated_at else None,
-            })
+            results.append(
+                {
+                    "id": str(f.id),
+                    "student_username": f.student_username,
+                    "student_name": f.student_name,
+                    "cefr_level": f.cefr_level,
+                    "area": f.area,
+                    "activity_id": f.activity_id,
+                    "activity_title": f.activity_title,
+                    "rating": f.rating,
+                    "comment": f.comment,
+                    "teacher_reply": f.teacher_reply,
+                    "status": f.status,
+                    "created_at": f.created_at.isoformat() if f.created_at else None,
+                    "updated_at": (
+                        f.updated_at.isoformat()
+                        if hasattr(f, "updated_at") and f.updated_at
+                        else None
+                    ),
+                }
+            )
         sync_cache_set(cache_key, results, ttl=120)
         return results
 
     @staticmethod
     def update_feedback(feedback_id: str, updates: dict) -> dict:
         from apps.authentication.models import User
+
         fb = StudentFeedback.objects.filter(id=feedback_id).first()
         if not fb:
             raise HttpError(404, "Feedback não encontrado.")
         if "status" in updates:
             fb.status = updates["status"]
-        
+
         reply_added = False
         if "teacher_reply" in updates:
             new_reply = str(updates["teacher_reply"]).strip()
@@ -273,7 +309,9 @@ class StudentFeedbackService:
                     ):
                         try:
                             from apps.notifications.models import Notification
-                            from apps.notifications.realtime.websocket import notify_user
+                            from apps.notifications.realtime.websocket import (
+                                notify_user,
+                            )
 
                             fb_notif = Notification.objects.create(
                                 username=student.username,
@@ -291,20 +329,27 @@ class StudentFeedbackService:
                                     "body": body,
                                     "is_read": False,
                                     "target_url": "/profile?tab=feedbacks",
-                                    "created_at": fb_notif.created_at.isoformat()
-                                    if fb_notif.created_at
-                                    else datetime.now(timezone.utc).isoformat(),
+                                    "created_at": (
+                                        fb_notif.created_at.isoformat()
+                                        if fb_notif.created_at
+                                        else datetime.now(timezone.utc).isoformat()
+                                    ),
                                 },
                             )
                         except Exception as e:
-                            logger.warning(f"[FeedbackReply] Erro ao criar notificação in-app: {e}")
+                            logger.warning(
+                                f"[FeedbackReply] Erro ao criar notificação in-app: {e}"
+                            )
 
                     # 2. Push Notification (FCM / WebPush)
                     if can_receive_system_notification(
                         student, channel="push", category="feedback_replies"
                     ):
                         try:
-                            from apps.notifications.services import NotificationDispatcher
+                            from apps.notifications.services import (
+                                NotificationDispatcher,
+                            )
+
                             NotificationDispatcher.send_push_to_user(
                                 student.username,
                                 title=title,
@@ -313,7 +358,9 @@ class StudentFeedbackService:
                                 tag="feedback-reply",
                             )
                         except Exception as e:
-                            logger.warning(f"[FeedbackReply] Erro ao enviar push notification: {e}")
+                            logger.warning(
+                                f"[FeedbackReply] Erro ao enviar push notification: {e}"
+                            )
 
                     # 3. Email via Brevo
                     if can_receive_system_notification(
@@ -331,12 +378,20 @@ class StudentFeedbackService:
                                 subject=title,
                             )
                         except Exception as e:
-                            logger.warning(f"[FeedbackReply] Erro ao enviar e-mail via Brevo: {e}")
+                            logger.warning(
+                                f"[FeedbackReply] Erro ao enviar e-mail via Brevo: {e}"
+                            )
             except Exception as outer_err:
-                logger.warning(f"[FeedbackReply] Erro geral ao notificar aluno: {outer_err}")
+                logger.warning(
+                    f"[FeedbackReply] Erro geral ao notificar aluno: {outer_err}"
+                )
 
         try:
-            from apps.notifications.realtime.websocket import notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_teacher,
+                notify_user,
+            )
+
             payload_ws = {
                 "id": str(fb.id),
                 "action": "updated",
@@ -344,7 +399,10 @@ class StudentFeedbackService:
                 "student_username": fb.student_username,
             }
             notify_teacher("feedback_updated", payload_ws)
-            notify_teacher("dashboard_updated", {"section": "feedbacks", "action": "updated", "id": str(fb.id)})
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "feedbacks", "action": "updated", "id": str(fb.id)},
+            )
             if fb.student_username:
                 notify_user(fb.student_username, "feedback_updated", payload_ws)
         except Exception:
@@ -413,4 +471,3 @@ class DeveloperBugService:
             "id": str(report.id),
             "message": "Relatório enviado diretamente ao desenvolvedor com sucesso!",
         }
-

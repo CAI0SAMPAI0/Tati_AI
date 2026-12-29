@@ -96,12 +96,18 @@ def check_url_http_accessible(url: str, timeout: float = 8.0) -> Tuple[bool, str
         "Accept": "image/*,*/*;q=0.8",
     }
     try:
-        resp = requests.head(url, headers=headers, allow_redirects=True, timeout=timeout)
+        resp = requests.head(
+            url, headers=headers, allow_redirects=True, timeout=timeout
+        )
         if resp.status_code in (403, 405) or resp.status_code >= 500:
             # Alguns CDNs bloqueiam HEAD; tenta GET parcial de 512 bytes
             get_headers = {**headers, "Range": "bytes=0-511"}
             resp = requests.get(
-                url, headers=get_headers, allow_redirects=True, stream=True, timeout=timeout
+                url,
+                headers=get_headers,
+                allow_redirects=True,
+                stream=True,
+                timeout=timeout,
             )
             resp.close()
 
@@ -187,7 +193,11 @@ class Command(BaseCommand):
         report_json_path = (options.get("report_json") or "").strip()
         backup_file = (options.get("backup_file") or "").strip()
 
-        mode_label = "APPLY (GRAVAÇÃO AUTORIZADA)" if apply_changes else "DRY-RUN (SOMENTE LEITURA)"
+        mode_label = (
+            "APPLY (GRAVAÇÃO AUTORIZADA)"
+            if apply_changes
+            else "DRY-RUN (SOMENTE LEITURA)"
+        )
         self.stdout.write(
             self.style.NOTICE(
                 f"=== Auditoria e Migração de Flashcards Visuais [{mode_label}] ==="
@@ -227,7 +237,9 @@ class Command(BaseCommand):
         http_status_map: Dict[str, Tuple[bool, str]] = {}
         urls_to_check_http: List[str] = []
         for u in sorted(http_candidate_urls):
-            syn_ok, syn_reason = is_syntactically_valid_image_url(u, allow_data_uri=False)
+            syn_ok, syn_reason = is_syntactically_valid_image_url(
+                u, allow_data_uri=False
+            )
             if not syn_ok:
                 http_status_map[u] = (False, syn_reason)
             elif verify_urls:
@@ -255,7 +267,9 @@ class Command(BaseCommand):
             if not raw_u:
                 return False, "missing_url"
             if raw_u.lower().startswith("data:"):
-                return is_syntactically_valid_image_url(raw_u, allow_data_uri=allow_data_uri)
+                return is_syntactically_valid_image_url(
+                    raw_u, allow_data_uri=allow_data_uri
+                )
             return http_status_map.get(raw_u, (False, "unchecked"))
 
         # Índice determinístico de ativos HTTP(S) válidos (<= 1000 chars) por palavra/frase exata
@@ -277,9 +291,11 @@ class Command(BaseCommand):
             for item in raw_list:
                 if not isinstance(item, dict):
                     continue
-                front_norm = str(
-                    item.get("front") or item.get("word") or item.get("term") or ""
-                ).strip().lower()
+                front_norm = (
+                    str(item.get("front") or item.get("word") or item.get("term") or "")
+                    .strip()
+                    .lower()
+                )
                 for key in ("image_url", "imageUrl", "image"):
                     u = str(item.get(key) or "").strip()
                     if (
@@ -371,7 +387,10 @@ class Command(BaseCommand):
                 ).strip()
                 primary_url = str(item.get("image_url") or "").strip()
                 alt_url = str(
-                    item.get("imageUrl") or item.get("image") or item.get("thumbnail_url") or ""
+                    item.get("imageUrl")
+                    or item.get("image")
+                    or item.get("thumbnail_url")
+                    or ""
                 ).strip()
 
                 entry_base = {
@@ -380,17 +399,24 @@ class Command(BaseCommand):
                     "module_title": mod.title,
                     "card_index": idx,
                     "front": front_clean,
-                    "current_image_url": short_url(primary_url, 120) if primary_url else None,
+                    "current_image_url": (
+                        short_url(primary_url, 120) if primary_url else None
+                    ),
                     "has_legacy_back": bool(str(item.get("back") or "").strip()),
-                    "has_legacy_options": "options" in item and bool(item.get("options")),
+                    "has_legacy_options": "options" in item
+                    and bool(item.get("options")),
                 }
 
                 if len(front_clean) < 2:
-                    category_c.append({**entry_base, "reason": "missing_or_short_front"})
+                    category_c.append(
+                        {**entry_base, "reason": "missing_or_short_front"}
+                    )
                     updated_cards_for_mod.append(dict(item))
                     continue
 
-                prim_ok, prim_detail = evaluate_card_url(primary_url, allow_data_uri=True)
+                prim_ok, prim_detail = evaluate_card_url(
+                    primary_url, allow_data_uri=True
+                )
                 if prim_ok:
                     category_a.append({**entry_base, "status_detail": prim_detail})
                     new_card = self._build_migrated_module_card(
@@ -725,4 +751,3 @@ class Command(BaseCommand):
                     f"  - [{item['source']}] id={item.get('id') or item.get('module_id')} "
                     f"front='{item['front']}' ({loc}) | motivo={item['reason']} | url={short_url(item.get('current_image_url'), 70)}"
                 )
-

@@ -1,13 +1,3 @@
-"""
-Gerador de print 1:1 do painel Taty's Hub (idêntico à interface real `tati-ai.vercel.app/dashboard`)
-com a atividade destacada por contorno verde vibrante (estilo `exemplo_tati`).
-
-- Compõe a sidebar real do Taty's Hub com a logo oficial (`tati_logo.png`), menu completo
-  com a seção ativa destacada, barra superior com avatar da Tatiana (`teacher-tatiana.jpg`),
-  cabeçalho da seção (ex.: WordWall Games / All Levels / Select All / + Add Game)
-  e grade 3x2 com os cards REAIS do banco de dados ao lado da atividade destacada.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -96,11 +86,31 @@ _SECTION_META: Dict[str, Dict[str, str]] = {
 }
 
 _FALLBACK_SIBLINGS: List[Dict[str, Any]] = [
-    {"title": "Travel Phrases with travel, get, go on", "description": "Interactive WordWall language game.", "levels": ["B1", "B2", "C1"]},
-    {"title": "Holiday - Phrasal Verbs", "description": "Interactive WordWall language game.", "levels": ["B1", "B2"]},
-    {"title": "Animals", "description": "Interactive WordWall language game.", "levels": ["A2", "A1", "B1"]},
-    {"title": "Gadgets", "description": "Interactive WordWall language game.", "levels": ["B1", "A1", "A2"]},
-    {"title": "Chores", "description": "Interactive WordWall language game.", "levels": ["A1", "A2"]},
+    {
+        "title": "Travel Phrases with travel, get, go on",
+        "description": "Interactive WordWall language game.",
+        "levels": ["B1", "B2", "C1"],
+    },
+    {
+        "title": "Holiday - Phrasal Verbs",
+        "description": "Interactive WordWall language game.",
+        "levels": ["B1", "B2"],
+    },
+    {
+        "title": "Animals",
+        "description": "Interactive WordWall language game.",
+        "levels": ["A2", "A1", "B1"],
+    },
+    {
+        "title": "Gadgets",
+        "description": "Interactive WordWall language game.",
+        "levels": ["B1", "A1", "A2"],
+    },
+    {
+        "title": "Chores",
+        "description": "Interactive WordWall language game.",
+        "levels": ["A1", "A2"],
+    },
 ]
 
 _SIDEBAR_ITEMS = [
@@ -144,11 +154,17 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def _paste_circular_avatar(base_img: Image.Image, img_path: Path, xy: tuple[int, int], size: int) -> bool:
+def _paste_circular_avatar(
+    base_img: Image.Image, img_path: Path, xy: tuple[int, int], size: int
+) -> bool:
     if not img_path.is_file():
         return False
     try:
-        src = Image.open(img_path).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+        src = (
+            Image.open(img_path)
+            .convert("RGBA")
+            .resize((size, size), Image.Resampling.LANCZOS)
+        )
         mask = Image.new("L", (size, size), 0)
         ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
         base_img.paste(src, xy, mask)
@@ -157,21 +173,29 @@ def _paste_circular_avatar(base_img: Image.Image, img_path: Path, xy: tuple[int,
         return False
 
 
-def _draw_nav_icon(draw: ImageDraw.ImageDraw, x: int, y: int, label: str, color: tuple[int, int, int]) -> None:
+def _draw_nav_icon(
+    draw: ImageDraw.ImageDraw, x: int, y: int, label: str, color: tuple[int, int, int]
+) -> None:
     """Desenha ícones vetoriais minimalistas no estilo Lucide da sidebar real."""
     if label == "Games":
-        draw.rounded_rectangle([x, y + 3, x + 16, y + 13], radius=4, outline=color, width=2)
+        draw.rounded_rectangle(
+            [x, y + 3, x + 16, y + 13], radius=4, outline=color, width=2
+        )
         draw.line([(x + 4, y + 8), (x + 8, y + 8)], fill=color, width=2)
         draw.line([(x + 6, y + 6), (x + 6, y + 10)], fill=color, width=2)
         draw.ellipse([x + 11, y + 6, x + 13, y + 8], fill=color)
     elif label in ("Flashcards", "CEFR Materials"):
-        draw.rounded_rectangle([x + 1, y + 2, x + 14, y + 11], radius=2, outline=color, width=2)
+        draw.rounded_rectangle(
+            [x + 1, y + 2, x + 14, y + 11], radius=2, outline=color, width=2
+        )
         draw.line([(x + 3, y + 14), (x + 15, y + 14)], fill=color, width=2)
     elif label == "Students":
         draw.ellipse([x + 4, y + 1, x + 11, y + 8], outline=color, width=2)
         draw.arc([x + 1, y + 9, x + 14, y + 18], 180, 360, fill=color, width=2)
     else:
-        draw.rounded_rectangle([x + 2, y + 2, x + 14, y + 14], radius=3, outline=color, width=2)
+        draw.rounded_rectangle(
+            [x + 2, y + 2, x + 14, y + 14], radius=3, outline=color, width=2
+        )
 
 
 def _draw_activity_card(
@@ -196,17 +220,27 @@ def _draw_activity_card(
     purple_cta = (176, 118, 226)
 
     # Fundo do card (idêntico ao GamesSection.vue)
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=14, fill=card_bg, outline=card_border, width=1)
+    draw.rounded_rectangle(
+        [x, y, x + w, y + h], radius=14, fill=card_bg, outline=card_border, width=1
+    )
 
     # Linha superior: checkbox + níveis CEFR + "Published"
     cb_x, cb_y = x + 18, y + 18
-    draw.rounded_rectangle([cb_x, cb_y, cb_x + 14, cb_y + 14], radius=3, outline=(74, 58, 102), width=1)
+    draw.rounded_rectangle(
+        [cb_x, cb_y, cb_x + 14, cb_y + 14], radius=3, outline=(74, 58, 102), width=1
+    )
 
     px = cb_x + 24
-    levels = [str(lv).strip().upper() for lv in (item.get("levels") or ["B1"]) if str(lv).strip()][:5]
+    levels = [
+        str(lv).strip().upper()
+        for lv in (item.get("levels") or ["B1"])
+        if str(lv).strip()
+    ][:5]
     for lv in levels:
         pw = max(28, len(lv) * 9 + 14)
-        draw.rounded_rectangle([px, cb_y - 2, px + pw, cb_y + 18], radius=5, fill=pill_bg)
+        draw.rounded_rectangle(
+            [px, cb_y - 2, px + pw, cb_y + 18], radius=5, fill=pill_bg
+        )
         draw.text((px + 7, cb_y + 1), lv, fill=pill_text, font=fonts["pill"])
         px += pw + 6
 
@@ -221,7 +255,9 @@ def _draw_activity_card(
         ty += 22
 
     # Descrição curta
-    raw_desc = str(item.get("description") or "Interactive WordWall language game.").strip()
+    raw_desc = str(
+        item.get("description") or "Interactive WordWall language game."
+    ).strip()
     desc_lines = textwrap.wrap(raw_desc, width=42)[:2]
     dy = ty + 6
     for line in desc_lines:
@@ -234,7 +270,9 @@ def _draw_activity_card(
 
     # Link "Open Game" com ícone vetorial external-link (zero risco de glifo □)
     ix, iy = x + 18, div_y + 18
-    draw.rounded_rectangle([ix, iy + 2, ix + 10, iy + 12], radius=2, outline=purple_cta, width=1)
+    draw.rounded_rectangle(
+        [ix, iy + 2, ix + 10, iy + 12], radius=2, outline=purple_cta, width=1
+    )
     draw.line([(ix + 5, iy + 7), (ix + 12, iy)], fill=purple_cta, width=2)
     draw.line([(ix + 8, iy), (ix + 12, iy)], fill=purple_cta, width=2)
     draw.line([(ix + 12, iy), (ix + 12, iy + 4)], fill=purple_cta, width=2)
@@ -308,7 +346,9 @@ def render_activity_highlight_card_b64(
         "cta": _load_font(13, bold=True),
     }
 
-    sec = _SECTION_META.get((activity_type or "games").strip().lower(), _SECTION_META["games"])
+    sec = _SECTION_META.get(
+        (activity_type or "games").strip().lower(), _SECTION_META["games"]
+    )
 
     # --- 1. SIDEBAR ESQUERDA (IDÊNTICA AO TATY'S HUB) ---
     draw.rectangle([0, 0, SIDEBAR_W, H], fill=bg_sidebar)
@@ -327,7 +367,9 @@ def render_activity_highlight_card_b64(
     for label in _SIDEBAR_ITEMS:
         is_active = label == sec["nav"]
         if is_active:
-            draw.rounded_rectangle([12, ny - 7, SIDEBAR_W - 14, ny + 29], radius=10, fill=active_pill)
+            draw.rounded_rectangle(
+                [12, ny - 7, SIDEBAR_W - 14, ny + 29], radius=10, fill=active_pill
+            )
             _draw_nav_icon(draw, 26, ny + 3, label, text_white)
             draw.text((54, ny + 4), label, fill=text_white, font=fonts["nav_active"])
         else:
@@ -355,7 +397,9 @@ def render_activity_highlight_card_b64(
     bell_x = W - 92
     draw.arc([bell_x, 22, bell_x + 16, 40], 180, 360, fill=text_muted, width=2)
     draw.line([(bell_x - 2, 36), (bell_x + 18, 36)], fill=text_muted, width=2)
-    avatar_ok = _paste_circular_avatar(img, _ASSETS_DIR / "teacher-tatiana.jpg", (W - 56, 17), 32)
+    avatar_ok = _paste_circular_avatar(
+        img, _ASSETS_DIR / "teacher-tatiana.jpg", (W - 56, 17), 32
+    )
     if not avatar_ok:
         draw.ellipse([W - 56, 17, W - 24, 49], fill=(147, 51, 234))
 
@@ -365,19 +409,38 @@ def render_activity_highlight_card_b64(
     grid_right = W - 76
 
     _draw_nav_icon(draw, gx, gy + 4, sec["nav"], (168, 85, 247))
-    draw.text((gx + 26, gy), sec["grid_title"], fill=text_white, font=fonts["grid_title"])
+    draw.text(
+        (gx + 26, gy), sec["grid_title"], fill=text_white, font=fonts["grid_title"]
+    )
 
     # Dropdown "All Levels" com chevron vetorial limpo
     dd_x = gx + 195
-    draw.rounded_rectangle([dd_x, gy - 4, dd_x + 148, gy + 28], radius=8, fill=(22, 14, 34), outline=border_col, width=1)
+    draw.rounded_rectangle(
+        [dd_x, gy - 4, dd_x + 148, gy + 28],
+        radius=8,
+        fill=(22, 14, 34),
+        outline=border_col,
+        width=1,
+    )
     draw.text((dd_x + 12, gy + 4), "All Levels", fill=text_white, font=fonts["ctrl"])
-    draw.line([(dd_x + 126, gy + 10), (dd_x + 131, gy + 15), (dd_x + 136, gy + 10)], fill=text_muted, width=2)
+    draw.line(
+        [(dd_x + 126, gy + 10), (dd_x + 131, gy + 15), (dd_x + 136, gy + 10)],
+        fill=text_muted,
+        width=2,
+    )
 
     # Checkbox "Select All (N)"
     sa_x = dd_x + 170
-    draw.rounded_rectangle([sa_x, gy + 4, sa_x + 15, gy + 19], radius=3, outline=(90, 74, 120), width=1)
+    draw.rounded_rectangle(
+        [sa_x, gy + 4, sa_x + 15, gy + 19], radius=3, outline=(90, 74, 120), width=1
+    )
     count_label = int(total_count) if total_count else max(6, len(siblings or []) + 1)
-    draw.text((sa_x + 24, gy + 4), f"Select All ({count_label})", fill=text_muted, font=fonts["ctrl"])
+    draw.text(
+        (sa_x + 24, gy + 4),
+        f"Select All ({count_label})",
+        fill=text_muted,
+        font=fonts["ctrl"],
+    )
 
     # Botão "+ Add Game" roxo à direita
     add_w = 132
@@ -386,17 +449,24 @@ def render_activity_highlight_card_b64(
         radius=10,
         fill=(146, 98, 178),
     )
-    draw.text((grid_right - add_w + 22, gy + 4), sec["add_btn"], fill=text_white, font=fonts["btn"])
+    draw.text(
+        (grid_right - add_w + 22, gy + 4),
+        sec["add_btn"],
+        fill=text_white,
+        font=fonts["btn"],
+    )
 
     # --- 4. GRADE 3x2 DE CARDS REAIS (CARD 0 = ATIVIDADE EM DESTAQUE VERDE) ---
-    lvl_list = [str(lv).strip().upper() for lv in (levels or []) if str(lv).strip()] or ["B1", "B2", "C1"]
+    lvl_list = [
+        str(lv).strip().upper() for lv in (levels or []) if str(lv).strip()
+    ] or ["B1", "B2", "C1"]
     target_item = {
         "title": (title or "Character Adjectives").strip(),
         "description": (description or "Interactive WordWall language game.").strip(),
         "levels": lvl_list,
     }
     pool: List[Dict[str, Any]] = [target_item]
-    for s in (siblings or []):
+    for s in siblings or []:
         if str(s.get("title") or "").strip().lower() != target_item["title"].lower():
             pool.append(s)
         if len(pool) >= 6:

@@ -10,15 +10,45 @@ logger = logging.getLogger(__name__)
 
 # Patterns that commonly signal persistent personal facts shared by a student
 _PERSONAL_FACT_PATTERNS = [
-    re.compile(r"\b(?:i work as|i am a|i'm a|my job is|i study|i am studying|i'm studying|i live in|i am from|i'm from)\b", re.IGNORECASE),
-    re.compile(r"\b(?:my goal is|i want to learn|i need english for|i love|my hobby|my favorite|i have a|my family|my wife|my husband|my son|my daughter)\b", re.IGNORECASE),
-    re.compile(r"\b(?:eu trabalho|eu estudo|eu moro|meu objetivo|eu preciso de ingl[eê]s|eu gosto de|minha profiss[ãa]o)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:i work as|i am a|i'm a|my job is|i study|i am studying|i'm studying|i live in|i am from|i'm from)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:my goal is|i want to learn|i need english for|i love|my hobby|my favorite|i have a|my family|my wife|my husband|my son|my daughter)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:eu trabalho|eu estudo|eu moro|meu objetivo|eu preciso de ingl[eê]s|eu gosto de|minha profiss[ãa]o)\b",
+        re.IGNORECASE,
+    ),
 ]
 
 _LOW_SIGNAL_UTTERANCES = {
-    "hi", "hello", "hey", "ok", "okay", "yes", "no", "yeah", "nope", "thanks",
-    "thank you", "good morning", "good afternoon", "good evening", "oi", "ola",
-    "olá", "tudo bem", "sim", "nao", "não", "obrigado", "obrigada", "valeu",
+    "hi",
+    "hello",
+    "hey",
+    "ok",
+    "okay",
+    "yes",
+    "no",
+    "yeah",
+    "nope",
+    "thanks",
+    "thank you",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "oi",
+    "ola",
+    "olá",
+    "tudo bem",
+    "sim",
+    "nao",
+    "não",
+    "obrigado",
+    "obrigada",
+    "valeu",
 }
 
 
@@ -38,13 +68,19 @@ class StudentMemoryService:
     CACHE_TTL_SECONDS = 300  # 5 minutes
 
     @classmethod
-    def _cache_key(cls, username: str, exclude_conversation_id: Optional[str] = None) -> str:
-        exc_hash = hashlib.md5(str(exclude_conversation_id or "none").encode("utf-8")).hexdigest()[:10]
+    def _cache_key(
+        cls, username: str, exclude_conversation_id: Optional[str] = None
+    ) -> str:
+        exc_hash = hashlib.md5(
+            str(exclude_conversation_id or "none").encode("utf-8")
+        ).hexdigest()[:10]
         safe_user = re.sub(r"[^a-zA-Z0-9_\-.]", "_", (username or "anon").lower())
         return f"tati:student_memory:v1:{safe_user}:{exc_hash}"
 
     @classmethod
-    def invalidate_cache(cls, username: str, exclude_conversation_id: Optional[str] = None) -> None:
+    def invalidate_cache(
+        cls, username: str, exclude_conversation_id: Optional[str] = None
+    ) -> None:
         try:
             cache.delete(cls._cache_key(username, exclude_conversation_id))
             cache.delete(cls._cache_key(username, None))
@@ -82,7 +118,9 @@ class StudentMemoryService:
             sections.append("PROFILE & LONG-TERM NOTES:\n" + "\n".join(profile_lines))
 
         # 2. Other Recent Conversations (Cross-Chat Continuity)
-        other_chats_lines = cls._build_other_conversations_section(username, exclude_conversation_id)
+        other_chats_lines = cls._build_other_conversations_section(
+            username, exclude_conversation_id
+        )
         if other_chats_lines:
             sections.append("RECENT PREVIOUS CHATS:\n" + "\n".join(other_chats_lines))
 
@@ -99,7 +137,9 @@ class StudentMemoryService:
         # 5. Vocabulary & Recurring Errors
         vocab_err_lines = cls._build_vocab_and_errors_section(username)
         if vocab_err_lines:
-            sections.append("VOCABULARY & RECURRING ERRORS:\n" + "\n".join(vocab_err_lines))
+            sections.append(
+                "VOCABULARY & RECURRING ERRORS:\n" + "\n".join(vocab_err_lines)
+            )
 
         dossier = "\n\n".join(sections).strip()
         if len(dossier) > max_chars:
@@ -117,7 +157,9 @@ class StudentMemoryService:
     def _build_profile_and_trail_section(cls, user) -> List[str]:
         lines: List[str] = []
         try:
-            prof = user.profile if isinstance(getattr(user, "profile", None), dict) else {}
+            prof = (
+                user.profile if isinstance(getattr(user, "profile", None), dict) else {}
+            )
             focus = prof.get("focus") or getattr(user, "focus", None) or ""
             occupation = prof.get("occupation") or ""
             if focus:
@@ -144,19 +186,42 @@ class StudentMemoryService:
             if isinstance(wp, dict):
                 lt = wp.get("learning_trail")
                 if isinstance(lt, dict):
-                    phase = lt.get("current_phase") or lt.get("phase") or lt.get("title") or ""
+                    phase = (
+                        lt.get("current_phase")
+                        or lt.get("phase")
+                        or lt.get("title")
+                        or ""
+                    )
                     level_goal = lt.get("target_level") or ""
                     if phase or level_goal:
-                        lines.append(f"- Learning trail: {phase} {f'(target: {level_goal})' if level_goal else ''}".strip())
+                        lines.append(
+                            f"- Learning trail: {phase} {f'(target: {level_goal})' if level_goal else ''}".strip()
+                        )
 
             # Persistent AI memory facts & recent topics
-            ai_mem = prof.get("ai_memory") if isinstance(prof.get("ai_memory"), dict) else {}
-            facts = ai_mem.get("personal_facts") if isinstance(ai_mem.get("personal_facts"), list) else []
+            ai_mem = (
+                prof.get("ai_memory") if isinstance(prof.get("ai_memory"), dict) else {}
+            )
+            facts = (
+                ai_mem.get("personal_facts")
+                if isinstance(ai_mem.get("personal_facts"), list)
+                else []
+            )
             if facts:
-                lines.append("- Remembered personal facts: " + " | ".join(str(f)[:100] for f in facts[-6:]))
-            topics = ai_mem.get("recent_topics") if isinstance(ai_mem.get("recent_topics"), list) else []
+                lines.append(
+                    "- Remembered personal facts: "
+                    + " | ".join(str(f)[:100] for f in facts[-6:])
+                )
+            topics = (
+                ai_mem.get("recent_topics")
+                if isinstance(ai_mem.get("recent_topics"), list)
+                else []
+            )
             if topics:
-                lines.append("- Recent topics discussed: " + " | ".join(str(t)[:85] for t in topics[-5:]))
+                lines.append(
+                    "- Recent topics discussed: "
+                    + " | ".join(str(t)[:85] for t in topics[-5:])
+                )
         except Exception as e:
             logger.debug(f"[StudentMemory] Profile section error: {e}")
         return lines
@@ -174,7 +239,9 @@ class StudentMemoryService:
             qs = Conversation.objects.filter(username=username)
             if exclude_conversation_id:
                 qs = qs.exclude(id=str(exclude_conversation_id))
-            other_convs = list(qs.only("id", "title", "updated_at").order_by("-updated_at")[:4])
+            other_convs = list(
+                qs.only("id", "title", "updated_at").order_by("-updated_at")[:4]
+            )
             if not other_convs:
                 return lines
 
@@ -197,8 +264,13 @@ class StudentMemoryService:
                 title = (c.title or "Previous chat").strip()[:70]
                 snippets = msgs_by_conv.get(sid, [])
                 if snippets:
-                    lines.append(f"- Chat '{title}': student mentioned \"{' / '.join(snippets)}\"")
-                elif title and title not in ("Nova Conversa com a Teacher Tati", "Conversa com a Teacher Tati"):
+                    lines.append(
+                        f"- Chat '{title}': student mentioned \"{' / '.join(snippets)}\""
+                    )
+                elif title and title not in (
+                    "Nova Conversa com a Teacher Tati",
+                    "Conversa com a Teacher Tati",
+                ):
                     lines.append(f"- Previous chat topic: '{title}'")
         except Exception as e:
             logger.debug(f"[StudentMemory] Conversations section error: {e}")
@@ -212,7 +284,13 @@ class StudentMemoryService:
 
             records = list(
                 PronunciationHistory.objects.filter(username=username)
-                .only("target_phrase", "score", "accuracy_score", "fluency_score", "feedback")
+                .only(
+                    "target_phrase",
+                    "score",
+                    "accuracy_score",
+                    "fluency_score",
+                    "feedback",
+                )
                 .order_by("-created_at")[:10]
             )
             if not records:
@@ -220,7 +298,9 @@ class StudentMemoryService:
 
             scores = [float(r.score or 0.0) for r in records]
             avg_score = round(sum(scores) / len(scores), 1)
-            lines.append(f"- Last {len(records)} pronunciation sessions avg score: {avg_score}%")
+            lines.append(
+                f"- Last {len(records)} pronunciation sessions avg score: {avg_score}%"
+            )
 
             weak = [r for r in records if float(r.score or 0.0) < 82.0][:3]
             if weak:
@@ -231,11 +311,16 @@ class StudentMemoryService:
                     weak_strs.append(
                         f"'{phrase}' ({int(w.score or 0)}%{f' - tip: {tip}' if tip else ''})"
                     )
-                lines.append("- Pronunciation phrases to reinforce: " + "; ".join(weak_strs))
+                lines.append(
+                    "- Pronunciation phrases to reinforce: " + "; ".join(weak_strs)
+                )
 
             strong = [r for r in records if float(r.score or 0.0) >= 90.0][:2]
             if strong:
-                strong_strs = [f"'{(s.target_phrase or '').strip()[:55]}' ({int(s.score or 0)}%)" for s in strong]
+                strong_strs = [
+                    f"'{(s.target_phrase or '').strip()[:55]}' ({int(s.score or 0)}%)"
+                    for s in strong
+                ]
                 lines.append("- Pronunciation strengths: " + "; ".join(strong_strs))
         except Exception as e:
             logger.debug(f"[StudentMemory] Pronunciation section error: {e}")
@@ -249,7 +334,14 @@ class StudentMemoryService:
 
             subs = list(
                 ActivitySubmission.objects.filter(username=username)
-                .only("activity_type", "score", "status", "metadata", "teacher_feedback", "ai_feedback")
+                .only(
+                    "activity_type",
+                    "score",
+                    "status",
+                    "metadata",
+                    "teacher_feedback",
+                    "ai_feedback",
+                )
                 .order_by("-created_at")[:12]
             )
             if subs:
@@ -271,11 +363,18 @@ class StudentMemoryService:
                     f"{t}: {len(sc)} done (avg {round(sum(sc)/len(sc))}%)"
                     for t, sc in list(by_type.items())[:5]
                 ]
-                lines.append("- Recent completed activities: " + ", ".join(summary_parts))
+                lines.append(
+                    "- Recent completed activities: " + ", ".join(summary_parts)
+                )
                 if recent_titles:
-                    lines.append("- Specific recent activities: " + "; ".join(recent_titles))
+                    lines.append(
+                        "- Specific recent activities: " + "; ".join(recent_titles)
+                    )
                 if weak_items:
-                    lines.append("- Lower-scoring activities to reinforce: " + "; ".join(weak_items))
+                    lines.append(
+                        "- Lower-scoring activities to reinforce: "
+                        + "; ".join(weak_items)
+                    )
         except Exception as e:
             logger.debug(f"[StudentMemory] Activities section error: {e}")
 
@@ -291,10 +390,16 @@ class StudentMemoryService:
                 outcome = "passed" if ex.passed else "needs review"
                 fb_summary = ""
                 if isinstance(ex.feedback, dict):
-                    raw_fb = ex.feedback.get("summary") or ex.feedback.get("teacher_feedback") or ""
+                    raw_fb = (
+                        ex.feedback.get("summary")
+                        or ex.feedback.get("teacher_feedback")
+                        or ""
+                    )
                     if raw_fb:
                         fb_summary = f" — {str(raw_fb).strip()[:90]}"
-                lines.append(f"- Trimestral Exam ({ex.level}): {ex.score}% ({outcome}){fb_summary}")
+                lines.append(
+                    f"- Trimestral Exam ({ex.level}): {ex.score}% ({outcome}){fb_summary}"
+                )
         except Exception as e:
             logger.debug(f"[StudentMemory] Exams section error: {e}")
 
@@ -366,8 +471,16 @@ class StudentMemoryService:
             return
 
         try:
-            prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
-            ai_mem = dict(prof.get("ai_memory") or {}) if isinstance(prof.get("ai_memory"), dict) else {}
+            prof = (
+                dict(user.profile)
+                if isinstance(getattr(user, "profile", None), dict)
+                else {}
+            )
+            ai_mem = (
+                dict(prof.get("ai_memory") or {})
+                if isinstance(prof.get("ai_memory"), dict)
+                else {}
+            )
 
             facts: List[str] = list(ai_mem.get("personal_facts") or [])
             topics: List[str] = list(ai_mem.get("recent_topics") or [])
@@ -396,4 +509,6 @@ class StudentMemoryService:
             user.profile = prof
             user.save(update_fields=["profile"])
         except Exception as e:
-            logger.debug(f"[StudentMemory] Non-fatal error updating ai_memory for {user.username}: {e}")
+            logger.debug(
+                f"[StudentMemory] Non-fatal error updating ai_memory for {user.username}: {e}"
+            )

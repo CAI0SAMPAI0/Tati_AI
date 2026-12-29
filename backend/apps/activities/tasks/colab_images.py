@@ -73,12 +73,18 @@ def _sanitize_visual_topic(topic: str) -> str:
     return cleaned
 
 
-def _needs_visual_scene_rewrite(*, custom_prompt: str, front: str, back: str, topic: str) -> bool:
+def _needs_visual_scene_rewrite(
+    *, custom_prompt: str, front: str, back: str, topic: str
+) -> bool:
     cp = (custom_prompt or "").strip()
     if not cp:
         return True
     low_cp = cp.lower()
-    if "illustrating '" in low_cp or "clearly showing '" in low_cp or "in the context of" in low_cp:
+    if (
+        "illustrating '" in low_cp
+        or "clearly showing '" in low_cp
+        or "in the context of" in low_cp
+    ):
         return True
     if _GRAMMAR_ABSTRACT_RE.search(cp) or _META_TOPIC_NOISE_RE.search(cp):
         return True
@@ -125,7 +131,7 @@ def _rewrite_cards_to_concrete_visual_scenes(card_specs: list[dict]) -> dict[str
             "4. Keep each prompt 12-24 words, concrete visual nouns + lighting + uncluttered background.\n"
             "5. Example: front='I have been to Paris / I went yesterday' -> 'Smiling traveler holding a small vintage camera in front of the Eiffel Tower on a sunny afternoon, crisp lifestyle photography'.\n"
             "6. Example: front='She doesn't like coffee' -> 'Young woman at a bright cafe table gently pushing away a ceramic coffee cup with a polite grimace, natural daylight'.\n"
-            "Return ONLY a JSON object: {\"prompts\": [{\"id\": \"...\", \"scene\": \"...\"}]}"
+            'Return ONLY a JSON object: {"prompts": [{"id": "...", "scene": "..."}]}'
         )
 
         raw_content = ""
@@ -140,14 +146,21 @@ def _rewrite_cards_to_concrete_visual_scenes(card_specs: list[dict]) -> dict[str
                         response_format={"type": "json_object"},
                         messages=[
                             {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": json.dumps({"cards": compact_items}, ensure_ascii=False)},
+                            {
+                                "role": "user",
+                                "content": json.dumps(
+                                    {"cards": compact_items}, ensure_ascii=False
+                                ),
+                            },
                         ],
                     )
                     raw_content = (resp.choices[0].message.content or "").strip()
                     if raw_content:
                         break
                 except Exception as exc:
-                    logger.debug("[Colab Img Rewriter] Groq %s skipped: %s", model_id, exc)
+                    logger.debug(
+                        "[Colab Img Rewriter] Groq %s skipped: %s", model_id, exc
+                    )
             if raw_content:
                 break
 
@@ -168,7 +181,11 @@ def _rewrite_cards_to_concrete_visual_scenes(card_specs: list[dict]) -> dict[str
             scene = re.sub(r"\s+", " ", scene).strip()[:260]
             out[cid] = scene
         if out:
-            logger.info("[Colab Img Rewriter] %d/%d cards traduzidos para cenas visuais concretas.", len(out), len(compact_items))
+            logger.info(
+                "[Colab Img Rewriter] %d/%d cards traduzidos para cenas visuais concretas.",
+                len(out),
+                len(compact_items),
+            )
         return out
     except Exception as exc:
         logger.debug("[Colab Img Rewriter] Fallback determinístico usado: %s", exc)
@@ -176,10 +193,37 @@ def _rewrite_cards_to_concrete_visual_scenes(card_specs: list[dict]) -> dict[str
 
 
 _ABSTRACT_TECH_HINTS = (
-    "rag", "embedding", "vector", "chunk", "retrieval", "rerank", "re-rank", "pipeline",
-    "ingestion", "llm", "prompt", "token", "context", "hallucination", "top-k", "index",
-    "database", "api", "algorithm", "software", "cloud", "latency", "cache", "semantic",
-    "query", "transformer", "neural", "metadata", "workflow", "architecture", "microservice",
+    "rag",
+    "embedding",
+    "vector",
+    "chunk",
+    "retrieval",
+    "rerank",
+    "re-rank",
+    "pipeline",
+    "ingestion",
+    "llm",
+    "prompt",
+    "token",
+    "context",
+    "hallucination",
+    "top-k",
+    "index",
+    "database",
+    "api",
+    "algorithm",
+    "software",
+    "cloud",
+    "latency",
+    "cache",
+    "semantic",
+    "query",
+    "transformer",
+    "neural",
+    "metadata",
+    "workflow",
+    "architecture",
+    "microservice",
 )
 
 
@@ -208,7 +252,9 @@ def _build_didactic_flashcard_prompt(card) -> str:
     term = (getattr(card, "front", "") or "").strip()
     back = (getattr(card, "back", "") or "").strip()
     topic = (getattr(card, "topic", "") or "").strip()
-    return _build_custom_colab_prompt(custom_prompt="", front=term, back=back, topic=topic)
+    return _build_custom_colab_prompt(
+        custom_prompt="", front=term, back=back, topic=topic
+    )
 
 
 def _build_custom_colab_prompt(
@@ -230,9 +276,15 @@ def _build_custom_colab_prompt(
     is_tech_abstract = any(k in clean_lower for k in _ABSTRACT_TECH_HINTS)
 
     if raw_custom:
-        sanitized = _TEXT_INDUCING_PROMPT_RE.sub("clean glowing visual symbols without any text", raw_custom)
+        sanitized = _TEXT_INDUCING_PROMPT_RE.sub(
+            "clean glowing visual symbols without any text", raw_custom
+        )
         sanitized = re.sub(r"\s+", " ", sanitized).strip()
-        if is_tech_abstract and "isometric" not in sanitized.lower() and "3d" not in sanitized.lower():
+        if (
+            is_tech_abstract
+            and "isometric" not in sanitized.lower()
+            and "3d" not in sanitized.lower()
+        ):
             style = (
                 "modern clean isometric 3D editorial illustration, soft studio lighting, "
                 "pastel minimalist background, Apple Keynote visual metaphor style, crystal clear subject, "
@@ -246,7 +298,20 @@ def _build_custom_colab_prompt(
 
     is_food = any(
         k in clean_lower
-        for k in ("diet", "food", "nutrition", "salad", "meal", "eating", "fruit", "vegetable", "snack", "breakfast", "dinner", "lunch")
+        for k in (
+            "diet",
+            "food",
+            "nutrition",
+            "salad",
+            "meal",
+            "eating",
+            "fruit",
+            "vegetable",
+            "snack",
+            "breakfast",
+            "dinner",
+            "lunch",
+        )
     )
     if is_food:
         return (
@@ -268,14 +333,57 @@ def _build_custom_colab_prompt(
         sample_src = back or term
         concrete = re.sub(r"[^a-zA-Z\s]", " ", sample_src)
         stop = {
-            "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
-            "was", "were", "are", "not", "you", "she", "they", "their", "your", "our",
-            "wrong", "correct", "incorrect", "error", "mistake", "grammar", "rule",
-            "use", "used", "using", "instead", "example", "sentence", "form", "verb",
-            "tense", "present", "past", "simple", "perfect", "future", "common",
+            "the",
+            "and",
+            "for",
+            "with",
+            "that",
+            "this",
+            "from",
+            "have",
+            "has",
+            "had",
+            "was",
+            "were",
+            "are",
+            "not",
+            "you",
+            "she",
+            "they",
+            "their",
+            "your",
+            "our",
+            "wrong",
+            "correct",
+            "incorrect",
+            "error",
+            "mistake",
+            "grammar",
+            "rule",
+            "use",
+            "used",
+            "using",
+            "instead",
+            "example",
+            "sentence",
+            "form",
+            "verb",
+            "tense",
+            "present",
+            "past",
+            "simple",
+            "perfect",
+            "future",
+            "common",
         }
-        keywords = [w for w in concrete.split() if len(w) > 3 and w.lower() not in stop][:5]
-        visual_subject = " ".join(keywords) if keywords else (clean_topic or "two friendly adults talking over coffee")
+        keywords = [
+            w for w in concrete.split() if len(w) > 3 and w.lower() not in stop
+        ][:5]
+        visual_subject = (
+            " ".join(keywords)
+            if keywords
+            else (clean_topic or "two friendly adults talking over coffee")
+        )
         return (
             f"Warm bright editorial lifestyle photograph depicting a natural everyday situation involving {visual_subject}, "
             "clear single focal subject, natural daylight, sharp focus, uncluttered modern background, "
@@ -322,11 +430,15 @@ def _persist_colab_generated_webp(
         try:
             from ..services.assets import CloudinaryService
 
-            cdn_url = CloudinaryService.upload_file(img_bytes, f"colab_fc_{safe_id}.webp")
+            cdn_url = CloudinaryService.upload_file(
+                img_bytes, f"colab_fc_{safe_id}.webp"
+            )
             if cdn_url:
                 final_url = cdn_url
         except Exception as cdn_err:
-            logger.debug(f"[Colab Flashcard Img] Cloudinary opcional falhou ({cdn_err}); usando /media/.")
+            logger.debug(
+                f"[Colab Flashcard Img] Cloudinary opcional falhou ({cdn_err}); usando /media/."
+            )
 
     return final_url
 
@@ -351,7 +463,11 @@ def generate_flashcard_images_colab_task(
     import json
     import tarfile
     from ..models import Flashcard
-    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+    from shared.colab_runner import (
+        ColabRunner,
+        ColabUnavailableError,
+        get_colab_script_path,
+    )
 
     if not card_ids:
         return {"success": False, "error": "Nenhum flashcard informado."}
@@ -367,7 +483,11 @@ def generate_flashcard_images_colab_task(
         ]
 
     if not cards:
-        return {"success": True, "updated": 0, "message": "Nenhum card elegível para geração."}
+        return {
+            "success": True,
+            "updated": 0,
+            "message": "Nenhum card elegível para geração.",
+        }
 
     if not ColabRunner.is_available():
         return {
@@ -449,12 +569,19 @@ def generate_flashcard_images_colab_task(
                 updated += 1
 
         try:
-            from ..api import _broadcast_cefr_content_updated, _invalidate_cefr_admin_caches
+            from ..api import (
+                _broadcast_cefr_content_updated,
+                _invalidate_cefr_admin_caches,
+            )
 
             _invalidate_cefr_admin_caches()
             _broadcast_cefr_content_updated(
                 "flashcard_images_generated",
-                {"updated": updated, "total_requested": len(prompt_items), "engine": f"colab-gpu-{gpu}"},
+                {
+                    "updated": updated,
+                    "total_requested": len(prompt_items),
+                    "engine": f"colab-gpu-{gpu}",
+                },
             )
         except Exception:
             pass
@@ -493,7 +620,9 @@ def _get_shared_redis_client(redis_url: str):
         if client is None:
             import redis as _redis
 
-            client = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            client = _redis.from_url(
+                redis_url, socket_connect_timeout=2, socket_timeout=2
+            )
             _REDIS_CLIENT_POOL[redis_url] = client
         return client
 
@@ -505,7 +634,9 @@ def _set_colab_fc_job_state(job_id: str, payload: dict, timeout: int = 1800) -> 
         cache.set(cache_key, payload, timeout=timeout)
     except Exception:
         pass
-    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    redis_url = (
+        os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or ""
+    ).strip()
     if redis_url.startswith(("redis://", "rediss://")):
         try:
             r = _get_shared_redis_client(redis_url)
@@ -518,13 +649,17 @@ def _set_colab_fc_job_state(job_id: str, payload: dict, timeout: int = 1800) -> 
 def _get_colab_fc_job_state(job_id: str) -> dict | None:
     """Lê estado do job de imagem Colab priorizando Redis compartilhado entre containers."""
     cache_key = f"tati:colab:fc_img_job:{job_id}"
-    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    redis_url = (
+        os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or ""
+    ).strip()
     if redis_url.startswith(("redis://", "rediss://")):
         try:
             r = _get_shared_redis_client(redis_url)
             raw = r.get(cache_key) if r is not None else None
             if raw:
-                parsed = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+                parsed = json.loads(
+                    raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+                )
                 if isinstance(parsed, dict):
                     return parsed
         except Exception as r_err:
@@ -559,17 +694,26 @@ def generate_custom_flashcard_images_colab_task(
     import tarfile
     import uuid
     from ..models import Flashcard
-    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+    from shared.colab_runner import (
+        ColabRunner,
+        ColabUnavailableError,
+        get_colab_script_path,
+    )
 
     limited = (items or [])[:40]
     if not limited:
-        _set_colab_fc_job_state(job_id, {"status": "error", "error": "Nenhum item informado."}, timeout=1800)
+        _set_colab_fc_job_state(
+            job_id, {"status": "error", "error": "Nenhum item informado."}, timeout=1800
+        )
         return {"success": False, "error": "empty"}
 
     if not ColabRunner.is_available():
         _set_colab_fc_job_state(
             job_id,
-            {"status": "error", "error": "Google Colab CLI não está ativo no servidor."},
+            {
+                "status": "error",
+                "error": "Google Colab CLI não está ativo no servidor.",
+            },
             timeout=1800,
         )
         return {"success": False, "error": "colab_disabled"}
@@ -641,7 +785,9 @@ def generate_custom_flashcard_images_colab_task(
 
                 if meta["card_id"]:
                     try:
-                        Flashcard.objects.filter(id=meta["card_id"]).update(image_url=final_url)
+                        Flashcard.objects.filter(id=meta["card_id"]).update(
+                            image_url=final_url
+                        )
                     except Exception:
                         pass
 
@@ -660,24 +806,33 @@ def generate_custom_flashcard_images_colab_task(
                             idx_num = int(k_str)
                         except (TypeError, ValueError):
                             continue
-                        if 0 <= idx_num < len(updated_cards) and isinstance(updated_cards[idx_num], dict):
+                        if 0 <= idx_num < len(updated_cards) and isinstance(
+                            updated_cards[idx_num], dict
+                        ):
                             updated_cards[idx_num]["image_url"] = img_url
                             changed = True
                     if changed:
                         mod.flashcards = updated_cards
                         mod.save(update_fields=["flashcards"])
                         try:
-                            from apps.dashboard.services import _notify_dashboard_section
+                            from apps.dashboard.services import (
+                                _notify_dashboard_section,
+                            )
 
                             _notify_dashboard_section(
                                 "flashcards",
                                 "updated",
-                                {"id": str(mod.id), "colab_images_updated": len(results)},
+                                {
+                                    "id": str(mod.id),
+                                    "colab_images_updated": len(results),
+                                },
                             )
                         except Exception:
                             pass
             except Exception as mod_err:
-                logger.warning(f"[Colab Manual Img] Falha ao persistir imagens no Module {module_id}: {mod_err}")
+                logger.warning(
+                    f"[Colab Manual Img] Falha ao persistir imagens no Module {module_id}: {mod_err}"
+                )
 
         payload = {
             "status": "ready",
@@ -689,11 +844,17 @@ def generate_custom_flashcard_images_colab_task(
         _set_colab_fc_job_state(job_id, payload, timeout=1800)
         return {"success": True, **payload}
     except ColabUnavailableError as exc:
-        _set_colab_fc_job_state(job_id, {"status": "error", "error": str(exc)}, timeout=1800)
+        _set_colab_fc_job_state(
+            job_id, {"status": "error", "error": str(exc)}, timeout=1800
+        )
         return {"success": False, "error": str(exc)}
     except Exception as exc:
-        logger.error(f"[Colab Manual Img] Erro inesperado no job {job_id}: {exc}", exc_info=True)
-        _set_colab_fc_job_state(job_id, {"status": "error", "error": str(exc)}, timeout=1800)
+        logger.error(
+            f"[Colab Manual Img] Erro inesperado no job {job_id}: {exc}", exc_info=True
+        )
+        _set_colab_fc_job_state(
+            job_id, {"status": "error", "error": str(exc)}, timeout=1800
+        )
         return {"success": False, "error": str(exc)}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -705,7 +866,9 @@ def generate_custom_flashcard_images_colab_task(
             pass
 
 
-def set_module_colab_img_status(module_id: str, payload: dict, timeout: int = 1800) -> None:
+def set_module_colab_img_status(
+    module_id: str, payload: dict, timeout: int = 1800
+) -> None:
     """Persiste estado de geração automática de fotos GPU Colab de um Module deck no Redis."""
     if not module_id:
         return
@@ -714,7 +877,9 @@ def set_module_colab_img_status(module_id: str, payload: dict, timeout: int = 18
         cache.set(cache_key, payload, timeout=timeout)
     except Exception:
         pass
-    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    redis_url = (
+        os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or ""
+    ).strip()
     if redis_url.startswith(("redis://", "rediss://")):
         try:
             r = _get_shared_redis_client(redis_url)
@@ -729,13 +894,17 @@ def get_module_colab_img_status(module_id: str) -> dict | None:
     if not module_id:
         return None
     cache_key = f"tati:colab:module_img_status:{module_id}"
-    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or "").strip()
+    redis_url = (
+        os.getenv("REDIS_URL") or os.getenv("CELERY_RESULT_BACKEND") or ""
+    ).strip()
     if redis_url.startswith(("redis://", "rediss://")):
         try:
             r = _get_shared_redis_client(redis_url)
             raw = r.get(cache_key) if r is not None else None
             if raw:
-                parsed = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+                parsed = json.loads(
+                    raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+                )
                 if isinstance(parsed, dict):
                     return parsed
         except Exception:
@@ -766,19 +935,27 @@ def generate_module_flashcard_images_colab_task(
     atualizando exclusivamente o campo `image_url` de cada card e notificando o Dashboard em tempo real.
     """
     from ..models import Module
-    from shared.colab_runner import ColabRunner, ColabUnavailableError, get_colab_script_path
+    from shared.colab_runner import (
+        ColabRunner,
+        ColabUnavailableError,
+        get_colab_script_path,
+    )
 
     if not module_id:
         return {"success": False, "error": "module_id obrigatório."}
 
     module = Module.objects.filter(id=module_id).first()
     if not module:
-        set_module_colab_img_status(module_id, {"status": "error", "error": "Module not found"}, timeout=120)
+        set_module_colab_img_status(
+            module_id, {"status": "error", "error": "Module not found"}, timeout=120
+        )
         return {"success": False, "error": f"Module '{module_id}' não encontrado."}
 
     cards = list(module.flashcards or [])
     if not cards:
-        set_module_colab_img_status(module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120)
+        set_module_colab_img_status(
+            module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120
+        )
         return {"success": True, "updated": 0, "message": "Baralho sem cards."}
 
     if not ColabRunner.is_available():
@@ -806,13 +983,20 @@ def generate_module_flashcard_images_colab_task(
             if not isinstance(raw_card, dict):
                 continue
             existing_url = str(raw_card.get("image_url") or "").strip()
-            if not overwrite and existing_url and (
-                "flashcard_images/" in existing_url or "res.cloudinary.com/" in existing_url
+            if (
+                not overwrite
+                and existing_url
+                and (
+                    "flashcard_images/" in existing_url
+                    or "res.cloudinary.com/" in existing_url
+                )
             ):
                 continue
             front = str(raw_card.get("front") or "").strip()
             custom_p = str(raw_card.get("image_prompt") or "").strip()
-            back_txt = str(raw_card.get("explanation") or raw_card.get("back") or "").strip()
+            back_txt = str(
+                raw_card.get("explanation") or raw_card.get("back") or ""
+            ).strip()
             if not front and not custom_p:
                 continue
             file_id = f"mod_{clean_mod}_{idx}"
@@ -855,7 +1039,9 @@ def generate_module_flashcard_images_colab_task(
             prompt_items.append({"id": file_id, "prompt": final_prompt})
 
         if not prompt_items:
-            set_module_colab_img_status(module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120)
+            set_module_colab_img_status(
+                module_id, {"status": "ready", "updated": 0, "total": 0}, timeout=120
+            )
             return {"success": True, "updated": 0, "message": "Nenhum card elegível."}
 
         set_module_colab_img_status(
@@ -918,7 +1104,11 @@ def generate_module_flashcard_images_colab_task(
                     continue
                 file_id = base[:-5]
                 idx = idx_by_file_id.get(file_id)
-                if idx is None or idx >= len(latest_cards) or not isinstance(latest_cards[idx], dict):
+                if (
+                    idx is None
+                    or idx >= len(latest_cards)
+                    or not isinstance(latest_cards[idx], dict)
+                ):
                     continue
                 src_f = tar.extractfile(member)
                 if not src_f:
@@ -974,11 +1164,18 @@ def generate_module_flashcard_images_colab_task(
         }
     except ColabUnavailableError as exc:
         logger.warning(f"[Colab Module Img] Colab indisponível: {exc}")
-        set_module_colab_img_status(str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300)
+        set_module_colab_img_status(
+            str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300
+        )
         return {"success": False, "error": str(exc)}
     except Exception as exc:
-        logger.error(f"[Colab Module Img] Erro inesperado no baralho {module_id}: {exc}", exc_info=True)
-        set_module_colab_img_status(str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300)
+        logger.error(
+            f"[Colab Module Img] Erro inesperado no baralho {module_id}: {exc}",
+            exc_info=True,
+        )
+        set_module_colab_img_status(
+            str(module.id), {"status": "error", "error": str(exc)[:200]}, timeout=300
+        )
         return {"success": False, "error": str(exc)}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

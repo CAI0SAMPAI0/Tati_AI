@@ -15,9 +15,7 @@ def _rich_text_to_plain(arr: Any) -> str:
     if not isinstance(arr, list):
         return ""
     return "".join(
-        str(t.get("plain_text") or "")
-        for t in arr
-        if isinstance(t, dict)
+        str(t.get("plain_text") or "") for t in arr if isinstance(t, dict)
     ).strip()
 
 
@@ -43,7 +41,9 @@ def extract_notion_title(obj: Dict[str, Any]) -> str:
     return "Untitled Notion Item"
 
 
-def infer_notion_category(title: str, resource_type: str = "page", is_wiki: bool = False) -> str:
+def infer_notion_category(
+    title: str, resource_type: str = "page", is_wiki: bool = False
+) -> str:
     t = (title or "").lower()
     if is_wiki or "wiki" in t or "knowledge" in t or "manual" in t or "docs" in t:
         return "wiki"
@@ -62,7 +62,9 @@ def infer_notion_category(title: str, resource_type: str = "page", is_wiki: bool
     return "general"
 
 
-def markdown_to_notion_blocks(markdown_text: str, max_blocks: int = 80) -> List[Dict[str, Any]]:
+def markdown_to_notion_blocks(
+    markdown_text: str, max_blocks: int = 80
+) -> List[Dict[str, Any]]:
     """
     Converts simple Markdown (headings, bullets, numbered items, to-dos, quotes, paragraphs)
     into official Notion API block objects (each text chunk <= 1900 chars).
@@ -88,57 +90,73 @@ def markdown_to_notion_blocks(markdown_text: str, max_blocks: int = 80) -> List[
             blocks.append({"object": "block", "type": "divider", "divider": {}})
             continue
         if line.startswith("### "):
-            blocks.append({
-                "object": "block",
-                "type": "heading_3",
-                "heading_3": {"rich_text": _rt(line[4:])},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "heading_3",
+                    "heading_3": {"rich_text": _rt(line[4:])},
+                }
+            )
         elif line.startswith("## "):
-            blocks.append({
-                "object": "block",
-                "type": "heading_2",
-                "heading_2": {"rich_text": _rt(line[3:])},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "heading_2",
+                    "heading_2": {"rich_text": _rt(line[3:])},
+                }
+            )
         elif line.startswith("# "):
-            blocks.append({
-                "object": "block",
-                "type": "heading_1",
-                "heading_1": {"rich_text": _rt(line[2:])},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "heading_1",
+                    "heading_1": {"rich_text": _rt(line[2:])},
+                }
+            )
         elif re.match(r"^[-*]\s+\[( |x|X)\]\s+", line):
             checked = bool(re.match(r"^[-*]\s+\[(x|X)\]\s+", line))
             body = re.sub(r"^[-*]\s+\[( |x|X)\]\s+", "", line)
-            blocks.append({
-                "object": "block",
-                "type": "to_do",
-                "to_do": {"rich_text": _rt(body), "checked": checked},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "to_do",
+                    "to_do": {"rich_text": _rt(body), "checked": checked},
+                }
+            )
         elif re.match(r"^[-*•]\s+", line):
             body = re.sub(r"^[-*•]\s+", "", line)
-            blocks.append({
-                "object": "block",
-                "type": "bulleted_list_item",
-                "bulleted_list_item": {"rich_text": _rt(body)},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "bulleted_list_item",
+                    "bulleted_list_item": {"rich_text": _rt(body)},
+                }
+            )
         elif re.match(r"^\d+\.\s+", line):
             body = re.sub(r"^\d+\.\s+", "", line)
-            blocks.append({
-                "object": "block",
-                "type": "numbered_list_item",
-                "numbered_list_item": {"rich_text": _rt(body)},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "numbered_list_item",
+                    "numbered_list_item": {"rich_text": _rt(body)},
+                }
+            )
         elif line.startswith("> "):
-            blocks.append({
-                "object": "block",
-                "type": "quote",
-                "quote": {"rich_text": _rt(line[2:])},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "quote",
+                    "quote": {"rich_text": _rt(line[2:])},
+                }
+            )
         else:
-            blocks.append({
-                "object": "block",
-                "type": "paragraph",
-                "paragraph": {"rich_text": _rt(line)},
-            })
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "paragraph",
+                    "paragraph": {"rich_text": _rt(line)},
+                }
+            )
 
     return blocks
 
@@ -172,7 +190,11 @@ class NotionClient:
         and Wikis shared with the integration (not just the first 25).
         Enriches each item with parent_id, parent_title, is_wiki, and suggested_category.
         """
-        cache_key = f"tati:notion_items:v1:{cache_key_user}" if (cache_key_user and not query) else None
+        cache_key = (
+            f"tati:notion_items:v1:{cache_key_user}"
+            if (cache_key_user and not query)
+            else None
+        )
         if cache_key and not bypass_cache:
             try:
                 cached = cache.get(cache_key)
@@ -190,16 +212,23 @@ class NotionClient:
             while len(raw_results) < max_items and pages_fetched < 6:
                 body: Dict[str, Any] = {
                     "page_size": min(100, max_items - len(raw_results)),
-                    "sort": {"direction": "descending", "timestamp": "last_edited_time"},
+                    "sort": {
+                        "direction": "descending",
+                        "timestamp": "last_edited_time",
+                    },
                 }
                 if query:
                     body["query"] = query
                 if cursor:
                     body["start_cursor"] = cursor
 
-                res = client.post(f"{NOTION_BASE_URL}/search", headers=headers, json=body)
+                res = client.post(
+                    f"{NOTION_BASE_URL}/search", headers=headers, json=body
+                )
                 if res.status_code != 200:
-                    logger.warning(f"[NotionClient] /v1/search returned {res.status_code}: {res.text[:200]}")
+                    logger.warning(
+                        f"[NotionClient] /v1/search returned {res.status_code}: {res.text[:200]}"
+                    )
                     break
 
                 data = res.json()
@@ -248,7 +277,9 @@ class NotionClient:
                     "parent_type": parent_type,
                     "parent_id": str(parent_id),
                     "parent_title": "",
-                    "suggested_category": infer_notion_category(title, res_type, is_wiki),
+                    "suggested_category": infer_notion_category(
+                        title, res_type, is_wiki
+                    ),
                     "last_edited_time": item.get("last_edited_time"),
                 }
             )
@@ -317,12 +348,16 @@ class NotionClient:
         Filters Notion items to ONLY those explicitly selected by the user PLUS
         all nested descendant subpages inside those selected pages (automatically included).
         """
-        selected_norm = {cls.normalize_id(pid) for pid in (selected_ids or []) if cls.normalize_id(pid)}
+        selected_norm = {
+            cls.normalize_id(pid)
+            for pid in (selected_ids or [])
+            if cls.normalize_id(pid)
+        }
         if not selected_norm:
             return list(items or [])
 
         by_norm: Dict[str, Dict[str, Any]] = {}
-        for it in (items or []):
+        for it in items or []:
             if not isinstance(it, dict):
                 continue
             nid = cls.normalize_id(it.get("page_id", ""))
@@ -330,7 +365,7 @@ class NotionClient:
                 by_norm[nid] = it
 
         allowed: List[Dict[str, Any]] = []
-        for it in (items or []):
+        for it in items or []:
             if not isinstance(it, dict):
                 continue
             nid = cls.normalize_id(it.get("page_id", ""))
@@ -370,7 +405,11 @@ class NotionClient:
         Checks whether `page_id` is either directly selected by the user OR a nested subpage
         inside one of their selected pages (walking up parent pointers if not cached in live_items).
         """
-        selected_norm = {cls.normalize_id(pid) for pid in (selected_ids or []) if cls.normalize_id(pid)}
+        selected_norm = {
+            cls.normalize_id(pid)
+            for pid in (selected_ids or [])
+            if cls.normalize_id(pid)
+        }
         if not selected_norm:
             return True
         target_norm = cls.normalize_id(page_id)
@@ -382,7 +421,10 @@ class NotionClient:
         # Fast path: check in already-loaded live_items hierarchy
         if live_items:
             filtered = cls.filter_items_by_selected_roots(live_items, selected_ids)
-            if any(cls.normalize_id(it.get("page_id", "")) == target_norm for it in filtered):
+            if any(
+                cls.normalize_id(it.get("page_id", "")) == target_norm
+                for it in filtered
+            ):
                 return True
 
         # Fallback: walk up Notion API parent pointers (handles deeply nested subpages not in top search)
@@ -394,13 +436,19 @@ class NotionClient:
         try:
             with httpx.Client(timeout=8.0) as client:
                 for _ in range(max_depth):
-                    res = client.get(f"{NOTION_BASE_URL}/pages/{cur_id}", headers=headers)
+                    res = client.get(
+                        f"{NOTION_BASE_URL}/pages/{cur_id}", headers=headers
+                    )
                     if res.status_code != 200:
-                        res = client.get(f"{NOTION_BASE_URL}/databases/{cur_id}", headers=headers)
+                        res = client.get(
+                            f"{NOTION_BASE_URL}/databases/{cur_id}", headers=headers
+                        )
                     if res.status_code != 200:
                         return False
                     parent = res.json().get("parent") or {}
-                    next_id = str(parent.get("page_id") or parent.get("database_id") or "").strip()
+                    next_id = str(
+                        parent.get("page_id") or parent.get("database_id") or ""
+                    ).strip()
                     next_norm = cls.normalize_id(next_id)
                     if not next_norm or next_norm in visited:
                         return False
@@ -409,7 +457,9 @@ class NotionClient:
                     visited.add(next_norm)
                     cur_id = next_id
         except Exception as exc:
-            logger.debug(f"[NotionClient] Scope ancestor check failed for {page_id}: {exc}")
+            logger.debug(
+                f"[NotionClient] Scope ancestor check failed for {page_id}: {exc}"
+            )
         return False
 
     @classmethod
@@ -445,22 +495,41 @@ class NotionClient:
                 cd_title = bdata.get("title") or "Untitled database"
                 cd_id = str(blk.get("id") or "")
                 if child_pages is not None and cd_id:
-                    child_pages.append({"id": cd_id, "title": cd_title, "type": "database"})
+                    child_pages.append(
+                        {"id": cd_id, "title": cd_title, "type": "database"}
+                    )
                 lines.append(f"[Sub-Database] {cd_title} (id: {cd_id})")
             elif btype == "link_to_page":
                 linked_id = str(bdata.get("page_id") or bdata.get("database_id") or "")
                 if linked_id:
                     if child_pages is not None:
-                        child_pages.append({"id": linked_id, "title": f"Linked Page ({linked_id[:8]})", "type": "page"})
+                        child_pages.append(
+                            {
+                                "id": linked_id,
+                                "title": f"Linked Page ({linked_id[:8]})",
+                                "type": "page",
+                            }
+                        )
                     lines.append(f"[Linked Page] (id: {linked_id})")
             elif "rich_text" in bdata:
                 txt = _rich_text_to_plain(bdata.get("rich_text"))
                 if txt:
                     prefix = (
-                        "# " if btype == "heading_1"
-                        else ("## " if btype == "heading_2"
-                        else ("### " if btype == "heading_3"
-                        else ("- " if btype in ("bulleted_list_item", "to_do") else "")))
+                        "# "
+                        if btype == "heading_1"
+                        else (
+                            "## "
+                            if btype == "heading_2"
+                            else (
+                                "### "
+                                if btype == "heading_3"
+                                else (
+                                    "- "
+                                    if btype in ("bulleted_list_item", "to_do")
+                                    else ""
+                                )
+                            )
+                        )
                     )
                     lines.append(f"{prefix}{txt}")
 
@@ -468,7 +537,16 @@ class NotionClient:
             if (
                 nest_depth < 1
                 and blk.get("has_children")
-                and btype in ("toggle", "callout", "column_list", "column", "synced_block", "bulleted_list_item", "numbered_list_item")
+                and btype
+                in (
+                    "toggle",
+                    "callout",
+                    "column_list",
+                    "column",
+                    "synced_block",
+                    "bulleted_list_item",
+                    "numbered_list_item",
+                )
                 and len(lines) < max_blocks
             ):
                 nested = cls._extract_block_lines(
@@ -503,7 +581,9 @@ class NotionClient:
         seen_ids: set[str] = {clean_id}
         root_title = ""
 
-        def _walk(client: httpx.Client, current_id: str, path_prefix: str, depth: int) -> None:
+        def _walk(
+            client: httpx.Client, current_id: str, path_prefix: str, depth: int
+        ) -> None:
             if depth > max_depth or len(subpages) >= max_pages:
                 return
             found_children: List[Dict[str, str]] = []
@@ -527,7 +607,11 @@ class NotionClient:
                         rid = str(row.get("id") or "")
                         if rid:
                             found_children.append(
-                                {"id": rid, "title": extract_notion_title(row), "type": "page"}
+                                {
+                                    "id": rid,
+                                    "title": extract_notion_title(row),
+                                    "type": "page",
+                                }
                             )
 
             for ch in found_children:
@@ -552,11 +636,15 @@ class NotionClient:
                     _walk(client, cid, full_path, depth + 1)
 
         with httpx.Client(timeout=18.0) as client:
-            meta_res = client.get(f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers)
+            meta_res = client.get(
+                f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers
+            )
             if meta_res.status_code == 200:
                 root_title = extract_notion_title(meta_res.json())
             else:
-                db_res = client.get(f"{NOTION_BASE_URL}/databases/{clean_id}", headers=headers)
+                db_res = client.get(
+                    f"{NOTION_BASE_URL}/databases/{clean_id}", headers=headers
+                )
                 if db_res.status_code == 200:
                     root_title = extract_notion_title(db_res.json())
                 else:
@@ -594,7 +682,9 @@ class NotionClient:
             return {"ok": False, "error": "Missing page_id."}
 
         with httpx.Client(timeout=20.0) as client:
-            meta_res = client.get(f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers)
+            meta_res = client.get(
+                f"{NOTION_BASE_URL}/pages/{clean_id}", headers=headers
+            )
             title = ""
             url = ""
             if meta_res.status_code == 200:
@@ -602,7 +692,9 @@ class NotionClient:
                 title = extract_notion_title(meta)
                 url = meta.get("url", "")
             else:
-                db_res = client.get(f"{NOTION_BASE_URL}/databases/{clean_id}", headers=headers)
+                db_res = client.get(
+                    f"{NOTION_BASE_URL}/databases/{clean_id}", headers=headers
+                )
                 if db_res.status_code == 200:
                     db_meta = db_res.json()
                     title = extract_notion_title(db_meta)
@@ -616,13 +708,24 @@ class NotionClient:
                     rows = []
                     if q_res.status_code == 200:
                         for row in q_res.json().get("results") or []:
-                            rows.append({"id": row.get("id"), "title": extract_notion_title(row), "url": row.get("url", "")})
+                            rows.append(
+                                {
+                                    "id": row.get("id"),
+                                    "title": extract_notion_title(row),
+                                    "url": row.get("url", ""),
+                                }
+                            )
                     text_parts = [f"- {r['title']} (id: {r['id']})" for r in rows]
                     if include_subpages and rows:
                         for row in rows[: max(1, min(max_subpages, 6))]:
-                            sub_lines = cls._extract_block_lines(client, headers, str(row["id"]), max_blocks=20)
+                            sub_lines = cls._extract_block_lines(
+                                client, headers, str(row["id"]), max_blocks=20
+                            )
                             if sub_lines:
-                                text_parts.append(f"\n### Subpage: {row['title']}\n" + "\n".join(sub_lines)[:700])
+                                text_parts.append(
+                                    f"\n### Subpage: {row['title']}\n"
+                                    + "\n".join(sub_lines)[:700]
+                                )
                     full_db_text = "\n".join(text_parts).strip()
                     if len(full_db_text) > 4500:
                         full_db_text = full_db_text[:4497] + "..."
@@ -633,7 +736,10 @@ class NotionClient:
                         "title": title,
                         "url": url,
                         "rows": rows,
-                        "child_pages": [{"id": str(r["id"]), "title": r["title"], "type": "page"} for r in rows],
+                        "child_pages": [
+                            {"id": str(r["id"]), "title": r["title"], "type": "page"}
+                            for r in rows
+                        ],
                         "text": full_db_text or "(Empty database)",
                     }
                 return {
@@ -665,9 +771,15 @@ class NotionClient:
                             json={"page_size": 10},
                         )
                         if q_res.status_code == 200:
-                            sub_rows = [extract_notion_title(r) for r in (q_res.json().get("results") or [])]
+                            sub_rows = [
+                                extract_notion_title(r)
+                                for r in (q_res.json().get("results") or [])
+                            ]
                             if sub_rows:
-                                lines.append(f"\n### Sub-Database: {cp['title']}\n" + "\n".join(f"- {sr}" for sr in sub_rows))
+                                lines.append(
+                                    f"\n### Sub-Database: {cp['title']}\n"
+                                    + "\n".join(f"- {sr}" for sr in sub_rows)
+                                )
                                 subpages_read += 1
                     else:
                         sub_lines = cls._extract_block_lines(
@@ -679,7 +791,10 @@ class NotionClient:
                             nest_depth=0,
                         )
                         if sub_lines:
-                            lines.append(f"\n### Subpage: {cp['title']} (id: {cp_id})\n" + "\n".join(sub_lines)[:800])
+                            lines.append(
+                                f"\n### Subpage: {cp['title']} (id: {cp_id})\n"
+                                + "\n".join(sub_lines)[:800]
+                            )
                             subpages_read += 1
 
             full_text = "\n".join(lines).strip()
@@ -714,7 +829,10 @@ class NotionClient:
         clean_parent = (parent_page_id or "").strip()
         clean_title = (title or "New Page from Hermes").strip()[:200]
         if not clean_parent:
-            return {"ok": False, "error": "No parent_page_id available. Please set a Default Parent Page or specify a target Notion page."}
+            return {
+                "ok": False,
+                "error": "No parent_page_id available. Please set a Default Parent Page or specify a target Notion page.",
+            }
 
         blocks = markdown_to_notion_blocks(markdown_content)
 
@@ -723,7 +841,9 @@ class NotionClient:
             title_prop_name = "Name"
             try:
                 with httpx.Client(timeout=10.0) as client:
-                    db_r = client.get(f"{NOTION_BASE_URL}/databases/{clean_parent}", headers=headers)
+                    db_r = client.get(
+                        f"{NOTION_BASE_URL}/databases/{clean_parent}", headers=headers
+                    )
                     if db_r.status_code == 200:
                         props = db_r.json().get("properties") or {}
                         for pname, pval in props.items():
@@ -778,7 +898,9 @@ class NotionClient:
             }
 
     @classmethod
-    def append_blocks(cls, token: str, page_id: str, markdown_content: str) -> Dict[str, Any]:
+    def append_blocks(
+        cls, token: str, page_id: str, markdown_content: str
+    ) -> Dict[str, Any]:
         """
         Appends formatted Markdown blocks to an existing Notion page.
         """

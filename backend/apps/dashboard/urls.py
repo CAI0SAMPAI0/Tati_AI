@@ -1,0 +1,790 @@
+from app.routing_utils import OptionalSlashRouter, compat_path
+from apps.dashboard.views.agent import (
+    AgentActivitiesView,
+    AgentConfigView,
+    AgentEvaluationsView,
+    AgentHealthView,
+    AgentMonthlyReportView,
+    AgentStudentDetailView,
+    AgentStudentEncourageView,
+    AgentStudentNextActivityView,
+    AgentStudentsView,
+    AgentStudentTrailView,
+)
+from apps.dashboard.views.config import (
+    ConfigCalendarTestView,
+    ConfigCalendarUpcomingView,
+    ConfigConnectionsManualView,
+    ConfigHeyGenTestView,
+    ConfigIntegrationsView,
+    ConfigNotionPagesView,
+    ConfigNotionTestView,
+    ConfigPromptDetailView,
+    ConfigPromptResetView,
+    ConfigPromptsListView,
+    ConfigSetupVideoUploadSignatureView,
+    ConfigSetupVideoUploadView,
+    ConfigSetupVideoView,
+)
+from apps.dashboard.views.content import (
+    DashboardFlashcardDetailView,
+    DashboardFlashcardsBulkView,
+    DashboardFlashcardsGenerateAIView,
+    DashboardFlashcardsListCreateView,
+    DashboardFlashcardUploadMediaView,
+    DashboardGameViewSet,
+    DashboardNewsViewSet,
+    DashboardSimulationViewSet,
+)
+from apps.dashboard.views.exams import (
+    DashboardExamApproveAllView,
+    DashboardExamGradeView,
+    DashboardExamQuestionAIImproveView,
+    DashboardExamQuestionEditView,
+    DashboardExamQuestionStatusView,
+    DashboardExamsOverviewView,
+    DashboardStudentExamDetailView,
+    DashboardStudentExamGenerateView,
+    DashboardStudentExamResetView,
+    DashboardStudentExamSyncActivitiesView,
+)
+from apps.dashboard.views.hermes import (
+    AgentApprovalApproveView,
+    AgentApprovalDetailView,
+    AgentApprovalRejectView,
+    AgentApprovalsView,
+    AgentBriefingView,
+    AgentCoCreateTrailView,
+    AgentPostClassView,
+    AgentStudentGoalsView,
+    HermesApiDocsView,
+    HermesCefrReviewRunView,
+    HermesCefrReviewStatusView,
+    HermesChatAsyncView,
+    HermesChatView,
+    HermesCommandsView,
+    HermesInstinctTestView,
+    HermesJobDetailView,
+    HermesJobsListView,
+    HermesMcpInfoView,
+    HermesMcpJsonRpcView,
+    HermesMonthlyReportView,
+    HermesSandboxScenariosView,
+    HermesSessionDetailView,
+    HermesSessionsView,
+    HermesStatusView,
+    HermesSyncView,
+    HermesToolBridgeView,
+    VoiceCloneDeleteView,
+    VoiceCloneRecordView,
+    VoiceCloneSampleView,
+    VoiceCloneSettingsView,
+    VoiceCloneStatusView,
+    VoiceCloneTestView,
+    VoiceCloneToggleView,
+)
+from apps.dashboard.views.overview import (
+    DashboardBuyersView,
+    DashboardCeleryHealthView,
+    DashboardColabTestView,
+    DashboardDifficultiesView,
+    DashboardMyStatsView,
+    DashboardReportsOverviewView,
+    DashboardStatsView,
+    DashboardSystemHealthView,
+    DashboardWeeklyActivityView,
+)
+from apps.dashboard.views.rag_materials import (
+    RagDriveConfigView,
+    RagDriveFoldersView,
+    RagDriveSyncStatusView,
+    RagDriveSyncView,
+    RagMaterialDetailView,
+    RagMaterialReindexView,
+    RagMaterialsListCreateView,
+    RagMaterialsSyncView,
+    RagMaterialsTestQueryView,
+)
+from apps.dashboard.views.students import (
+    DashboardFeedbackDetailView,
+    DashboardFeedbacksListView,
+    DashboardStudentActivityProgressView,
+    DashboardStudentAnalyticsView,
+    DashboardStudentDetailView,
+    DashboardStudentGrammarErrorsView,
+    DashboardStudentInsightStreamView,
+    DashboardStudentInsightView,
+    DashboardStudentNudgeView,
+    DashboardStudentPronunciationPracticeView,
+    DashboardStudentRecommendationsView,
+    DashboardStudentsListView,
+)
+from apps.dashboard.views.trails import (
+    DashboardActivitiesCatalogView,
+    DashboardStudentTrailAccessView,
+    DashboardStudentTrailCloneView,
+    DashboardStudentTrailGenerateExamView,
+    DashboardStudentTrailResetView,
+    DashboardStudentTrailStepToggleView,
+    DashboardStudentTrailTemplateView,
+    DashboardStudentTrailUnlockBossView,
+    DashboardStudentTrailView,
+    DashboardTrailAccessPolicyView,
+    DashboardTrailTemplatesView,
+    DashboardTrailVideoGenerateView,
+    DashboardTrailVideoStatusView,
+    DashboardTrailVideoSuggestScriptView,
+    DashboardTrailVideoUploadManualView,
+)
+from apps.dashboard.views.whatsapp import (
+    WahaSessionQrView,
+    WahaSessionRestartView,
+    WahaSessionsListView,
+    WahaSessionStartView,
+    WahaSessionStopView,
+    WhatsAppAgentConfigView,
+    WhatsAppAgentGroupsSyncView,
+    WhatsAppAgentGroupTestView,
+    WhatsAppAgentGroupUpdateView,
+    WhatsAppAgentScheduleDeleteView,
+    WhatsAppAgentScheduleRunView,
+    WhatsAppAgentScheduleUpsertView,
+    WhatsAppAgentSendTestView,
+    WhatsAppAgentTemplateDeleteView,
+    WhatsAppAgentTemplateUpsertView,
+    WhatsAppStudentsListView,
+    WhatsAppStudentTestView,
+    WhatsAppStudentUpdateView,
+)
+
+# Router DRF para ViewSets de CRUD uniforme (Simulations, Games, News)
+_content_router = OptionalSlashRouter()
+_content_router.register(
+    r"simulations", DashboardSimulationViewSet, basename="dash-simulations"
+)
+_content_router.register(r"games", DashboardGameViewSet, basename="dash-games")
+_content_router.register(r"news", DashboardNewsViewSet, basename="dash-news")
+
+# API REST dedicada ao Hermes / Taty's Agent (/agent/*)
+agent_urlpatterns = [
+    compat_path("health", AgentHealthView.as_view(), name="agent-health"),
+    compat_path("config", AgentConfigView.as_view(), name="agent-config"),
+    compat_path("students", AgentStudentsView.as_view(), name="agent-students"),
+    compat_path(
+        "students/<str:username>/next-activity",
+        AgentStudentNextActivityView.as_view(),
+        name="agent-student-next-activity",
+    ),
+    compat_path(
+        "students/<str:username>/trail",
+        AgentStudentTrailView.as_view(),
+        name="agent-student-trail",
+    ),
+    compat_path(
+        "students/<str:username>/encourage",
+        AgentStudentEncourageView.as_view(),
+        name="agent-student-encourage",
+    ),
+    compat_path(
+        "students/<str:username>",
+        AgentStudentDetailView.as_view(),
+        name="agent-student-detail",
+    ),
+    compat_path("activities", AgentActivitiesView.as_view(), name="agent-activities"),
+    compat_path(
+        "evaluations", AgentEvaluationsView.as_view(), name="agent-evaluations"
+    ),
+    compat_path(
+        "reports/monthly", AgentMonthlyReportView.as_view(), name="agent-monthly-report"
+    ),
+]
+
+# Dashboard (/dashboard/*) — Sprint 3: Config, Hermes, MCP, Tool Bridge, Phase 2 & Voice Clone
+dashboard_urlpatterns = [
+    # Integrações, Setup Video, Prompts & Calendário
+    compat_path(
+        "config/integrations",
+        ConfigIntegrationsView.as_view(),
+        name="dash-config-integrations",
+    ),
+    compat_path(
+        "config/integrations/notion/test",
+        ConfigNotionTestView.as_view(),
+        name="dash-config-notion-test",
+    ),
+    compat_path(
+        "config/integrations/heygen/test",
+        ConfigHeyGenTestView.as_view(),
+        name="dash-config-heygen-test",
+    ),
+    compat_path(
+        "config/integrations/notion/pages",
+        ConfigNotionPagesView.as_view(),
+        name="dash-config-notion-pages",
+    ),
+    compat_path(
+        "config/integrations/calendar/test",
+        ConfigCalendarTestView.as_view(),
+        name="dash-config-calendar-test",
+    ),
+    compat_path(
+        "config/integrations/calendar/upcoming",
+        ConfigCalendarUpcomingView.as_view(),
+        name="dash-config-calendar-upcoming",
+    ),
+    compat_path(
+        "config/integrations/manual",
+        ConfigConnectionsManualView.as_view(),
+        name="dash-config-manual",
+    ),
+    compat_path(
+        "config/setup-video/upload-signature",
+        ConfigSetupVideoUploadSignatureView.as_view(),
+        name="dash-config-setup-video-sig",
+    ),
+    compat_path(
+        "config/setup-video/upload",
+        ConfigSetupVideoUploadView.as_view(),
+        name="dash-config-setup-video-upload",
+    ),
+    compat_path(
+        "config/setup-video",
+        ConfigSetupVideoView.as_view(),
+        name="dash-config-setup-video",
+    ),
+    compat_path(
+        "config/prompts", ConfigPromptsListView.as_view(), name="dash-config-prompts"
+    ),
+    compat_path(
+        "config/prompts/<str:prompt_name>/reset",
+        ConfigPromptResetView.as_view(),
+        name="dash-config-prompt-reset",
+    ),
+    compat_path(
+        "config/prompts/<str:prompt_name>",
+        ConfigPromptDetailView.as_view(),
+        name="dash-config-prompt-detail",
+    ),
+    # Hermes Production Contracts + Manager
+    compat_path(
+        "config/hermes/tool-bridge",
+        HermesToolBridgeView.as_view(),
+        name="dash-hermes-tool-bridge",
+    ),
+    compat_path(
+        "config/hermes/mcp/info",
+        HermesMcpInfoView.as_view(),
+        name="dash-hermes-mcp-info",
+    ),
+    compat_path(
+        "config/hermes/mcp", HermesMcpJsonRpcView.as_view(), name="dash-hermes-mcp"
+    ),
+    compat_path(
+        "config/hermes/status", HermesStatusView.as_view(), name="dash-hermes-status"
+    ),
+    compat_path(
+        "config/hermes/commands",
+        HermesCommandsView.as_view(),
+        name="dash-hermes-commands",
+    ),
+    compat_path(
+        "config/hermes/sessions",
+        HermesSessionsView.as_view(),
+        name="dash-hermes-sessions",
+    ),
+    compat_path(
+        "config/hermes/sessions/<str:session_id>",
+        HermesSessionDetailView.as_view(),
+        name="dash-hermes-session-detail",
+    ),
+    compat_path(
+        "config/hermes/sync", HermesSyncView.as_view(), name="dash-hermes-sync"
+    ),
+    compat_path(
+        "config/hermes/instinct/test",
+        HermesInstinctTestView.as_view(),
+        name="dash-hermes-instinct-test",
+    ),
+    compat_path(
+        "config/hermes/chat/async",
+        HermesChatAsyncView.as_view(),
+        name="dash-hermes-chat-async",
+    ),
+    compat_path(
+        "config/hermes/chat", HermesChatView.as_view(), name="dash-hermes-chat"
+    ),
+    compat_path(
+        "config/hermes/jobs", HermesJobsListView.as_view(), name="dash-hermes-jobs"
+    ),
+    compat_path(
+        "config/hermes/jobs/<str:job_id>",
+        HermesJobDetailView.as_view(),
+        name="dash-hermes-job-detail",
+    ),
+    compat_path(
+        "config/hermes/cefr-review/status",
+        HermesCefrReviewStatusView.as_view(),
+        name="dash-hermes-cefr-review-status",
+    ),
+    compat_path(
+        "config/hermes/cefr-review/run",
+        HermesCefrReviewRunView.as_view(),
+        name="dash-hermes-cefr-review-run",
+    ),
+    compat_path(
+        "config/hermes/monthly-report",
+        HermesMonthlyReportView.as_view(),
+        name="dash-hermes-monthly-report",
+    ),
+    compat_path(
+        "config/hermes/sandbox/scenarios",
+        HermesSandboxScenariosView.as_view(),
+        name="dash-hermes-sandbox-scenarios",
+    ),
+    compat_path(
+        "config/hermes/api-docs",
+        HermesApiDocsView.as_view(),
+        name="dash-hermes-api-docs",
+    ),
+    # Phase 2 Agent Approvals, Briefing, Post-Class, Co-Create Trail & Goals
+    compat_path(
+        "config/agent/approvals",
+        AgentApprovalsView.as_view(),
+        name="dash-agent-approvals",
+    ),
+    compat_path(
+        "config/agent/approvals/<str:item_id>/approve",
+        AgentApprovalApproveView.as_view(),
+        name="dash-agent-approval-approve",
+    ),
+    compat_path(
+        "config/agent/approvals/<str:item_id>/reject",
+        AgentApprovalRejectView.as_view(),
+        name="dash-agent-approval-reject",
+    ),
+    compat_path(
+        "config/agent/approvals/<str:item_id>",
+        AgentApprovalDetailView.as_view(),
+        name="dash-agent-approval-detail",
+    ),
+    compat_path(
+        "config/agent/briefing/<str:username>",
+        AgentBriefingView.as_view(),
+        name="dash-agent-briefing",
+    ),
+    compat_path(
+        "config/agent/post-class",
+        AgentPostClassView.as_view(),
+        name="dash-agent-post-class",
+    ),
+    compat_path(
+        "config/agent/co-create-trail",
+        AgentCoCreateTrailView.as_view(),
+        name="dash-agent-co-create-trail",
+    ),
+    compat_path(
+        "config/agent/goals/<str:username>",
+        AgentStudentGoalsView.as_view(),
+        name="dash-agent-student-goals",
+    ),
+    # Voice Clone (OmniVoice / Teacher Taty)
+    compat_path(
+        "config/voice-clone/status",
+        VoiceCloneStatusView.as_view(),
+        name="dash-voice-status",
+    ),
+    compat_path(
+        "config/voice-clone/sample",
+        VoiceCloneSampleView.as_view(),
+        name="dash-voice-sample",
+    ),
+    compat_path(
+        "config/voice-clone/record",
+        VoiceCloneRecordView.as_view(),
+        name="dash-voice-record",
+    ),
+    compat_path(
+        "config/voice-clone/test", VoiceCloneTestView.as_view(), name="dash-voice-test"
+    ),
+    compat_path(
+        "config/voice-clone/toggle",
+        VoiceCloneToggleView.as_view(),
+        name="dash-voice-toggle",
+    ),
+    compat_path(
+        "config/voice-clone/settings",
+        VoiceCloneSettingsView.as_view(),
+        name="dash-voice-settings",
+    ),
+    compat_path(
+        "config/voice-clone", VoiceCloneDeleteView.as_view(), name="dash-voice-delete"
+    ),
+    # Sprint 4 — Gestão RAG & Google Drive
+    compat_path(
+        "rag-materials/sync", RagMaterialsSyncView.as_view(), name="dash-rag-sync"
+    ),
+    compat_path(
+        "rag-materials/sync-sources",
+        RagMaterialsSyncView.as_view(),
+        name="dash-rag-sync-sources",
+    ),
+    compat_path(
+        "rag-materials/test-query",
+        RagMaterialsTestQueryView.as_view(),
+        name="dash-rag-test-query",
+    ),
+    compat_path(
+        "rag-materials/drive/config",
+        RagDriveConfigView.as_view(),
+        name="dash-rag-drive-config",
+    ),
+    compat_path(
+        "rag-materials/drive/folders",
+        RagDriveFoldersView.as_view(),
+        name="dash-rag-drive-folders",
+    ),
+    compat_path(
+        "rag-materials/drive/sync-status",
+        RagDriveSyncStatusView.as_view(),
+        name="dash-rag-drive-sync-status",
+    ),
+    compat_path(
+        "rag-materials/drive/sync",
+        RagDriveSyncView.as_view(),
+        name="dash-rag-drive-sync",
+    ),
+    compat_path(
+        "rag-materials/<str:material_id>/reindex",
+        RagMaterialReindexView.as_view(),
+        name="dash-rag-reindex",
+    ),
+    compat_path(
+        "rag-materials/<str:material_id>",
+        RagMaterialDetailView.as_view(),
+        name="dash-rag-detail",
+    ),
+    compat_path(
+        "rag-materials", RagMaterialsListCreateView.as_view(), name="dash-rag-list"
+    ),
+    # Sprint 6 — Overview, Relatórios & Saúde de Infraestrutura
+    compat_path("stats/my", DashboardMyStatsView.as_view(), name="dash-stats-my"),
+    compat_path("stats", DashboardStatsView.as_view(), name="dash-stats"),
+    compat_path(
+        "reports/overview",
+        DashboardReportsOverviewView.as_view(),
+        name="dash-reports-overview",
+    ),
+    compat_path("metrics", DashboardReportsOverviewView.as_view(), name="dash-metrics"),
+    compat_path(
+        "weekly-activity",
+        DashboardWeeklyActivityView.as_view(),
+        name="dash-weekly-activity",
+    ),
+    compat_path(
+        "difficulties", DashboardDifficultiesView.as_view(), name="dash-difficulties"
+    ),
+    compat_path("buyers", DashboardBuyersView.as_view(), name="dash-buyers"),
+    compat_path(
+        "celery/health", DashboardCeleryHealthView.as_view(), name="dash-celery-health"
+    ),
+    compat_path(
+        "system/health", DashboardSystemHealthView.as_view(), name="dash-system-health"
+    ),
+    compat_path(
+        "system/colab-test", DashboardColabTestView.as_view(), name="dash-colab-test"
+    ),
+    # Sprint 6 — Alunos, Analytics, SSE Insight, Trilhas do Aluno & Feedbacks
+    compat_path(
+        "students/<str:username>/analytics",
+        DashboardStudentAnalyticsView.as_view(),
+        name="dash-student-analytics",
+    ),
+    compat_path(
+        "students/<str:username>/activity-progress",
+        DashboardStudentActivityProgressView.as_view(),
+        name="dash-student-activity-progress",
+    ),
+    compat_path(
+        "students/<str:username>/insight/stream",
+        DashboardStudentInsightStreamView.as_view(),
+        name="dash-student-insight-stream",
+    ),
+    compat_path(
+        "students/<str:username>/insight",
+        DashboardStudentInsightView.as_view(),
+        name="dash-student-insight",
+    ),
+    compat_path(
+        "students/<str:username>/grammar-errors",
+        DashboardStudentGrammarErrorsView.as_view(),
+        name="dash-student-grammar-errors",
+    ),
+    compat_path(
+        "students/<str:username>/recommendations",
+        DashboardStudentRecommendationsView.as_view(),
+        name="dash-student-recommendations",
+    ),
+    compat_path(
+        "students/<str:username>/pronunciation-practice",
+        DashboardStudentPronunciationPracticeView.as_view(),
+        name="dash-student-pronunciation",
+    ),
+    compat_path(
+        "students/<str:username>/nudge",
+        DashboardStudentNudgeView.as_view(),
+        name="dash-student-nudge",
+    ),
+    compat_path(
+        "students/<str:username>/trail/access",
+        DashboardStudentTrailAccessView.as_view(),
+        name="dash-student-trail-access",
+    ),
+    compat_path(
+        "students/<str:username>/trail/template",
+        DashboardStudentTrailTemplateView.as_view(),
+        name="dash-student-trail-template",
+    ),
+    compat_path(
+        "students/<str:username>/trail/unlock-boss",
+        DashboardStudentTrailUnlockBossView.as_view(),
+        name="dash-student-trail-unlock-boss",
+    ),
+    compat_path(
+        "students/<str:username>/trail/generate-exam",
+        DashboardStudentTrailGenerateExamView.as_view(),
+        name="dash-student-trail-generate-exam",
+    ),
+    compat_path(
+        "students/<str:username>/trail/clone",
+        DashboardStudentTrailCloneView.as_view(),
+        name="dash-student-trail-clone",
+    ),
+    compat_path(
+        "students/<str:username>/trail/step-toggle",
+        DashboardStudentTrailStepToggleView.as_view(),
+        name="dash-student-trail-step-toggle",
+    ),
+    compat_path(
+        "students/<str:username>/trail/reset",
+        DashboardStudentTrailResetView.as_view(),
+        name="dash-student-trail-reset",
+    ),
+    compat_path(
+        "students/<str:username>/trail",
+        DashboardStudentTrailView.as_view(),
+        name="dash-student-trail",
+    ),
+    compat_path(
+        "students/<str:username>",
+        DashboardStudentDetailView.as_view(),
+        name="dash-student-detail",
+    ),
+    compat_path("students", DashboardStudentsListView.as_view(), name="dash-students"),
+    compat_path(
+        "feedbacks/<str:feedback_id>",
+        DashboardFeedbackDetailView.as_view(),
+        name="dash-feedback-detail",
+    ),
+    compat_path(
+        "feedbacks", DashboardFeedbacksListView.as_view(), name="dash-feedbacks"
+    ),
+    # Sprint 6 — Revisão e Correção de Exames
+    compat_path(
+        "exams/overview",
+        DashboardExamsOverviewView.as_view(),
+        name="dash-exams-overview",
+    ),
+    compat_path(
+        "exams/students/<str:username>/sync-activities",
+        DashboardStudentExamSyncActivitiesView.as_view(),
+        name="dash-exam-student-sync",
+    ),
+    compat_path(
+        "exams/students/<str:username>/generate",
+        DashboardStudentExamGenerateView.as_view(),
+        name="dash-exam-student-generate",
+    ),
+    compat_path(
+        "exams/students/<str:username>/reset",
+        DashboardStudentExamResetView.as_view(),
+        name="dash-exam-student-reset",
+    ),
+    compat_path(
+        "exams/students/<str:username>",
+        DashboardStudentExamDetailView.as_view(),
+        name="dash-exam-student-detail",
+    ),
+    compat_path(
+        "exams/<str:exam_id>/questions/<str:question_id>/status",
+        DashboardExamQuestionStatusView.as_view(),
+        name="dash-exam-q-status",
+    ),
+    compat_path(
+        "exams/<str:exam_id>/questions/<str:question_id>/ai-improve",
+        DashboardExamQuestionAIImproveView.as_view(),
+        name="dash-exam-q-ai-improve",
+    ),
+    compat_path(
+        "exams/<str:exam_id>/questions/<str:question_id>",
+        DashboardExamQuestionEditView.as_view(),
+        name="dash-exam-q-edit",
+    ),
+    compat_path(
+        "exams/<str:exam_id>/approve-all",
+        DashboardExamApproveAllView.as_view(),
+        name="dash-exam-approve-all",
+    ),
+    compat_path(
+        "exams/<str:exam_id>/grade",
+        DashboardExamGradeView.as_view(),
+        name="dash-exam-grade",
+    ),
+    # Sprint 6 — Catálogo de Atividades & Trilhas (Templates, Política & Vídeos)
+    compat_path(
+        "activities/catalog",
+        DashboardActivitiesCatalogView.as_view(),
+        name="dash-activities-catalog",
+    ),
+    compat_path(
+        "trails/templates",
+        DashboardTrailTemplatesView.as_view(),
+        name="dash-trails-templates",
+    ),
+    compat_path(
+        "trails/access-policy",
+        DashboardTrailAccessPolicyView.as_view(),
+        name="dash-trails-access-policy",
+    ),
+    compat_path(
+        "trails/video/status",
+        DashboardTrailVideoStatusView.as_view(),
+        name="dash-trails-video-status",
+    ),
+    compat_path(
+        "trails/video/suggest-script",
+        DashboardTrailVideoSuggestScriptView.as_view(),
+        name="dash-trails-video-suggest",
+    ),
+    compat_path(
+        "trails/video/generate",
+        DashboardTrailVideoGenerateView.as_view(),
+        name="dash-trails-video-generate",
+    ),
+    compat_path(
+        "trails/video/upload-manual",
+        DashboardTrailVideoUploadManualView.as_view(),
+        name="dash-trails-video-upload",
+    ),
+    # Sprint 6 — Flashcards Admin (rotas estáticas antes de <deck_id>)
+    compat_path(
+        "flashcards/upload-image",
+        DashboardFlashcardUploadMediaView.as_view(),
+        name="dash-fc-upload-img",
+    ),
+    compat_path(
+        "flashcards/upload-media",
+        DashboardFlashcardUploadMediaView.as_view(),
+        name="dash-fc-upload-media",
+    ),
+    compat_path(
+        "flashcards/generate-ai",
+        DashboardFlashcardsGenerateAIView.as_view(),
+        name="dash-fc-gen-ai",
+    ),
+    compat_path(
+        "flashcards/bulk",
+        DashboardFlashcardsBulkView.as_view(),
+        name="dash-fc-bulk",
+    ),
+    compat_path(
+        "flashcards/<str:deck_id>",
+        DashboardFlashcardDetailView.as_view(),
+        name="dash-fc-detail",
+    ),
+    compat_path(
+        "flashcards",
+        DashboardFlashcardsListCreateView.as_view(),
+        name="dash-fc-list",
+    ),
+    # Sprint 6 — DRF ViewSets (Simulations, Games, News via OptionalSlashRouter)
+    *_content_router.urls,
+    # Sprint 7 — WhatsApp / WAHA / Evolution API & Agente WhatsApp
+    compat_path(
+        "waha/sessions", WahaSessionsListView.as_view(), name="dash-waha-sessions"
+    ),
+    compat_path(
+        "waha/session/start", WahaSessionStartView.as_view(), name="dash-waha-start"
+    ),
+    compat_path(
+        "waha/session/restart",
+        WahaSessionRestartView.as_view(),
+        name="dash-waha-restart",
+    ),
+    compat_path(
+        "waha/session/stop", WahaSessionStopView.as_view(), name="dash-waha-stop"
+    ),
+    compat_path("waha/session/qr", WahaSessionQrView.as_view(), name="dash-waha-qr"),
+    compat_path(
+        "whatsapp/students/<str:username>/test",
+        WhatsAppStudentTestView.as_view(),
+        name="dash-wa-student-test",
+    ),
+    compat_path(
+        "whatsapp/students/<str:username>",
+        WhatsAppStudentUpdateView.as_view(),
+        name="dash-wa-student-update",
+    ),
+    compat_path(
+        "whatsapp/students", WhatsAppStudentsListView.as_view(), name="dash-wa-students"
+    ),
+    compat_path(
+        "whatsapp/agent/config",
+        WhatsAppAgentConfigView.as_view(),
+        name="dash-wa-agent-config",
+    ),
+    compat_path(
+        "whatsapp/agent/groups/sync",
+        WhatsAppAgentGroupsSyncView.as_view(),
+        name="dash-wa-agent-groups-sync",
+    ),
+    compat_path(
+        "whatsapp/agent/groups/<str:group_id>/test",
+        WhatsAppAgentGroupTestView.as_view(),
+        name="dash-wa-agent-group-test",
+    ),
+    compat_path(
+        "whatsapp/agent/groups/<str:group_id>",
+        WhatsAppAgentGroupUpdateView.as_view(),
+        name="dash-wa-agent-group-update",
+    ),
+    compat_path(
+        "whatsapp/agent/templates/<str:template_id>",
+        WhatsAppAgentTemplateDeleteView.as_view(),
+        name="dash-wa-agent-tpl-delete",
+    ),
+    compat_path(
+        "whatsapp/agent/templates",
+        WhatsAppAgentTemplateUpsertView.as_view(),
+        name="dash-wa-agent-tpl-upsert",
+    ),
+    compat_path(
+        "whatsapp/agent/schedules/<str:schedule_id>/run",
+        WhatsAppAgentScheduleRunView.as_view(),
+        name="dash-wa-agent-sched-run",
+    ),
+    compat_path(
+        "whatsapp/agent/schedules/<str:schedule_id>",
+        WhatsAppAgentScheduleDeleteView.as_view(),
+        name="dash-wa-agent-sched-delete",
+    ),
+    compat_path(
+        "whatsapp/agent/schedules",
+        WhatsAppAgentScheduleUpsertView.as_view(),
+        name="dash-wa-agent-sched-upsert",
+    ),
+    compat_path(
+        "whatsapp/agent/send-test",
+        WhatsAppAgentSendTestView.as_view(),
+        name="dash-wa-agent-send-test",
+    ),
+]

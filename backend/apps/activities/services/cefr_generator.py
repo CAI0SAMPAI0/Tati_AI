@@ -70,23 +70,41 @@ def validate_flashcard_data(card: dict) -> tuple[bool, list[str]]:
     ]
 
     if not isinstance(front, str) or len(front.strip()) < 2:
-        errors.append("Field 'front' must be a non-empty string with at least 2 characters.")
+        errors.append(
+            "Field 'front' must be a non-empty string with at least 2 characters."
+        )
     else:
         clean_front = front.strip()
         if re.match(r"^https?://", clean_front, re.IGNORECASE):
             errors.append("Field 'front' must be a word or phrase, not a URL.")
         for pat in filler_patterns:
             if pat.match(clean_front):
-                errors.append(f"Field 'front' ('{clean_front}') cannot be a placeholder.")
+                errors.append(
+                    f"Field 'front' ('{clean_front}') cannot be a placeholder."
+                )
                 break
 
     if isinstance(back, str) and back.strip():
-        errors.append("Field 'back' text definition/translation is not allowed; back must be image-only.")
+        errors.append(
+            "Field 'back' text definition/translation is not allowed; back must be image-only."
+        )
 
-    if raw_options is not None and (not isinstance(raw_options, list) or len(raw_options) > 0):
-        errors.append("Field 'options' is not allowed; flashcards are word/phrase-to-image only.")
+    if raw_options is not None and (
+        not isinstance(raw_options, list) or len(raw_options) > 0
+    ):
+        errors.append(
+            "Field 'options' is not allowed; flashcards are word/phrase-to-image only."
+        )
 
-    fake_host_tokens = ("example.com", "example.org", "placeholder", "dummyimage", "fake", "localhost", "loremflickr")
+    fake_host_tokens = (
+        "example.com",
+        "example.org",
+        "placeholder",
+        "dummyimage",
+        "fake",
+        "localhost",
+        "loremflickr",
+    )
     has_valid_url = False
     if image_url is not None and str(image_url).strip() != "":
         if not isinstance(image_url, str):
@@ -96,20 +114,30 @@ def validate_flashcard_data(card: dict) -> tuple[bool, list[str]]:
             parsed = urlparse(raw_url)
             host = (parsed.netloc or "").lower()
             if parsed.scheme not in ("http", "https") or not host or "." not in host:
-                errors.append("Field 'image_url' must be a real HTTP(S) URL, not plain text.")
+                errors.append(
+                    "Field 'image_url' must be a real HTTP(S) URL, not plain text."
+                )
             elif any(tok in host for tok in fake_host_tokens):
-                errors.append(f"Field 'image_url' host '{host}' is a placeholder/fake domain.")
+                errors.append(
+                    f"Field 'image_url' host '{host}' is a placeholder/fake domain."
+                )
             else:
                 has_valid_url = True
 
     has_search_query = isinstance(search_query, str) and len(search_query.strip()) >= 3
     has_image_prompt = isinstance(image_prompt, str) and len(image_prompt.strip()) >= 10
 
-    if has_search_query and re.match(r"^https?://", search_query.strip(), re.IGNORECASE):
-        errors.append("Field 'image_search_query' must be descriptive keywords, not a URL.")
+    if has_search_query and re.match(
+        r"^https?://", search_query.strip(), re.IGNORECASE
+    ):
+        errors.append(
+            "Field 'image_search_query' must be descriptive keywords, not a URL."
+        )
         has_search_query = False
 
-    if has_image_prompt and re.match(r"^https?://", image_prompt.strip(), re.IGNORECASE):
+    if has_image_prompt and re.match(
+        r"^https?://", image_prompt.strip(), re.IGNORECASE
+    ):
         errors.append("Field 'image_prompt' must be a visual description, not a URL.")
         has_image_prompt = False
 
@@ -174,11 +202,17 @@ class CEFRGeneratorService:
         if topic_context:
             context_notes = []
             if topic_context.get("items"):
-                items_str = ", ".join(str(it) for it in topic_context["items"] if str(it).strip())
+                items_str = ", ".join(
+                    str(it) for it in topic_context["items"] if str(it).strip()
+                )
                 if items_str:
-                    context_notes.append(f"Target vocabulary / expressions: {items_str}")
+                    context_notes.append(
+                        f"Target vocabulary / expressions: {items_str}"
+                    )
             if topic_context.get("communicative_goal"):
-                context_notes.append(f"Communicative goal: {topic_context['communicative_goal']}")
+                context_notes.append(
+                    f"Communicative goal: {topic_context['communicative_goal']}"
+                )
             if context_notes:
                 ref_context += "\n" + "\n".join(context_notes)
 
@@ -219,7 +253,9 @@ class CEFRGeneratorService:
                         groq_model = m_candidate
                         break
                 except Exception as e:
-                    logger.warning(f"[CEFR Generator] Erro ao chamar Groq com modelo {m_candidate}: {e}")
+                    logger.warning(
+                        f"[CEFR Generator] Erro ao chamar Groq com modelo {m_candidate}: {e}"
+                    )
 
         # Sanitiza eventuais campos legados caso o LLM os inclua por engano antes da validação
         sanitized_raw_cards = []
@@ -236,9 +272,13 @@ class CEFRGeneratorService:
 
         # Fallback caso a chave de IA não esteja configurada ou retorne menos itens que o solicitado
         if not cards_data or len(cards_data) < count:
-            existing_fronts = {str(c.get("front", "")).strip().lower() for c in cards_data}
+            existing_fronts = {
+                str(c.get("front", "")).strip().lower() for c in cards_data
+            }
             if topic_context and isinstance(topic_context.get("items"), list):
-                seed_terms = [str(it).strip() for it in topic_context["items"] if str(it).strip()]
+                seed_terms = [
+                    str(it).strip() for it in topic_context["items"] if str(it).strip()
+                ]
             else:
                 seed_terms = []
             default_visual_terms = seed_terms + [
@@ -323,7 +363,9 @@ Return ONLY a JSON object:
                 c["_distractors"] = [
                     str(d).strip()
                     for d in raw_distractors
-                    if str(d).strip() and str(d).strip().lower() != str(c.get("front", "")).strip().lower()
+                    if str(d).strip()
+                    and str(d).strip().lower()
+                    != str(c.get("front", "")).strip().lower()
                 ][:3]
             validated_cards.append(c)
 
@@ -364,11 +406,28 @@ Return ONLY a JSON object:
         created = []
         prompts_by_id: Dict[str, str] = {}
         fallback_distractor_pool = [
-            "Sunny", "Cloudy", "Airport", "Restaurant", "Kitchen", "Living room",
-            "Doctor", "Engineer", "Jacket", "Breakfast", "Coffee", "Mountain",
-            "Happy", "Computer", "Guitar", "Schedule", "Luggage", "Passport",
+            "Sunny",
+            "Cloudy",
+            "Airport",
+            "Restaurant",
+            "Kitchen",
+            "Living room",
+            "Doctor",
+            "Engineer",
+            "Jacket",
+            "Breakfast",
+            "Coffee",
+            "Mountain",
+            "Happy",
+            "Computer",
+            "Guitar",
+            "Schedule",
+            "Luggage",
+            "Passport",
         ]
-        all_deck_fronts = {(c.get("front") or "").strip().lower() for c in selected_cards}
+        all_deck_fronts = {
+            (c.get("front") or "").strip().lower() for c in selected_cards
+        }
 
         with transaction.atomic():
             for idx, c in enumerate(selected_cards):
@@ -438,7 +497,9 @@ Return ONLY a JSON object:
                             daemon=True,
                         ).start()
             except Exception as colab_err:
-                logger.debug(f"[CEFR Generator] Enfileiramento Colab ignorado: {colab_err}")
+                logger.debug(
+                    f"[CEFR Generator] Enfileiramento Colab ignorado: {colab_err}"
+                )
 
         logger.info(
             f"[CEFR Generator] Criados/Atualizados {len(created)} flashcards únicos para o baralho '{deck_title}' ({lvl})."
@@ -467,11 +528,17 @@ Return ONLY a JSON object:
         context_notes = []
         if topic_context:
             if topic_context.get("items"):
-                items_str = ", ".join(str(it) for it in topic_context["items"] if str(it).strip())
+                items_str = ", ".join(
+                    str(it) for it in topic_context["items"] if str(it).strip()
+                )
                 if items_str:
-                    context_notes.append(f"Target vocabulary / expressions: {items_str}")
+                    context_notes.append(
+                        f"Target vocabulary / expressions: {items_str}"
+                    )
             if topic_context.get("communicative_goal"):
-                context_notes.append(f"Communicative goal: {topic_context['communicative_goal']}")
+                context_notes.append(
+                    f"Communicative goal: {topic_context['communicative_goal']}"
+                )
 
         notes_str = ("\n" + "\n".join(context_notes)) if context_notes else ""
 
@@ -506,7 +573,9 @@ Return ONLY a JSON object:
                         sim_data = parsed
                         break
                 except Exception as e:
-                    logger.warning(f"[CEFR Generator] Erro ao gerar simulação com Groq ({m_candidate}): {e}")
+                    logger.warning(
+                        f"[CEFR Generator] Erro ao gerar simulação com Groq ({m_candidate}): {e}"
+                    )
 
         if not sim_data:
             sim_data = {
@@ -573,7 +642,9 @@ Return ONLY a JSON object:
                             pass
                         return parsed
         except Exception as e:
-            logger.debug(f"[CEFR Generator] Falha ao ler cache DB de tópicos para {ref_id}: {e}")
+            logger.debug(
+                f"[CEFR Generator] Falha ao ler cache DB de tópicos para {ref_id}: {e}"
+            )
 
         return None
 
@@ -629,7 +700,9 @@ Return ONLY a JSON object:
                     ),
                 )
         except Exception as e:
-            logger.warning(f"[CEFR Generator] Erro ao persistir cache de tópicos para {ref.filename}: {e}")
+            logger.warning(
+                f"[CEFR Generator] Erro ao persistir cache de tópicos para {ref.filename}: {e}"
+            )
 
     @classmethod
     def search_semantic_chunks(
@@ -807,6 +880,7 @@ Return ONLY a JSON object:
             if not text_found:
                 try:
                     import io, requests, pypdf
+
                     raw_bytes = None
 
                     # 2.1 Verifica se o arquivo existe salvo no volume local
@@ -819,7 +893,9 @@ Return ONLY a JSON object:
                         if os.path.exists(loc_path) and os.path.getsize(loc_path) > 0:
                             with open(loc_path, "rb") as lf:
                                 raw_bytes = lf.read()
-                            logger.info(f"[CEFR Generator] Lendo arquivo CEFR direto do volume local: {loc_path}")
+                            logger.info(
+                                f"[CEFR Generator] Lendo arquivo CEFR direto do volume local: {loc_path}"
+                            )
                             break
 
                     # 2.2 Se não estiver local, baixa da URL
@@ -843,7 +919,9 @@ Return ONLY a JSON object:
                             pages_text = [p.extract_text() or "" for p in reader.pages]
                             full_pdf_text = "\n".join(pages_text).strip()
                         else:
-                            full_pdf_text = raw_bytes.decode("utf-8", errors="ignore").strip()
+                            full_pdf_text = raw_bytes.decode(
+                                "utf-8", errors="ignore"
+                            ).strip()
 
                         if full_pdf_text:
                             text_found = full_pdf_text
@@ -894,7 +972,9 @@ Return ONLY a JSON object:
                 ]
                 merged_by_topic: Dict[str, Dict[str, Any]] = {}
 
-                def _extract_window(win_idx: int, win_text: str) -> List[Dict[str, Any]]:
+                def _extract_window(
+                    win_idx: int, win_text: str
+                ) -> List[Dict[str, Any]]:
                     prompt = f"""You are an expert ESL curriculum designer.
 Analyze the following pedagogical text from reference file '{ref.filename}' (CEFR Level {ref_level}, part {win_idx + 1} of {len(text_windows)}):
 ---
@@ -926,7 +1006,10 @@ Return ONLY valid JSON with this structure:
                             candidates.append(m)
 
                     # Rotates starting API key by window index to distribute TPM quota across keys
-                    rotated_keys = groq_keys[win_idx % len(groq_keys) :] + groq_keys[: win_idx % len(groq_keys)]
+                    rotated_keys = (
+                        groq_keys[win_idx % len(groq_keys) :]
+                        + groq_keys[: win_idx % len(groq_keys)]
+                    )
 
                     for api_key in rotated_keys:
                         win_client = Groq(api_key=api_key, max_retries=0, timeout=12.0)
@@ -941,7 +1024,11 @@ Return ONLY valid JSON with this structure:
                                     extra_body={"reasoning_format": "hidden"},
                                 )
                                 parsed = json.loads(res.choices[0].message.content)
-                                if parsed and isinstance(parsed.get("topics"), list) and len(parsed["topics"]) > 0:
+                                if (
+                                    parsed
+                                    and isinstance(parsed.get("topics"), list)
+                                    and len(parsed["topics"]) > 0
+                                ):
                                     return parsed["topics"]
                             except Exception as exc:
                                 # Fallback sem response_format estrito se o erro for json_validate_failed
@@ -956,9 +1043,19 @@ Return ONLY valid JSON with this structure:
                                     raw_content = res2.choices[0].message.content or ""
                                     start_idx = raw_content.find("{")
                                     end_idx = raw_content.rfind("}")
-                                    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-                                        parsed2 = json.loads(raw_content[start_idx : end_idx + 1])
-                                        if parsed2 and isinstance(parsed2.get("topics"), list) and len(parsed2["topics"]) > 0:
+                                    if (
+                                        start_idx != -1
+                                        and end_idx != -1
+                                        and end_idx > start_idx
+                                    ):
+                                        parsed2 = json.loads(
+                                            raw_content[start_idx : end_idx + 1]
+                                        )
+                                        if (
+                                            parsed2
+                                            and isinstance(parsed2.get("topics"), list)
+                                            and len(parsed2["topics"]) > 0
+                                        ):
                                             return parsed2["topics"]
                                 except Exception:
                                     pass
@@ -1037,12 +1134,22 @@ Return ONLY valid JSON with this structure:
                     ref_topics = [
                         {
                             "topic": f"{clean_name} - Practical Communication",
-                            "items": ["dialogue practice", "vocabulary in context", "key structures", "speaking prompts"],
+                            "items": [
+                                "dialogue practice",
+                                "vocabulary in context",
+                                "key structures",
+                                "speaking prompts",
+                            ],
                             "count": 4,
                         },
                         {
                             "topic": f"{clean_name} - Grammar & Applied Usage",
-                            "items": ["sentence building", "error correction", "functional phrasing", "fluency drills"],
+                            "items": [
+                                "sentence building",
+                                "error correction",
+                                "functional phrasing",
+                                "fluency drills",
+                            ],
                             "count": 4,
                         },
                     ]
@@ -1050,12 +1157,22 @@ Return ONLY valid JSON with this structure:
                     ref_topics = [
                         {
                             "topic": f"{clean_name} - Core Vocabulary",
-                            "items": ["everyday words", "common expressions", "pronunciation drills", "visual flashcards"],
+                            "items": [
+                                "everyday words",
+                                "common expressions",
+                                "pronunciation drills",
+                                "visual flashcards",
+                            ],
                             "count": 4,
                         },
                         {
                             "topic": f"{clean_name} - Guided Practice",
-                            "items": ["short questions", "daily answers", "matching pairs", "roleplay simulation"],
+                            "items": [
+                                "short questions",
+                                "daily answers",
+                                "matching pairs",
+                                "roleplay simulation",
+                            ],
                             "count": 4,
                         },
                     ]
@@ -1096,23 +1213,169 @@ Return ONLY valid JSON with this structure:
         if not all_consolidated_topics:
             if level in ["B1", "B2"]:
                 all_consolidated_topics = [
-                    {"topic": "Airport, Boarding and Flight Procedures", "items": ["boarding pass", "security checkpoint", "customs declaration", "carry-on luggage", "gate change", "departure lounge"], "count": 6, "source_file": "Curriculum Standard", "reference_id": None, "level": "B1"},
-                    {"topic": "Job Interviews and Professional Career", "items": ["work experience", "strengths and weaknesses", "career goals", "leadership skills", "salary expectations"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "B1"},
-                    {"topic": "Housing, Rent and Utilities", "items": ["lease agreement", "security deposit", "monthly rent", "utilities included", "landlord obligations"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "B2"},
-                    {"topic": "Technology and Digital Communication", "items": ["cloud storage", "data privacy", "software development", "cybersecurity", "remote collaboration"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "B2"},
+                    {
+                        "topic": "Airport, Boarding and Flight Procedures",
+                        "items": [
+                            "boarding pass",
+                            "security checkpoint",
+                            "customs declaration",
+                            "carry-on luggage",
+                            "gate change",
+                            "departure lounge",
+                        ],
+                        "count": 6,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "B1",
+                    },
+                    {
+                        "topic": "Job Interviews and Professional Career",
+                        "items": [
+                            "work experience",
+                            "strengths and weaknesses",
+                            "career goals",
+                            "leadership skills",
+                            "salary expectations",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "B1",
+                    },
+                    {
+                        "topic": "Housing, Rent and Utilities",
+                        "items": [
+                            "lease agreement",
+                            "security deposit",
+                            "monthly rent",
+                            "utilities included",
+                            "landlord obligations",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "B2",
+                    },
+                    {
+                        "topic": "Technology and Digital Communication",
+                        "items": [
+                            "cloud storage",
+                            "data privacy",
+                            "software development",
+                            "cybersecurity",
+                            "remote collaboration",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "B2",
+                    },
                 ]
             elif level in ["C1", "C2"]:
                 all_consolidated_topics = [
-                    {"topic": "Diplomatic Negotiations and Global Trade", "items": ["bilateral agreements", "tariff exemptions", "geopolitical diplomacy", "economic sanctions", "multilateral treaties"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "C1"},
-                    {"topic": "Advanced Academic Rhetoric and Research", "items": ["empirical methodology", "paradigm shift", "statistical validity", "peer review process", "hypothesis testing"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "C1"},
-                    {"topic": "Ethics in Artificial Intelligence", "items": ["algorithmic bias", "autonomous systems", "moral accountability", "data governance", "machine learning safety"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "C2"},
+                    {
+                        "topic": "Diplomatic Negotiations and Global Trade",
+                        "items": [
+                            "bilateral agreements",
+                            "tariff exemptions",
+                            "geopolitical diplomacy",
+                            "economic sanctions",
+                            "multilateral treaties",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "C1",
+                    },
+                    {
+                        "topic": "Advanced Academic Rhetoric and Research",
+                        "items": [
+                            "empirical methodology",
+                            "paradigm shift",
+                            "statistical validity",
+                            "peer review process",
+                            "hypothesis testing",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "C1",
+                    },
+                    {
+                        "topic": "Ethics in Artificial Intelligence",
+                        "items": [
+                            "algorithmic bias",
+                            "autonomous systems",
+                            "moral accountability",
+                            "data governance",
+                            "machine learning safety",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "C2",
+                    },
                 ]
             else:
                 all_consolidated_topics = [
-                    {"topic": "Family and Daily Relationships", "items": ["father", "mother", "sister", "brother", "cousin", "grandparents"], "count": 6, "source_file": "Curriculum Standard", "reference_id": None, "level": "A1"},
-                    {"topic": "Hobbies, Sports and Free Time", "items": ["reading", "cycling", "cooking", "traveling", "listening to music"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "A1"},
-                    {"topic": "Work, Jobs and Occupations", "items": ["teacher", "engineer", "doctor", "lawyer", "nurse", "pilot"], "count": 6, "source_file": "Curriculum Standard", "reference_id": None, "level": "A2"},
-                    {"topic": "Daily Routine and Habits", "items": ["wake up", "take a shower", "have breakfast", "go to work", "exercise"], "count": 5, "source_file": "Curriculum Standard", "reference_id": None, "level": "A2"},
+                    {
+                        "topic": "Family and Daily Relationships",
+                        "items": [
+                            "father",
+                            "mother",
+                            "sister",
+                            "brother",
+                            "cousin",
+                            "grandparents",
+                        ],
+                        "count": 6,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "A1",
+                    },
+                    {
+                        "topic": "Hobbies, Sports and Free Time",
+                        "items": [
+                            "reading",
+                            "cycling",
+                            "cooking",
+                            "traveling",
+                            "listening to music",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "A1",
+                    },
+                    {
+                        "topic": "Work, Jobs and Occupations",
+                        "items": [
+                            "teacher",
+                            "engineer",
+                            "doctor",
+                            "lawyer",
+                            "nurse",
+                            "pilot",
+                        ],
+                        "count": 6,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "A2",
+                    },
+                    {
+                        "topic": "Daily Routine and Habits",
+                        "items": [
+                            "wake up",
+                            "take a shower",
+                            "have breakfast",
+                            "go to work",
+                            "exercise",
+                        ],
+                        "count": 5,
+                        "source_file": "Curriculum Standard",
+                        "reference_id": None,
+                        "level": "A2",
+                    },
                 ]
 
         return {"success": True, "level": level, "topics": all_consolidated_topics}
@@ -1129,10 +1392,14 @@ Return ONLY valid JSON with this structure:
 
         types = sched.selected_types or ["flashcards", "simulations"]
         count = sched.materials_per_execution or 10
-        sched_ref_ids = sched.reference_ids if isinstance(sched.reference_ids, list) else []
+        sched_ref_ids = (
+            sched.reference_ids if isinstance(sched.reference_ids, list) else []
+        )
 
         # Calcula a semana corrente do ciclo de 4 semanas
-        created_date = sched.created_at.date() if sched.created_at else datetime.date.today()
+        created_date = (
+            sched.created_at.date() if sched.created_at else datetime.date.today()
+        )
         today = datetime.date.today()
         current_week = ((today - created_date).days // 7) % 4 + 1
 
@@ -1150,12 +1417,14 @@ Return ONLY valid JSON with this structure:
                 except (ValueError, TypeError):
                     w_count_int = 0
                 if w_count_int > 0:
-                    active_plan_topics.append({
-                        "topic": tp.get("topic", "General"),
-                        "items": tp.get("items", []),
-                        "count": w_count_int,
-                        "communicative_goal": tp.get("communicative_goal", ""),
-                    })
+                    active_plan_topics.append(
+                        {
+                            "topic": tp.get("topic", "General"),
+                            "items": tp.get("items", []),
+                            "count": w_count_int,
+                            "communicative_goal": tp.get("communicative_goal", ""),
+                        }
+                    )
 
         selected_refs = []
         if sched_ref_ids:
@@ -1183,7 +1452,9 @@ Return ONLY valid JSON with this structure:
 
         for lvl, level_refs in refs_by_level.items():
             executed_levels.append(lvl)
-            ref_ids_str = ",".join(str(r.id) for r in level_refs) if level_refs else None
+            ref_ids_str = (
+                ",".join(str(r.id) for r in level_refs) if level_refs else None
+            )
 
             if active_plan_topics:
                 # Executa com base nos tópicos ativos do topic_plan desta semana
@@ -1194,7 +1465,9 @@ Return ONLY valid JSON with this structure:
                         "communicative_goal": plan_topic.get("communicative_goal", ""),
                     }
                     # A quantidade de cards por baralho vem do agendamento configurado (materials_per_execution / count)
-                    target_count = count if count > 0 else (plan_topic.get("count") or 10)
+                    target_count = (
+                        count if count > 0 else (plan_topic.get("count") or 10)
+                    )
 
                     if "flashcards" in types:
                         cards = cls.generate_flashcards(
@@ -1218,7 +1491,9 @@ Return ONLY valid JSON with this structure:
                 # Fallback sem topic_plan: extrai tópicos das referências ou usa EVERYDAY_TOPICS
                 topic = None
                 if level_refs:
-                    res_topics = cls.extract_topics_from_references([str(r.id) for r in level_refs])
+                    res_topics = cls.extract_topics_from_references(
+                        [str(r.id) for r in level_refs]
+                    )
                     extracted = res_topics.get("topics", [])
                     if extracted:
                         chosen = random.choice(extracted)
@@ -1243,7 +1518,9 @@ Return ONLY valid JSON with this structure:
             sched.updated_at = now_utc
             sched.save(update_fields=["updated_at"])
         except Exception as e:
-            logger.warning(f"[CEFR Scheduler] Aviso ao atualizar agendamento {sched.id}: {e}")
+            logger.warning(
+                f"[CEFR Scheduler] Aviso ao atualizar agendamento {sched.id}: {e}"
+            )
 
         levels_str = ", ".join(executed_levels)
         logger.info(
@@ -1255,14 +1532,21 @@ Return ONLY valid JSON with this structure:
             try:
                 from ..tasks import hermes_autonomous_cefr_review_task
 
-                use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+                use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                )
                 if use_celery:
                     hermes_autonomous_cefr_review_task.delay(
                         trigger="post_schedule",
                         schedule_id=str(sched.id),
                     )
             except Exception as rev_err:
-                logger.debug(f"[CEFR Scheduler] Revisão autônoma Hermes adiada: {rev_err}")
+                logger.debug(
+                    f"[CEFR Scheduler] Revisão autônoma Hermes adiada: {rev_err}"
+                )
         return {
             "success": True,
             "levels": executed_levels,
@@ -1340,4 +1624,3 @@ Return ONLY valid JSON with this structure:
             "simulations_generated": generated_sims,
             "message": f"Agendamentos executados ({executed_count}): {generated_flashcards} flashcards e {generated_sims} simulações geradas.",
         }
-

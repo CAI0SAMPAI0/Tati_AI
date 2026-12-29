@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 from django.db.models import Q
 
-from apps.dashboard.models import RagChunk, RagDriveConfig, RagMaterial, RagMaterialSource
+from apps.dashboard.models import (
+    RagChunk,
+    RagDriveConfig,
+    RagMaterial,
+    RagMaterialSource,
+)
 from shared.cache import (
     get_cache_version,
     invalidate_rag_materials_cache,
@@ -35,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 def _get_rag_service():
     import apps.dashboard.rag as _rag_pkg
+
     return _rag_pkg._get_rag_service()
 
 
@@ -46,10 +52,11 @@ class RagMaterialsCrudMixin:
         os.makedirs(path, exist_ok=True)
         return path
 
-
     @classmethod
     def _compute_stats(cls) -> Dict[str, Any]:
-        all_rows = list(RagMaterial.objects.values("source", "is_active", "chunk_count"))
+        all_rows = list(
+            RagMaterial.objects.values("source", "is_active", "chunk_count")
+        )
         by_source: Dict[str, int] = {
             RagMaterialSource.CEFR: 0,
             RagMaterialSource.GOOGLE_DRIVE: 0,
@@ -80,7 +87,6 @@ class RagMaterialsCrudMixin:
             "by_source": by_source,
         }
 
-
     @classmethod
     def list_materials(
         cls,
@@ -92,7 +98,9 @@ class RagMaterialsCrudMixin:
         # Primeiro acesso com tabela vazia: popula automaticamente o acervo já existente
         if not RagMaterial.objects.exists():
             try:
-                cls.sync_all(user=user, include_notion=False, include_drive=True, broadcast=False)
+                cls.sync_all(
+                    user=user, include_notion=False, include_drive=True, broadcast=False
+                )
             except Exception as exc:
                 logger.warning(f"[RagMaterials] Auto-sync inicial falhou: {exc}")
 
@@ -130,11 +138,14 @@ class RagMaterialsCrudMixin:
         sync_cache_set(cache_key, payload, ttl=60)
         return payload
 
-
     @classmethod
     def _ingest_material_record(cls, material: RagMaterial, user=None) -> int:
         rag = _get_rag_service()
-        meta = dict(material.metadata_info) if isinstance(material.metadata_info, dict) else {}
+        meta = (
+            dict(material.metadata_info)
+            if isinstance(material.metadata_info, dict)
+            else {}
+        )
         extra_meta = {
             "material_id": str(material.id),
             "rag_source": material.source,
@@ -188,28 +199,43 @@ class RagMaterialsCrudMixin:
                         extra_metadata=extra_meta,
                     )
             except Exception as exc:
-                logger.warning(f"[RagMaterials] Erro ao indexar módulo CEFR {meta.get('module_id')}: {exc}")
+                logger.warning(
+                    f"[RagMaterials] Erro ao indexar módulo CEFR {meta.get('module_id')}: {exc}"
+                )
 
         # 4. Página do Notion (se o usuário tiver token configurado)
-        if material.source == RagMaterialSource.NOTION and meta.get("notion_page_id") and user is not None:
+        if (
+            material.source == RagMaterialSource.NOTION
+            and meta.get("notion_page_id")
+            and user is not None
+        ):
             try:
                 from shared.integrations_service import StaffIntegrationsService
                 from shared.notion_client import NotionClient
 
-                token = StaffIntegrationsService.get_decrypted_secret(user, "notion_api_key")
+                token = StaffIntegrationsService.get_decrypted_secret(
+                    user, "notion_api_key"
+                )
                 if token:
-                    page_data = NotionClient.read_page_content(token, str(meta["notion_page_id"]))
-                    md_text = str(page_data.get("content") or page_data.get("markdown") or "").strip()
+                    page_data = NotionClient.read_page_content(
+                        token, str(meta["notion_page_id"])
+                    )
+                    md_text = str(
+                        page_data.get("content") or page_data.get("markdown") or ""
+                    ).strip()
                     if md_text:
                         return rag.ingest_text(
                             text=md_text,
                             title=material.title,
-                            source=material.source_identifier or f"notion:{meta['notion_page_id']}",
+                            source=material.source_identifier
+                            or f"notion:{meta['notion_page_id']}",
                             doc_type="notion",
                             extra_metadata=extra_meta,
                         )
             except Exception as exc:
-                logger.warning(f"[RagMaterials] Erro ao re-indexar página Notion {meta.get('notion_page_id')}: {exc}")
+                logger.warning(
+                    f"[RagMaterials] Erro ao re-indexar página Notion {meta.get('notion_page_id')}: {exc}"
+                )
 
         # 5. Arquivo hospedado no Google Drive público (streaming -> rag_chunks / pgvector)
         if kind == "google_drive_public" and meta.get("drive_file_id"):
@@ -235,11 +261,17 @@ class RagMaterialsCrudMixin:
                     },
                 )
                 for c in doc_chunks:
-                    c.source = material.source_identifier or f"gdrive:{meta['drive_file_id']}"
+                    c.source = (
+                        material.source_identifier or f"gdrive:{meta['drive_file_id']}"
+                    )
                 material.file_size = fsize
-                return rag.vector_store.upsert_material_chunks_to_db(material, doc_chunks)
+                return rag.vector_store.upsert_material_chunks_to_db(
+                    material, doc_chunks
+                )
             except Exception as exc:
-                logger.warning(f"[RagMaterials] Erro ao re-indexar arquivo Google Drive {meta.get('drive_file_id')}: {exc}")
+                logger.warning(
+                    f"[RagMaterials] Erro ao re-indexar arquivo Google Drive {meta.get('drive_file_id')}: {exc}"
+                )
                 return int(material.chunk_count or 0)
             finally:
                 if tmp_path and os.path.exists(tmp_path):
@@ -263,7 +295,6 @@ class RagMaterialsCrudMixin:
         # Mantém contagem já conhecida se for referência remota (ex: CEFRReference no Cloudinary)
         return int(meta.get("remote_chunks_indexed") or material.chunk_count or 0)
 
-
     @classmethod
     def create_material(
         cls,
@@ -280,7 +311,9 @@ class RagMaterialsCrudMixin:
 
         clean_title = (title or "").strip()
         if not clean_title and uploaded_file is not None:
-            clean_title = os.path.splitext(os.path.basename(uploaded_file.name or "Material"))[0]
+            clean_title = os.path.splitext(
+                os.path.basename(uploaded_file.name or "Material")
+            )[0]
         if not clean_title:
             raise ValueError("Informe um título para o material RAG.")
 
@@ -289,14 +322,18 @@ class RagMaterialsCrudMixin:
             src_upper = RagMaterialSource.LOCAL_UPLOAD
 
         if DocumentIngestion.is_forbidden_path(clean_title):
-            raise ValueError("Materiais marcados como PESSOAIS/privados não podem ser indexados no RAG.")
+            raise ValueError(
+                "Materiais marcados como PESSOAIS/privados não podem ser indexados no RAG."
+            )
 
         has_file = uploaded_file is not None
         clean_text = (text_content or "").strip()
         clean_url = (file_url or "").strip()
 
         if not has_file and not clean_text and not clean_url:
-            raise ValueError("Envie um arquivo (PDF, TXT, MD, PPTX, DOCX), um texto ou uma URL.")
+            raise ValueError(
+                "Envie um arquivo (PDF, TXT, MD, PPTX, DOCX), um texto ou uma URL."
+            )
 
         material_id = uuid.uuid4()
         saved_path = None
@@ -308,7 +345,9 @@ class RagMaterialsCrudMixin:
         if has_file:
             orig_name = getattr(uploaded_file, "name", "material.txt") or "material.txt"
             if DocumentIngestion.is_forbidden_path(orig_name):
-                raise ValueError("Arquivos com nome PESSOAIS/privados são bloqueados por política de privacidade.")
+                raise ValueError(
+                    "Arquivos com nome PESSOAIS/privados são bloqueados por política de privacidade."
+                )
 
             ext = os.path.splitext(orig_name)[1].lower()
             if ext not in ALLOWED_UPLOAD_EXTENSIONS:
@@ -382,9 +421,10 @@ class RagMaterialsCrudMixin:
         material.save(update_fields=["chunk_count", "updated_at"])
 
         invalidate_rag_materials_cache()
-        _broadcast_rag_update("created", {"id": str(material.id), "title": material.title})
+        _broadcast_rag_update(
+            "created", {"id": str(material.id), "title": material.title}
+        )
         return _serialize_material(material)
-
 
     @classmethod
     def update_material(
@@ -404,7 +444,11 @@ class RagMaterialsCrudMixin:
         if not material:
             raise LookupError("Material RAG não encontrado.")
 
-        meta = dict(material.metadata_info) if isinstance(material.metadata_info, dict) else {}
+        meta = (
+            dict(material.metadata_info)
+            if isinstance(material.metadata_info, dict)
+            else {}
+        )
         needs_reindex = bool(reindex)
         prev_active = bool(material.is_active)
 
@@ -443,7 +487,9 @@ class RagMaterialsCrudMixin:
                     meta["last_indexed_chunk_count"] = material.chunk_count
                     material.metadata_info = meta
                     material.chunk_count = 0
-                    material.save(update_fields=["chunk_count", "metadata_info", "updated_at"])
+                    material.save(
+                        update_fields=["chunk_count", "metadata_info", "updated_at"]
+                    )
                 # Para materiais em `rag_chunks` (Google Drive / pgvector), a busca filtra `is_active=True`
                 # em 1ms sem precisar apagar e baixar novamente PDFs de centenas de páginas!
             else:
@@ -461,7 +507,6 @@ class RagMaterialsCrudMixin:
         _broadcast_rag_update("updated", {"id": str(material.id)})
         return _serialize_material(material)
 
-
     @classmethod
     def reindex_material(cls, material_id: str, user=None) -> Dict[str, Any]:
         material = RagMaterial.objects.filter(id=material_id).first()
@@ -474,9 +519,10 @@ class RagMaterialsCrudMixin:
         material.save(update_fields=["is_active", "chunk_count", "updated_at"])
 
         invalidate_rag_materials_cache()
-        _broadcast_rag_update("reindexed", {"id": str(material.id), "chunk_count": new_chunks})
+        _broadcast_rag_update(
+            "reindexed", {"id": str(material.id), "chunk_count": new_chunks}
+        )
         return _serialize_material(material)
-
 
     @classmethod
     def delete_material(cls, material_id: str) -> Dict[str, Any]:
@@ -484,7 +530,9 @@ class RagMaterialsCrudMixin:
         if not material:
             raise LookupError("Material RAG não encontrado.")
 
-        meta = material.metadata_info if isinstance(material.metadata_info, dict) else {}
+        meta = (
+            material.metadata_info if isinstance(material.metadata_info, dict) else {}
+        )
         removed_chunks = RagChunk.objects.filter(material=material).count()
         try:
             removed_chunks += _get_rag_service().remove_material_chunks(
@@ -492,7 +540,9 @@ class RagMaterialsCrudMixin:
                 source=material.source_identifier or meta.get("local_path"),
             )
         except Exception as exc:
-            logger.warning(f"[RagMaterials] Aviso ao remover vetores de {material.id}: {exc}")
+            logger.warning(
+                f"[RagMaterials] Aviso ao remover vetores de {material.id}: {exc}"
+            )
 
         # Remove arquivo local apenas se estiver dentro da pasta gerenciada MEDIA_ROOT/rag_materials
         local_path = meta.get("local_path")
@@ -500,10 +550,14 @@ class RagMaterialsCrudMixin:
             try:
                 managed_dir = os.path.realpath(cls._rag_storage_dir())
                 real_file = os.path.realpath(str(local_path))
-                if real_file.startswith(managed_dir + os.sep) and os.path.isfile(real_file):
+                if real_file.startswith(managed_dir + os.sep) and os.path.isfile(
+                    real_file
+                ):
                     os.remove(real_file)
             except Exception as exc:
-                logger.warning(f"[RagMaterials] Aviso ao excluir arquivo local {local_path}: {exc}")
+                logger.warning(
+                    f"[RagMaterials] Aviso ao excluir arquivo local {local_path}: {exc}"
+                )
 
         title = material.title
         material.delete()
@@ -514,7 +568,6 @@ class RagMaterialsCrudMixin:
             "message": f"Material '{title}' removido com sucesso.",
             "removed_chunks": removed_chunks,
         }
-
 
     @classmethod
     def test_query(cls, query: str, top_k: int = 5) -> Dict[str, Any]:

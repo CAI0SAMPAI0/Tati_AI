@@ -77,14 +77,23 @@ class LearningTrailService:
             or getattr(user, "is_staff", False)
             or getattr(user, "is_superuser", False)
             or str(getattr(user, "role", "") or "").lower()
-            in ("admin", "teacher", "professor", "professora", "programador", "programmer")
+            in (
+                "admin",
+                "teacher",
+                "professor",
+                "professora",
+                "programador",
+                "programmer",
+            )
         ):
             return True
 
         trail_data = None
         if isinstance(user.weekly_plan, dict) and "learning_trail" in user.weekly_plan:
             trail_data = user.weekly_plan.get("learning_trail")
-        elif isinstance(user.study_goals, dict) and "learning_trail" in user.study_goals:
+        elif (
+            isinstance(user.study_goals, dict) and "learning_trail" in user.study_goals
+        ):
             trail_data = user.study_goals.get("learning_trail")
 
         if isinstance(trail_data, dict):
@@ -103,14 +112,18 @@ class LearningTrailService:
         trail_data = None
         if isinstance(user.weekly_plan, dict) and "learning_trail" in user.weekly_plan:
             trail_data = user.weekly_plan.get("learning_trail")
-        elif isinstance(user.study_goals, dict) and "learning_trail" in user.study_goals:
+        elif (
+            isinstance(user.study_goals, dict) and "learning_trail" in user.study_goals
+        ):
             trail_data = user.study_goals.get("learning_trail")
 
         # Strip legacy auto-generated hardcoded templates that were not customized by the teacher
         is_legacy_hardcoded = False
         if isinstance(trail_data, dict):
             tpl_id = str(trail_data.get("template_id") or "").strip()
-            if tpl_id in LEGACY_TEMPLATE_IDS and not trail_data.get("is_teacher_custom"):
+            if tpl_id in LEGACY_TEMPLATE_IDS and not trail_data.get(
+                "is_teacher_custom"
+            ):
                 is_legacy_hardcoded = True
 
         if not trail_data or not isinstance(trail_data, dict) or is_legacy_hardcoded:
@@ -119,7 +132,9 @@ class LearningTrailService:
                 user.weekly_plan = {}
             user.weekly_plan["learning_trail"] = trail_data
             user.save(update_fields=["weekly_plan"])
-            logger.info(f"[LearningTrail] Initialized clean custom trail for {username} ({level}).")
+            logger.info(
+                f"[LearningTrail] Initialized clean custom trail for {username} ({level})."
+            )
 
         if "is_unlocked_for_student" not in trail_data:
             trail_data["is_unlocked_for_student"] = False
@@ -144,7 +159,9 @@ class LearningTrailService:
         username = getattr(user, "username", "")
         level = (getattr(user, "level", "A1") or "A1").upper()
         trail["level"] = trail.get("level") or level
-        trail["is_unlocked_for_student"] = bool(trail.get("is_unlocked_for_student", False))
+        trail["is_unlocked_for_student"] = bool(
+            trail.get("is_unlocked_for_student", False)
+        )
         phases = trail.get("phases", [])
         if not phases:
             trail["phases"] = []
@@ -185,11 +202,14 @@ class LearningTrailService:
         )
 
         completed_exams = list(
-            TrimestralExam.objects.filter(username__iexact=username, status="completed")
-            .order_by("-completed_at")[:20]
+            TrimestralExam.objects.filter(
+                username__iexact=username, status="completed"
+            ).order_by("-completed_at")[:20]
         )
 
-        def _match_completed_exam_for_phase(phase_id_val: str, boss_exam_id: Optional[str]):
+        def _match_completed_exam_for_phase(
+            phase_id_val: str, boss_exam_id: Optional[str]
+        ):
             if boss_exam_id:
                 for ex in completed_exams:
                     if str(ex.id) == str(boss_exam_id):
@@ -201,7 +221,9 @@ class LearningTrailService:
                         if isinstance(ex.feedback, dict)
                         else {}
                     )
-                    if fb_m.get("phase_id") and str(fb_m.get("phase_id")) == str(phase_id_val):
+                    if fb_m.get("phase_id") and str(fb_m.get("phase_id")) == str(
+                        phase_id_val
+                    ):
                         return ex
             return None
 
@@ -212,7 +234,9 @@ class LearningTrailService:
             phase["number"] = p_num
 
             raw_p_title = str(phase.get("title", "") or f"Learning Module {p_num}")
-            cleaned_p_title = re.sub(r"^(Phase|Fase)\s*\d+\s*:\s*", "", raw_p_title, flags=re.IGNORECASE).strip()
+            cleaned_p_title = re.sub(
+                r"^(Phase|Fase)\s*\d+\s*:\s*", "", raw_p_title, flags=re.IGNORECASE
+            ).strip()
             phase["title"] = (
                 cleaned_p_title.replace("👑", "")
                 .replace("⚔️", "")
@@ -263,8 +287,14 @@ class LearningTrailService:
                     if cat in ("grammar", "vocabulary", "reading", "listening"):
                         from apps.activities.services import ExternalContentService
 
-                        te_data = ExternalContentService.get_test_english_content("all", cat)
-                        items = te_data.get("items", []) if isinstance(te_data, dict) else []
+                        te_data = ExternalContentService.get_test_english_content(
+                            "all", cat
+                        )
+                        items = (
+                            te_data.get("items", [])
+                            if isinstance(te_data, dict)
+                            else []
+                        )
                         s_title_lower = step.get("title", "").lower()
                         match = next(
                             (
@@ -292,7 +322,11 @@ class LearningTrailService:
 
                 if (
                     (st_id_low and st_id_low in completed_step_ids)
-                    or (st_url_low and st_url_low.startswith("http") and st_url_low in completed_urls)
+                    or (
+                        st_url_low
+                        and st_url_low.startswith("http")
+                        and st_url_low in completed_urls
+                    )
                     or (st_title_low and st_title_low in completed_titles)
                 ):
                     step["status"] = "completed"
@@ -364,7 +398,11 @@ class LearningTrailService:
             min_score = float(boss.get("min_score", 7.0))
             min_score_percent = min_score * 10 if min_score <= 10 else min_score
 
-            if all_steps_completed and boss.get("exam_generated") and boss.get("auto_unlock_on_complete"):
+            if (
+                all_steps_completed
+                and boss.get("exam_generated")
+                and boss.get("auto_unlock_on_complete")
+            ):
                 boss["is_unlocked"] = True
 
             exam_score = phase_completed_exam.score if phase_completed_exam else None
@@ -381,11 +419,15 @@ class LearningTrailService:
                 else None
             )
 
-            if exam_passed and (exam_score is not None and exam_score >= min_score_percent):
+            if exam_passed and (
+                exam_score is not None and exam_score >= min_score_percent
+            ):
                 boss["exam_generated"] = True
                 boss["is_unlocked"] = True
                 boss["is_completed"] = True
-                boss["score"] = round(exam_score / 10.0 if exam_score > 10 else exam_score, 1)
+                boss["score"] = round(
+                    exam_score / 10.0 if exam_score > 10 else exam_score, 1
+                )
                 boss["completed_at"] = exam_date
                 phase["status"] = "completed"
             elif phase.get("status") != "completed":
@@ -410,7 +452,9 @@ class LearningTrailService:
         return trail
 
     @classmethod
-    def _broadcast_full_trail(cls, student: User, updated_trail: Dict[str, Any], action: str = "saved") -> None:
+    def _broadcast_full_trail(
+        cls, student: User, updated_trail: Dict[str, Any], action: str = "saved"
+    ) -> None:
         is_unlocked = bool(updated_trail.get("is_unlocked_for_student", False))
         base_event = {
             "student_id": str(getattr(student, "id", "") or ""),
@@ -420,15 +464,32 @@ class LearningTrailService:
             "action": action,
         }
         teacher_event_data = {**base_event, "trail": updated_trail}
-        student_event_data = {**base_event, "trail": updated_trail if is_unlocked else None}
+        student_event_data = {
+            **base_event,
+            "trail": updated_trail if is_unlocked else None,
+        }
 
         def _send():
             try:
-                notify_teacher(event_type="learning_trail_updated", data=teacher_event_data)
-                notify_user(user_id=student.username, event_type="learning_trail_updated", data=student_event_data)
+                notify_teacher(
+                    event_type="learning_trail_updated", data=teacher_event_data
+                )
+                notify_user(
+                    user_id=student.username,
+                    event_type="learning_trail_updated",
+                    data=student_event_data,
+                )
                 stu_id = getattr(student, "id", None)
-                if stu_id and str(stu_id).strip().lower() != str(student.username).strip().lower():
-                    notify_user(user_id=str(stu_id), event_type="learning_trail_updated", data=student_event_data)
+                if (
+                    stu_id
+                    and str(stu_id).strip().lower()
+                    != str(student.username).strip().lower()
+                ):
+                    notify_user(
+                        user_id=str(stu_id),
+                        event_type="learning_trail_updated",
+                        data=student_event_data,
+                    )
                 notify_teacher(
                     event_type="dashboard_updated",
                     data={
@@ -439,7 +500,9 @@ class LearningTrailService:
                     },
                 )
             except Exception as err:
-                logger.warning(f"[LearningTrail] Error broadcasting learning_trail_updated: {err}")
+                logger.warning(
+                    f"[LearningTrail] Error broadcasting learning_trail_updated: {err}"
+                )
 
         try:
             if transaction.get_connection().in_atomic_block:
@@ -517,6 +580,30 @@ class LearningTrailService:
         if not isinstance(student.weekly_plan, dict):
             student.weekly_plan = {}
 
+        if (
+            isinstance(existing_trail, dict)
+            and existing_trail.get("phases")
+            and existing_trail.get("phases") != trail_data.get("phases")
+        ):
+            import copy
+
+            prev_history = student.weekly_plan.get("learning_trail_history")
+            history_list = list(prev_history) if isinstance(prev_history, list) else []
+            old_phases = existing_trail.get("phases") or []
+            history_list.insert(
+                0,
+                {
+                    "saved_at": existing_trail.get("updated_at") or django_timezone.now().isoformat(),
+                    "archived_at": django_timezone.now().isoformat(),
+                    "saved_by": existing_trail.get("updated_by") or "teacher",
+                    "title": existing_trail.get("title") or "",
+                    "phase_count": len(old_phases),
+                    "step_count": sum(len(p.get("steps") or []) for p in old_phases if isinstance(p, dict)),
+                    "trail": copy.deepcopy(existing_trail),
+                },
+            )
+            student.weekly_plan["learning_trail_history"] = history_list[:5]
+
         student.weekly_plan["learning_trail"] = trail_data
         student.save(update_fields=["weekly_plan"])
 
@@ -535,6 +622,71 @@ class LearningTrailService:
         updated_trail = cls.get_student_trail(student)
         cls._broadcast_full_trail(student, updated_trail, action=broadcast_action)
         return updated_trail
+
+    @classmethod
+    def list_trail_history(cls, student_username: str) -> List[Dict[str, Any]]:
+        student = User.objects.filter(username__iexact=student_username).first()
+        if not student or not isinstance(student.weekly_plan, dict):
+            return []
+        raw_hist = student.weekly_plan.get("learning_trail_history")
+        if not isinstance(raw_hist, list):
+            return []
+        summaries: List[Dict[str, Any]] = []
+        for idx, entry in enumerate(raw_hist[:5]):
+            if not isinstance(entry, dict) or not isinstance(entry.get("trail"), dict):
+                continue
+            tr = entry["trail"]
+            phases = tr.get("phases") or []
+            summaries.append(
+                {
+                    "version_index": idx,
+                    "saved_at": entry.get("saved_at"),
+                    "archived_at": entry.get("archived_at"),
+                    "saved_by": entry.get("saved_by"),
+                    "title": entry.get("title") or tr.get("title") or "",
+                    "phase_count": len(phases),
+                    "step_count": sum(len(p.get("steps") or []) for p in phases if isinstance(p, dict)),
+                    "step_titles": [
+                        str(s.get("title") or "")
+                        for p in phases
+                        if isinstance(p, dict)
+                        for s in (p.get("steps") or [])
+                        if isinstance(s, dict)
+                    ][:12],
+                }
+            )
+        return summaries
+
+    @classmethod
+    def restore_student_trail(
+        cls,
+        teacher_user: User,
+        student_username: str,
+        version_index: int = 0,
+    ) -> Dict[str, Any]:
+        import copy
+
+        student = User.objects.filter(username__iexact=student_username).first()
+        if not student:
+            raise ValueError(f"Student '{student_username}' not found.")
+        wp = student.weekly_plan if isinstance(student.weekly_plan, dict) else {}
+        raw_hist = wp.get("learning_trail_history")
+        if not isinstance(raw_hist, list) or not raw_hist:
+            raise ValueError("No previous Learning Trail snapshot available to restore.")
+        idx = int(version_index or 0)
+        if idx < 0 or idx >= len(raw_hist):
+            raise ValueError(f"Invalid version_index {idx}. Available snapshots: 0..{len(raw_hist) - 1}.")
+        snap = raw_hist[idx]
+        if not isinstance(snap, dict) or not isinstance(snap.get("trail"), dict):
+            raise ValueError("Selected Learning Trail snapshot is invalid.")
+        restored_payload = copy.deepcopy(snap["trail"])
+        return cls.save_student_trail(
+            teacher_user=teacher_user,
+            student_username=student.username,
+            trail_data=restored_payload,
+            preserve_student_progress=True,
+            broadcast_action="restored",
+        )
 
     @classmethod
     def set_trail_access(
@@ -574,7 +726,9 @@ class LearningTrailService:
         Clones selected phases and steps from one student's trail to one or more target students.
         """
         if not target_usernames:
-            raise ValueError("Please select at least one target student to clone the trail to.")
+            raise ValueError(
+                "Please select at least one target student to clone the trail to."
+            )
 
         if source_trail_data and isinstance(source_trail_data, dict):
             base_trail = copy.deepcopy(source_trail_data)
@@ -588,7 +742,9 @@ class LearningTrailService:
         if not raw_phases:
             raise ValueError("The source trail has no phases or activities to clone.")
 
-        phase_id_set = set(selected_phase_ids) if selected_phase_ids is not None else None
+        phase_id_set = (
+            set(selected_phase_ids) if selected_phase_ids is not None else None
+        )
         step_id_set = set(selected_step_ids) if selected_step_ids is not None else None
 
         filtered_phases: List[Dict[str, Any]] = []
@@ -600,7 +756,9 @@ class LearningTrailService:
             ph_copy = copy.deepcopy(ph)
             raw_steps = ph_copy.get("steps") or []
             if step_id_set is not None:
-                kept_steps = [st for st in raw_steps if str(st.get("id") or "") in step_id_set]
+                kept_steps = [
+                    st for st in raw_steps if str(st.get("id") or "") in step_id_set
+                ]
             else:
                 kept_steps = raw_steps
 
@@ -618,8 +776,7 @@ class LearningTrailService:
         last_saved_trail: Optional[Dict[str, Any]] = None
 
         target_users_map = {
-            u.username: u
-            for u in User.objects.filter(username__in=target_usernames)
+            u.username: u for u in User.objects.filter(username__in=target_usernames)
         }
 
         for target_uname in target_usernames:
@@ -630,7 +787,9 @@ class LearningTrailService:
             target_level = (getattr(target_student, "level", "A1") or "A1").upper()
             target_name = getattr(target_student, "name", "") or target_student.username
             existing_full = copy.deepcopy(cls.get_student_trail(target_student))
-            preserve_unlocked = bool(existing_full.get("is_unlocked_for_student", False))
+            preserve_unlocked = bool(
+                existing_full.get("is_unlocked_for_student", False)
+            )
 
             if clean_mode == "append":
                 target_phases = list(existing_full.get("phases") or [])
@@ -643,47 +802,53 @@ class LearningTrailService:
                 new_steps: List[Dict[str, Any]] = []
 
                 for st_idx, st in enumerate(ph_template.get("steps") or [], start=1):
-                    new_steps.append({
-                        "id": f"step-{new_p_num}-{st_idx}-{uuid.uuid4().hex[:5]}",
-                        "category": st.get("category") or "grammar",
-                        "title": st.get("title") or "Activity",
-                        "description": st.get("description") or "",
-                        "route": st.get("route") or "/activities?tab=grammar",
-                        "target_count": int(st.get("target_count") or 1),
-                        "progress": 0,
-                        "status": "pending",
-                        "is_completed": False,
-                        "completed_at": None,
-                    })
+                    new_steps.append(
+                        {
+                            "id": f"step-{new_p_num}-{st_idx}-{uuid.uuid4().hex[:5]}",
+                            "category": st.get("category") or "grammar",
+                            "title": st.get("title") or "Activity",
+                            "description": st.get("description") or "",
+                            "route": st.get("route") or "/activities?tab=grammar",
+                            "target_count": int(st.get("target_count") or 1),
+                            "progress": 0,
+                            "status": "pending",
+                            "is_completed": False,
+                            "completed_at": None,
+                        }
+                    )
 
                 orig_boss = ph_template.get("boss_fight") or {}
-                target_phases.append({
-                    "id": new_phase_id,
-                    "number": new_p_num,
-                    "title": ph_template.get("title") or f"Learning Module {new_p_num}",
-                    "description": ph_template.get("description") or "",
-                    "duration_days": int(ph_template.get("duration_days") or 30),
-                    "status": "active" if new_p_num == 1 else "locked",
-                    "steps": new_steps,
-                    "boss_fight": {
-                        "id": f"boss-p{new_p_num}-{uuid.uuid4().hex[:4]}",
-                        "title": f"Phase {new_p_num} Exam",
-                        "description": orig_boss.get("description")
-                        or "Custom evaluation based on this student's Learning Trail and level activities.",
-                        "min_score": float(orig_boss.get("min_score") or 7.0),
-                        "exam_generated": False,
-                        "exam_id": None,
-                        "is_unlocked": False,
-                        "is_completed": False,
-                        "score": None,
-                        "completed_at": None,
-                        "teacher_feedback": None,
-                        "route": "/exams",
-                    },
-                })
+                target_phases.append(
+                    {
+                        "id": new_phase_id,
+                        "number": new_p_num,
+                        "title": ph_template.get("title")
+                        or f"Learning Module {new_p_num}",
+                        "description": ph_template.get("description") or "",
+                        "duration_days": int(ph_template.get("duration_days") or 30),
+                        "status": "active" if new_p_num == 1 else "locked",
+                        "steps": new_steps,
+                        "boss_fight": {
+                            "id": f"boss-p{new_p_num}-{uuid.uuid4().hex[:4]}",
+                            "title": f"Phase {new_p_num} Exam",
+                            "description": orig_boss.get("description")
+                            or "Custom evaluation based on this student's Learning Trail and level activities.",
+                            "min_score": float(orig_boss.get("min_score") or 7.0),
+                            "exam_generated": False,
+                            "exam_id": None,
+                            "is_unlocked": False,
+                            "is_completed": False,
+                            "score": None,
+                            "completed_at": None,
+                            "teacher_feedback": None,
+                            "route": "/exams",
+                        },
+                    }
+                )
 
             new_trail_payload = {
-                "trail_id": existing_full.get("trail_id") or f"trail-{target_student.username}-{uuid.uuid4().hex[:6]}",
+                "trail_id": existing_full.get("trail_id")
+                or f"trail-{target_student.username}-{uuid.uuid4().hex[:6]}",
                 "username": target_student.username,
                 "level": target_level,
                 "title": (
@@ -693,14 +858,18 @@ class LearningTrailService:
                     and source_username not in str(base_trail.get("title"))
                     else f"{target_name}'s Learning Trail ({target_level})"
                 ),
-                "teacher_notes": base_trail.get("teacher_notes") or existing_full.get("teacher_notes") or "",
+                "teacher_notes": base_trail.get("teacher_notes")
+                or existing_full.get("teacher_notes")
+                or "",
                 "is_teacher_custom": True,
                 "is_unlocked_for_student": preserve_unlocked,
                 "cloned_from": source_username,
                 "phases": target_phases,
             }
 
-            last_saved_trail = cls.save_student_trail(teacher_user, target_student.username, new_trail_payload)
+            last_saved_trail = cls.save_student_trail(
+                teacher_user, target_student.username, new_trail_payload
+            )
             cloned_usernames.append(target_student.username)
 
         return {
@@ -729,16 +898,22 @@ class LearningTrailService:
         trail = cls.get_student_trail(student)
         phases = trail.get("phases") or []
         if not phases:
-            raise ValueError("Please add at least one phase with activities before generating the exam.")
+            raise ValueError(
+                "Please add at least one phase with activities before generating the exam."
+            )
 
         target_phase = None
         if phase_id:
             target_phase = next((p for p in phases if p.get("id") == phase_id), None)
         if not target_phase:
-            target_phase = next((p for p in phases if p.get("status") == "active"), phases[0])
+            target_phase = next(
+                (p for p in phases if p.get("status") == "active"), phases[0]
+            )
 
         if not (target_phase.get("steps") or []):
-            raise ValueError("Please add activities to this phase before generating the exam.")
+            raise ValueError(
+                "Please add activities to this phase before generating the exam."
+            )
 
         from apps.activities.exams.admin_review import AdminExamReviewService
 
@@ -791,7 +966,9 @@ class LearningTrailService:
         """
         clean_status = str(status or "pending").strip().lower()
         if clean_status not in VALID_STEP_STATUSES:
-            raise ValueError("Invalid step status. Must be 'pending', 'doing', or 'completed'.")
+            raise ValueError(
+                "Invalid step status. Must be 'pending', 'doing', or 'completed'."
+            )
 
         trail = cls.get_student_trail(student)
         phases = trail.get("phases", [])
@@ -808,7 +985,11 @@ class LearningTrailService:
                         previous_status = cls._normalize_step_status(step)
                         step["status"] = clean_status
                         step["is_completed"] = clean_status == "completed"
-                        step["progress"] = step.get("target_count", 1) if clean_status == "completed" else 0
+                        step["progress"] = (
+                            step.get("target_count", 1)
+                            if clean_status == "completed"
+                            else 0
+                        )
                         if clean_status == "doing":
                             step["started_at"] = django_timezone.now().isoformat()
                         elif clean_status == "completed":
@@ -826,7 +1007,11 @@ class LearningTrailService:
         if not target_found or not target_step:
             raise ValueError(f"Step '{step_id}' not found in the learning trail.")
 
-        if clean_status == "completed" and previous_status != "completed" and not skip_submission_sync:
+        if (
+            clean_status == "completed"
+            and previous_status != "completed"
+            and not skip_submission_sync
+        ):
             try:
                 from apps.activities.services import SubmissionService
 
@@ -849,7 +1034,9 @@ class LearningTrailService:
                     },
                 )
             except Exception as e:
-                logger.warning(f"[LearningTrail] Warning syncing submission via set_step_status: {e}")
+                logger.warning(
+                    f"[LearningTrail] Warning syncing submission via set_step_status: {e}"
+                )
 
         saved_trail = cls.save_student_trail(student, student.username, trail)
 
@@ -861,8 +1048,12 @@ class LearningTrailService:
         total_xp = getattr(student, "total_xp", 0) or 0
 
         phase_steps = target_phase.get("steps", []) if target_phase else []
-        completed_count = sum(1 for s in phase_steps if cls._normalize_step_status(s) == "completed")
-        doing_count = sum(1 for s in phase_steps if cls._normalize_step_status(s) == "doing")
+        completed_count = sum(
+            1 for s in phase_steps if cls._normalize_step_status(s) == "completed"
+        )
+        doing_count = sum(
+            1 for s in phase_steps if cls._normalize_step_status(s) == "doing"
+        )
         total_steps = len(phase_steps)
         boss = target_phase.get("boss_fight", {}) if target_phase else {}
 
@@ -875,7 +1066,9 @@ class LearningTrailService:
             "step_title": target_step.get("title", ""),
             "status": clean_status,
             "is_completed": clean_status == "completed",
-            "progress": target_step.get("progress", 1 if clean_status == "completed" else 0),
+            "progress": target_step.get(
+                "progress", 1 if clean_status == "completed" else 0
+            ),
             "completed_count": completed_count,
             "doing_count": doing_count,
             "total_steps": total_steps,
@@ -886,14 +1079,18 @@ class LearningTrailService:
 
         def broadcast_step_update():
             try:
-                notify_teacher(event_type="learning_trail_step_updated", data=event_data)
+                notify_teacher(
+                    event_type="learning_trail_step_updated", data=event_data
+                )
                 notify_user(
                     user_id=student.username,
                     event_type="learning_trail_step_updated",
                     data=event_data,
                 )
             except Exception as err:
-                logger.warning(f"[LearningTrail] Error broadcasting step status WS event: {err}")
+                logger.warning(
+                    f"[LearningTrail] Error broadcasting step status WS event: {err}"
+                )
 
         try:
             if transaction.get_connection().in_atomic_block:
@@ -949,7 +1146,9 @@ class LearningTrailService:
         )
 
     @classmethod
-    def sync_activity_completion_to_trail(cls, student: User, activity_meta: Dict[str, Any]) -> None:
+    def sync_activity_completion_to_trail(
+        cls, student: User, activity_meta: Dict[str, Any]
+    ) -> None:
         """
         Called when a student completes any activity in the platform.
         If that activity matches a step in the student's Learning Trail, marks that step
@@ -966,7 +1165,9 @@ class LearningTrailService:
             return
 
         m_id = str(meta.get("id") or meta.get("activity_id") or "").strip().lower()
-        m_url = str(meta.get("url") or meta.get("route") or "").strip().rstrip("/").lower()
+        m_url = (
+            str(meta.get("url") or meta.get("route") or "").strip().rstrip("/").lower()
+        )
         m_title = str(meta.get("title") or "").strip().lower()
 
         if not (m_id or m_url or m_title):
@@ -999,7 +1200,9 @@ class LearningTrailService:
                     return
 
     @classmethod
-    def unlock_boss(cls, teacher_user: User, student_username: str, phase_id: str) -> Dict[str, Any]:
+    def unlock_boss(
+        cls, teacher_user: User, student_username: str, phase_id: str
+    ) -> Dict[str, Any]:
         """
         Unlocks the Phase Exam for the student.
         If the exam has not been generated yet, generates it automatically first.
@@ -1033,7 +1236,9 @@ class LearningTrailService:
             boss["is_unlocked"] = True
             target_phase["boss_fight"] = boss
 
-        updated = cls.save_student_trail(teacher_user, student_username, trail, preserve_student_progress=True)
+        updated = cls.save_student_trail(
+            teacher_user, student_username, trail, preserve_student_progress=True
+        )
         try:
             notify_user(
                 user_id=student.username,
@@ -1057,7 +1262,9 @@ class LearningTrailService:
         return updated
 
     @classmethod
-    def reset_student_trail(cls, teacher_user: User, student_username: str) -> Dict[str, Any]:
+    def reset_student_trail(
+        cls, teacher_user: User, student_username: str
+    ) -> Dict[str, Any]:
         """
         Clears the student's trail phases while preserving their unlock access preference.
         """

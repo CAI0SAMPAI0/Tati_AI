@@ -134,8 +134,6 @@ class UserTrophy(models.Model):
     trophy_id = models.CharField(max_length=100)
     unlocked_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
-
-
     class Meta:
         db_table = "user_trophies"
         managed = False
@@ -286,13 +284,17 @@ class StudentFeedback(models.Model):
     student_username = models.CharField(max_length=150, db_index=True)
     student_name = models.CharField(max_length=255, blank=True, default="")
     cefr_level = models.CharField(max_length=20, default="A1")
-    area = models.CharField(max_length=50, default="general")  # flashcards, games, grammar, listening, reading, simulations, music, general
+    area = models.CharField(
+        max_length=50, default="general"
+    )  # flashcards, games, grammar, listening, reading, simulations, music, general
     activity_id = models.CharField(max_length=255, blank=True, default="")
     activity_title = models.CharField(max_length=255, blank=True, default="")
     rating = models.IntegerField(default=5)
     comment = models.TextField()
     teacher_reply = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=50, default="pending")  # pending, reviewed, resolved
+    status = models.CharField(
+        max_length=50, default="pending"
+    )  # pending, reviewed, resolved
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
 
@@ -315,7 +317,9 @@ class DeveloperBugReport(models.Model):
     image_urls = models.JSONField(default=list, blank=True, null=True)
     page_url = models.CharField(max_length=500, blank=True, default="")
     user_agent = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=50, default="open")  # open, in_progress, resolved
+    status = models.CharField(
+        max_length=50, default="open"
+    )  # open, in_progress, resolved
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     class Meta:
@@ -331,7 +335,9 @@ class TrimestralExam(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = models.CharField(max_length=150, db_index=True)
     level = models.CharField(max_length=20, default="A1")
-    status = models.CharField(max_length=50, default="in_progress")  # in_progress, completed, expired
+    status = models.CharField(
+        max_length=50, default="in_progress"
+    )  # in_progress, completed, expired
     questions = models.JSONField(default=list, blank=True)
     answers = models.JSONField(default=dict, blank=True)
     score = models.IntegerField(default=0)
@@ -357,7 +363,9 @@ class ScrapedActivityContent(models.Model):
     url = models.CharField(max_length=1000, unique=True, db_index=True)
     slug = models.CharField(max_length=255, blank=True, default="", db_index=True)
     title = models.CharField(max_length=500, blank=True, default="")
-    category = models.CharField(max_length=50, db_index=True)  # grammar, vocabulary, listening, reading
+    category = models.CharField(
+        max_length=50, db_index=True
+    )  # grammar, vocabulary, listening, reading
     level = models.CharField(max_length=20, default="A1", db_index=True)
     reading_text = models.TextField(blank=True, default="")
     audio_text = models.TextField(blank=True, default="")
@@ -389,6 +397,7 @@ class PronunciationHistory(models.Model):
     mode = models.CharField(max_length=50, default="preset")  # preset, custom, free
     user_audio_b64 = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
     class Meta:
         db_table = "pronunciation_history"
         ordering = ["-created_at"]

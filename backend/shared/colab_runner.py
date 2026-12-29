@@ -1,13 +1,3 @@
-"""
-Orquestrador seguro para jobs efêmeros no Google Colab via `google-colab-cli`.
-
-Projetado para rodar exclusivamente a partir de workers assíncronos (Celery) na VPS:
-- Lock distribuído no Redis (`colab:job:lock`) garantindo no máximo 1 VM Colab ativa por vez.
-- Ciclo estritamente efêmero: `colab new` -> `colab upload` -> `colab exec` -> `colab download` -> `colab stop` no `finally`.
-- Timeout rígido por etapa e global para impedir vazamento de Compute Units.
-- Detecção de erro OAuth / cota com notificação opcional no Telegram antes de cair para fallback local.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -124,7 +114,9 @@ class ColabRunner:
         if not cls.is_enabled():
             return False
         if not cls.cli_binary():
-            logger.warning("[ColabRunner] COLAB_CLI_ENABLED=true, mas o binário 'colab' não foi encontrado no PATH.")
+            logger.warning(
+                "[ColabRunner] COLAB_CLI_ENABLED=true, mas o binário 'colab' não foi encontrado no PATH."
+            )
             return False
         return True
 
@@ -196,7 +188,9 @@ class ColabRunner:
             ) from exc
 
         if proc.returncode != 0:
-            is_auth_or_quota = cls._classify_failure(proc.stderr or "", proc.stdout or "")
+            is_auth_or_quota = cls._classify_failure(
+                proc.stderr or "", proc.stdout or ""
+            )
             snippet = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[:500]
             raise ColabUnavailableError(
                 f"Falha na etapa '{step_name}' (exit={proc.returncode}): {snippet}",
@@ -218,17 +212,23 @@ class ColabRunner:
                 check=False,
             )
             if proc.returncode == 0:
-                logger.info(f"[ColabRunner] Sessão '{session_name}' encerrada com sucesso.")
+                logger.info(
+                    f"[ColabRunner] Sessão '{session_name}' encerrada com sucesso."
+                )
             else:
                 logger.warning(
                     f"[ColabRunner] Aviso ao encerrar sessão '{session_name}' "
                     f"(exit={proc.returncode}): {(proc.stderr or proc.stdout or '').strip()[:250]}"
                 )
         except Exception as exc:
-            logger.warning(f"[ColabRunner] Erro ao tentar encerrar sessão '{session_name}': {exc}")
+            logger.warning(
+                f"[ColabRunner] Erro ao tentar encerrar sessão '{session_name}': {exc}"
+            )
 
     @classmethod
-    def _acquire_lock(cls, lock_token: str, ttl_seconds: int, wait_timeout: int = 180) -> bool:
+    def _acquire_lock(
+        cls, lock_token: str, ttl_seconds: int, wait_timeout: int = 180
+    ) -> bool:
         """Aguarda e adquire lock exclusivo no Redis (no máximo 1 VM Colab ativa por vez)."""
         deadline = time.monotonic() + max(1, wait_timeout)
         while True:
@@ -236,7 +236,9 @@ class ColabRunner:
                 if cache.add(COLAB_LOCK_KEY, lock_token, timeout=ttl_seconds):
                     return True
             except Exception as exc:
-                logger.warning(f"[ColabRunner] Cache indisponível para lock Redis ({exc}); seguindo sem lock.")
+                logger.warning(
+                    f"[ColabRunner] Cache indisponível para lock Redis ({exc}); seguindo sem lock."
+                )
                 return True
 
             if time.monotonic() >= deadline:
@@ -276,7 +278,9 @@ class ColabRunner:
         6. SEMPRE chama `colab stop -s <sess>` no `finally` para não queimar Compute Units.
         """
         if not cls.is_available():
-            raise ColabUnavailableError("Google Colab CLI desabilitado ou não instalado.")
+            raise ColabUnavailableError(
+                "Google Colab CLI desabilitado ou não instalado."
+            )
 
         if not os.path.exists(script_path):
             raise ColabUnavailableError(f"Script Colab não encontrado: {script_path}")
@@ -296,7 +300,9 @@ class ColabRunner:
 
         started_at = time.monotonic()
         session_created = False
-        accelerator_label = f"GPU:{gpu}" if gpu else ("CPU:high-mem" if high_mem else "CPU:standard")
+        accelerator_label = (
+            f"GPU:{gpu}" if gpu else ("CPU:high-mem" if high_mem else "CPU:standard")
+        )
 
         try:
             new_args = ["new", "-s", session_name]
@@ -321,14 +327,19 @@ class ColabRunner:
                 step_name=f"colab_exec:{os.path.basename(script_path)}",
             )
 
-            os.makedirs(os.path.dirname(os.path.abspath(local_output_path)), exist_ok=True)
+            os.makedirs(
+                os.path.dirname(os.path.abspath(local_output_path)), exist_ok=True
+            )
             cls._run_cmd(
                 ["download", "-s", session_name, remote_output_path, local_output_path],
                 timeout=180,
                 step_name="colab_download",
             )
 
-            if not os.path.exists(local_output_path) or os.path.getsize(local_output_path) == 0:
+            if (
+                not os.path.exists(local_output_path)
+                or os.path.getsize(local_output_path) == 0
+            ):
                 raise ColabUnavailableError(
                     f"Artefato baixado do Colab está vazio ou ausente: {local_output_path}"
                 )
@@ -447,7 +458,8 @@ class ColabRunner:
                     "authenticated": True,
                     "email": email,
                     "has_colaboratory_scope": "colaboratory" in out.lower(),
-                    "has_drive_scope": "drive.file" in out.lower() or "auth/drive" in out.lower(),
+                    "has_drive_scope": "drive.file" in out.lower()
+                    or "auth/drive" in out.lower(),
                     "error": "",
                 }
             else:
@@ -469,7 +481,9 @@ class ColabRunner:
         return result
 
 
-def make_job_config_file(work_dir: str, config: dict, filename: str = "job_config.json") -> str:
+def make_job_config_file(
+    work_dir: str, config: dict, filename: str = "job_config.json"
+) -> str:
     import json
 
     cfg_path = os.path.join(work_dir, filename)
@@ -479,7 +493,9 @@ def make_job_config_file(work_dir: str, config: dict, filename: str = "job_confi
 
 
 def get_colab_script_path(script_name: str) -> str:
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "colab_jobs", script_name)
+    return os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "colab_jobs", script_name
+    )
 
 
 __all__ = [

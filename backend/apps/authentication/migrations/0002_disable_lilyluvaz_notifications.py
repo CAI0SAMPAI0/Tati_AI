@@ -1,6 +1,5 @@
 from django.db import migrations
 
-
 EMAIL_CATEGORY_KEYS = (
     "streaks",
     "weekly_reports",
@@ -36,7 +35,9 @@ def disable_lilyluvaz_notifications(apps, schema_editor):
         user.profile = prof
         user.save(update_fields=["profile"])
 
-    PushSubscription.objects.filter(username__iexact="lilyluvaz").update(is_active=False)
+    PushSubscription.objects.filter(username__iexact="lilyluvaz").update(
+        is_active=False
+    )
 
 
 class Migration(migrations.Migration):
@@ -46,5 +47,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(disable_lilyluvaz_notifications, migrations.RunPython.noop),
+        migrations.RunPython(
+            disable_lilyluvaz_notifications, migrations.RunPython.noop
+        ),
     ]

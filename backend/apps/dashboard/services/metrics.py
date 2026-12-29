@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import (
     ActivitySubmission,
@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 def _notify_dashboard_section(*args, **kwargs) -> None:
     import apps.dashboard.services as _pkg
+
     _pkg._notify_dashboard_section(*args, **kwargs)
 
 
@@ -59,12 +60,9 @@ class MetricsDashboardMixin:
 
         now_sp = datetime.now(SP_TZ)
         today_start = now_sp.replace(hour=0, minute=0, second=0, microsecond=0)
-        user_agg = (
-            exclude_staff_users(User.objects.all())
-            .aggregate(
-                total_students=Count("username", filter=~Q(role="buyer")),
-                total_buyers=Count("username", filter=Q(role="buyer")),
-            )
+        user_agg = exclude_staff_users(User.objects.all()).aggregate(
+            total_students=Count("username", filter=~Q(role="buyer")),
+            total_buyers=Count("username", filter=Q(role="buyer")),
         )
         total_students = user_agg.get("total_students") or 0
         total_buyers = user_agg.get("total_buyers") or 0
@@ -86,7 +84,6 @@ class MetricsDashboardMixin:
         }
         cache.set(cache_key, res, 60)
         return res
-
 
     @staticmethod
     def get_my_stats(username: str) -> dict:
@@ -117,7 +114,6 @@ class MetricsDashboardMixin:
         sync_cache_set(cache_key, res, ttl=45)
         return res
 
-
     @staticmethod
     def get_reports_overview() -> dict:
         cache_key = "dashboard_reports_overview_v1"
@@ -125,9 +121,7 @@ class MetricsDashboardMixin:
         if cached is not None:
             return cached
 
-        base_users = exclude_staff_users(User.objects.all()).exclude(
-            role="buyer"
-        )
+        base_users = exclude_staff_users(User.objects.all()).exclude(role="buyer")
         total_students = base_users.count()
 
         total_msgs = Message.objects.filter(role="user").count()
@@ -188,7 +182,6 @@ class MetricsDashboardMixin:
         sync_cache_set(cache_key, res, ttl=60)
         return res
 
-
     @staticmethod
     def get_difficulties_stats() -> dict:
         cache_key = "dashboard_difficulties_stats"
@@ -207,7 +200,6 @@ class MetricsDashboardMixin:
         res = {"distribution": counts, "total": sum(counts.values()), "alerts": []}
         cache.set(cache_key, res, 60)
         return res
-
 
     @staticmethod
     def get_weekly_activity(week_offset: int = 0) -> dict:
@@ -236,8 +228,18 @@ class MetricsDashboardMixin:
         # Busca as 2 semanas (atual + anterior) em UMA janela única de 14 dias (3 queries em vez de 6)
         days_map = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         categories = [
-            "grammar", "reading", "listening", "pronunciation", "speaking",
-            "vocabulary", "flashcards", "games", "musics", "news", "exam", "other"
+            "grammar",
+            "reading",
+            "listening",
+            "pronunciation",
+            "speaking",
+            "vocabulary",
+            "flashcards",
+            "games",
+            "musics",
+            "news",
+            "exam",
+            "other",
         ]
 
         ref_curr = now_sp - timedelta(weeks=week_offset)
@@ -252,7 +254,10 @@ class MetricsDashboardMixin:
         def _init_bucket(start_dt):
             return {
                 "start": start_dt,
-                "end": start_dt + timedelta(days=6, hours=23, minutes=59, seconds=59, microseconds=999999),
+                "end": start_dt
+                + timedelta(
+                    days=6, hours=23, minutes=59, seconds=59, microseconds=999999
+                ),
                 "days": {
                     (start_dt.date() + timedelta(days=i)): {
                         "day": days_map[i],
@@ -286,9 +291,16 @@ class MetricsDashboardMixin:
                 return "grammar"
             if act == "reading" or cat == "reading":
                 return "reading"
-            if act in ("listening", "listenings", "podcast") or cat in ("listening", "listenings", "podcast"):
+            if act in ("listening", "listenings", "podcast") or cat in (
+                "listening",
+                "listenings",
+                "podcast",
+            ):
                 return "listening"
-            if act in ("simulation", "simulations") or cat in ("simulation", "simulations"):
+            if act in ("simulation", "simulations") or cat in (
+                "simulation",
+                "simulations",
+            ):
                 return "speaking"
             if act == "vocabulary" or cat == "vocabulary":
                 return "vocabulary"
@@ -309,7 +321,9 @@ class MetricsDashboardMixin:
                 created_at__range=(prev_start, curr_end),
                 status="completed",
             )
-            .only("id", "username", "module_id", "activity_type", "metadata", "created_at")
+            .only(
+                "id", "username", "module_id", "activity_type", "metadata", "created_at"
+            )
             .order_by("created_at")
         )
         for s in subs:
@@ -410,15 +424,21 @@ class MetricsDashboardMixin:
         prev_data = _finalize(prev_bucket)
 
         diff_students = current_data["active_students"] - prev_data["active_students"]
-        diff_activities = current_data["total_activities"] - prev_data["total_activities"]
+        diff_activities = (
+            current_data["total_activities"] - prev_data["total_activities"]
+        )
 
         diff_students_pct = None
         if prev_data["active_students"] > 0:
-            diff_students_pct = round((diff_students / prev_data["active_students"]) * 100, 1)
+            diff_students_pct = round(
+                (diff_students / prev_data["active_students"]) * 100, 1
+            )
 
         diff_activities_pct = None
         if prev_data["total_activities"] > 0:
-            diff_activities_pct = round((diff_activities / prev_data["total_activities"]) * 100, 1)
+            diff_activities_pct = round(
+                (diff_activities / prev_data["total_activities"]) * 100, 1
+            )
 
         comparison = {
             "active_students_prev": prev_data["active_students"],
@@ -442,3 +462,36 @@ class MetricsDashboardMixin:
         }
         sync_cache_set(cache_key, result, ttl=120)
         return result
+
+    @staticmethod
+    def get_buyers_list() -> list[dict]:
+        """Lista todos os compradores (`role='buyer'`) de materiais do Hub."""
+        from apps.payments.models import PremiumPurchase
+
+        buyers = list(
+            User.objects.filter(role="buyer")
+            .only("username", "name", "email", "created_at")
+            .order_by("-created_at")
+        )
+        counts: dict[str, int] = {}
+        try:
+            for row in (
+                PremiumPurchase.objects.filter(status="confirmed")
+                .values("username")
+                .annotate(total=Count("id"))
+            ):
+                counts[row["username"]] = int(row["total"] or 0)
+        except Exception:
+            pass
+
+        return [
+            {
+                "username": b.username,
+                "name": b.name or b.username,
+                "email": b.email or "",
+                "role": "buyer",
+                "purchases_count": counts.get(b.username, 0),
+                "created_at": b.created_at.isoformat() if b.created_at else None,
+            }
+            for b in buyers
+        ]

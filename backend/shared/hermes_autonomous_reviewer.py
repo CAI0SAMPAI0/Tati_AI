@@ -1,21 +1,3 @@
-"""
-Autonomous Hermes CEFR Quality Reviewer & Manual Edit Governance.
-
-Purpose:
-  - Runs automatically in the background (after scheduled CEFR generation AND periodically via Celery Beat)
-    without needing the teacher or programmer to send a manual command.
-  - Audits scheduled/draft CEFR Flashcards and CEFR Simulations for pedagogical quality:
-      * Strict English-only student content aligned to the target CEFR level
-      * No placeholders ("Option A", "N/A"), no embedded Markdown images or URLs in text
-      * Valid 4-option multiple-choice sets containing the exact `front` term
-      * Real, concrete, text-free Colab GPU images queued automatically for cards lacking clean photos
-      * Complete, engaging CEFR Simulation scenarios, roles, and communicative goals
-  - STRICT MANUAL-EDIT PROTECTION:
-      * Any CEFR Flashcard, Flashcard Group (level + topic), CEFR Simulation, or Module Deck
-        manually edited by a teacher/programmer is permanently protected by `ManualEditTracker`
-        and MUST NEVER be overwritten by autonomous Hermes review runs.
-"""
-
 from __future__ import annotations
 
 import json
@@ -39,7 +21,9 @@ _PLACEHOLDER_RE = re.compile(
     r"^(alternative\s*\d*|option\s*[a-d\d]*|choice\s*[a-d\d]*|item\s*\d*|n/?a|-+|tbd|todo)$",
     re.IGNORECASE,
 )
-_MD_OR_URL_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>|https?://\S+", re.IGNORECASE)
+_MD_OR_URL_RE = re.compile(
+    r"!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>|https?://\S+", re.IGNORECASE
+)
 _PT_MARKERS_RE = re.compile(
     r"\b(você|voce|aluno|professora|exemplo|tradução|traducao|significado|conversa\s+sobre|praticar\s+inglês)\b",
     re.IGNORECASE,
@@ -48,7 +32,10 @@ _PT_MARKERS_RE = re.compile(
 
 def _normalize_group_slug(level: str, topic: str) -> str:
     lvl = str(level or "A1").strip().upper()
-    slug = re.sub(r"[^a-z0-9]+", "_", str(topic or "general").strip().lower()).strip("_") or "general"
+    slug = (
+        re.sub(r"[^a-z0-9]+", "_", str(topic or "general").strip().lower()).strip("_")
+        or "general"
+    )
     return f"{lvl}:{slug}"
 
 
@@ -153,7 +140,9 @@ class ManualEditTracker:
     ) -> None:
         state = _load_governance_state()
         now_iso = datetime.now(timezone.utc).isoformat()
-        group_key = cls._key("cefr_flashcard_group", _normalize_group_slug(level, topic))
+        group_key = cls._key(
+            "cefr_flashcard_group", _normalize_group_slug(level, topic)
+        )
         state["manual_edits"][group_key] = {
             "edited_by": str(edited_by or "staff"),
             "edited_at": now_iso,
@@ -177,7 +166,9 @@ class ManualEditTracker:
 
     @classmethod
     def is_cefr_flashcard_group_manual(cls, level: str, topic: str) -> bool:
-        return cls.is_manually_edited("cefr_flashcard_group", _normalize_group_slug(level, topic))
+        return cls.is_manually_edited(
+            "cefr_flashcard_group", _normalize_group_slug(level, topic)
+        )
 
     @classmethod
     def get_recent_review_runs(cls, limit: int = 10) -> List[Dict[str, Any]]:
@@ -209,7 +200,11 @@ class HermesAutonomousCEFRReviewer:
 
         front = str(fc.front or "").strip()
         clean_front = cls._clean_text(front)
-        if not clean_front or len(clean_front) < 2 or _PLACEHOLDER_RE.match(clean_front):
+        if (
+            not clean_front
+            or len(clean_front) < 2
+            or _PLACEHOLDER_RE.match(clean_front)
+        ):
             issues.append("invalid_or_placeholder_front")
         elif clean_front != front:
             issues.append("dirty_front_url_or_markdown")
@@ -250,8 +245,20 @@ class HermesAutonomousCEFRReviewer:
         img_low = img_url.lower()
         needs_colab_photo = (
             not img_url
-            or any(bad in img_low for bad in ("placeholder", "example.com", "dummyimage", "loremflickr", "unsplash.com/photo-1518717758536"))
-            or ("flashcard_images/" not in img_low and "res.cloudinary.com/" not in img_low)
+            or any(
+                bad in img_low
+                for bad in (
+                    "placeholder",
+                    "example.com",
+                    "dummyimage",
+                    "loremflickr",
+                    "unsplash.com/photo-1518717758536",
+                )
+            )
+            or (
+                "flashcard_images/" not in img_low
+                and "res.cloudinary.com/" not in img_low
+            )
         )
         if needs_colab_photo:
             issues.append("missing_or_external_image")
@@ -287,7 +294,9 @@ class HermesAutonomousCEFRReviewer:
         Uses Groq/Gemini LLM to fix weak flashcards (English-only CEFR terms, 3 strong distractors,
         and concrete text-free visual prompts for Colab SDXL). Returns map by card id.
         """
-        api_key = (os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1") or "").strip()
+        api_key = (
+            os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1") or ""
+        ).strip()
         if not api_key or not cards_payload:
             return None
         try:
@@ -297,7 +306,7 @@ class HermesAutonomousCEFRReviewer:
             model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
             prompt = (
                 f"You are Hermes, autonomous ESL Quality Reviewer for Teacher Tatiana's CEFR {level} curriculum.\n"
-                f"Review these scheduled flashcards for topic \"{topic}\" (CEFR {level}).\n"
+                f'Review these scheduled flashcards for topic "{topic}" (CEFR {level}).\n'
                 "For each card that has issues, fix it following STRICT RULES:\n"
                 "1. 'front': natural English word or short phrase (1-4 words) strictly appropriate for CEFR "
                 f"{level}. NEVER Portuguese, NEVER placeholders.\n"
@@ -325,8 +334,12 @@ class HermesAutonomousCEFRReviewer:
             return None
 
     @classmethod
-    def _llm_improve_simulation(cls, sim, issues: List[str]) -> Optional[Dict[str, Any]]:
-        api_key = (os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1") or "").strip()
+    def _llm_improve_simulation(
+        cls, sim, issues: List[str]
+    ) -> Optional[Dict[str, Any]]:
+        api_key = (
+            os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1") or ""
+        ).strip()
         if not api_key:
             return None
         try:
@@ -392,15 +405,14 @@ class HermesAutonomousCEFRReviewer:
             "details": [],
         }
 
-        # ------------------------------------------------------------------
-        # 1. Audit draft CEFR Flashcards (grouped by level + topic)
-        # ------------------------------------------------------------------
         draft_cards = list(
             Flashcard.objects.filter(is_published=False).order_by("-created_at")[:120]
         )
         groups: Dict[Tuple[str, str], List[Any]] = defaultdict(list)
         for fc in draft_cards:
-            groups[(str(fc.level or "A1").upper(), str(fc.topic or "General").strip())].append(fc)
+            groups[
+                (str(fc.level or "A1").upper(), str(fc.topic or "General").strip())
+            ].append(fc)
 
         colab_card_ids: List[str] = []
         colab_prompts_by_id: Dict[str, str] = {}
@@ -426,7 +438,11 @@ class HermesAutonomousCEFRReviewer:
 
             needs_llm: List[Dict[str, Any]] = []
             det_fixes_by_id: Dict[str, Tuple[List[str], Dict[str, Any]]] = {}
-            sibling_fronts = [cls._clean_text(c.front) for c in cards_to_inspect if cls._clean_text(c.front)]
+            sibling_fronts = [
+                cls._clean_text(c.front)
+                for c in cards_to_inspect
+                if cls._clean_text(c.front)
+            ]
 
             for fc in cards_to_inspect:
                 cid = str(fc.id)
@@ -472,12 +488,18 @@ class HermesAutonomousCEFRReviewer:
                     summary["flashcards_skipped_manual"] += 1
                     continue
 
-                llm_item = (llm_fixes or {}).get(cid) if isinstance(llm_fixes, dict) else None
+                llm_item = (
+                    (llm_fixes or {}).get(cid) if isinstance(llm_fixes, dict) else None
+                )
                 dirty_fields: List[str] = []
 
                 if llm_item:
                     new_front = cls._clean_text(llm_item.get("front") or "")
-                    if new_front and len(new_front) >= 2 and not _PLACEHOLDER_RE.match(new_front):
+                    if (
+                        new_front
+                        and len(new_front) >= 2
+                        and not _PLACEHOLDER_RE.match(new_front)
+                    ):
                         if new_front != fc.front:
                             fc.front = new_front
                             dirty_fields.append("front")
@@ -551,18 +573,21 @@ class HermesAutonomousCEFRReviewer:
                     f"Queued Google Colab GPU photos for {len(capped)} CEFR flashcard(s)."
                 )
             except Exception as colab_err:
-                logger.warning(f"[Hermes Auto-Review] Could not queue Colab images: {colab_err}")
+                logger.warning(
+                    f"[Hermes Auto-Review] Could not queue Colab images: {colab_err}"
+                )
 
-        # ------------------------------------------------------------------
-        # 2. Audit draft CEFR Simulations
-        # ------------------------------------------------------------------
         draft_sims = list(
-            CEFRSimulation.objects.filter(is_published=False).order_by("-created_at")[:max_simulations]
+            CEFRSimulation.objects.filter(is_published=False).order_by("-created_at")[
+                :max_simulations
+            ]
         )
         for sim in draft_sims:
             sid = str(sim.id)
             roles = sim.roles if isinstance(sim.roles, dict) else {}
-            if roles.get("_manual_edit") or ManualEditTracker.is_manually_edited("cefr_simulation", sid):
+            if roles.get("_manual_edit") or ManualEditTracker.is_manually_edited(
+                "cefr_simulation", sid
+            ):
                 summary["simulations_skipped_manual"] += 1
                 continue
 
@@ -576,16 +601,26 @@ class HermesAutonomousCEFRReviewer:
             improved = cls._llm_improve_simulation(sim, issues)
             dirty: List[str] = []
             if improved:
-                if improved.get("topic") and str(improved["topic"]).strip() != sim.topic:
+                if (
+                    improved.get("topic")
+                    and str(improved["topic"]).strip() != sim.topic
+                ):
                     sim.topic = str(improved["topic"]).strip()[:255]
                     dirty.append("topic")
-                if improved.get("scenario") and str(improved["scenario"]).strip() != sim.scenario:
+                if (
+                    improved.get("scenario")
+                    and str(improved["scenario"]).strip() != sim.scenario
+                ):
                     sim.scenario = str(improved["scenario"]).strip()
                     dirty.append("scenario")
                 if improved.get("goal") and str(improved["goal"]).strip() != sim.goal:
                     sim.goal = str(improved["goal"]).strip()
                     dirty.append("goal")
-                if isinstance(improved.get("roles"), dict) and improved["roles"].get("student") and improved["roles"].get("ai"):
+                if (
+                    isinstance(improved.get("roles"), dict)
+                    and improved["roles"].get("student")
+                    and improved["roles"].get("ai")
+                ):
                     sim.roles = {
                         "student": str(improved["roles"]["student"]).strip(),
                         "ai": str(improved["roles"]["ai"]).strip(),
@@ -598,7 +633,10 @@ class HermesAutonomousCEFRReviewer:
                         "ai": roles.get("ai") or "Teacher Tatiana",
                     }
                     dirty.append("roles")
-                if "weak_or_non_english_goal" in issues and not (sim.goal or "").strip():
+                if (
+                    "weak_or_non_english_goal" in issues
+                    and not (sim.goal or "").strip()
+                ):
                     sim.goal = f"Practice natural English communication about {sim.topic} at CEFR level {sim.level}."
                     dirty.append("goal")
 
@@ -638,17 +676,25 @@ class HermesAutonomousCEFRReviewer:
 
                 body_parts = []
                 if summary["flashcards_fixed"]:
-                    body_parts.append(f"{summary['flashcards_fixed']} flashcard(s) melhorado(s)")
+                    body_parts.append(
+                        f"{summary['flashcards_fixed']} flashcard(s) melhorado(s)"
+                    )
                 if summary["flashcard_images_queued"]:
-                    body_parts.append(f"{summary['flashcard_images_queued']} imagem(ns) enviada(s) para geração")
+                    body_parts.append(
+                        f"{summary['flashcard_images_queued']} imagem(ns) enviada(s) para geração"
+                    )
                 if summary["simulations_fixed"]:
-                    body_parts.append(f"{summary['simulations_fixed']} simulação(ões) ajustada(s)")
+                    body_parts.append(
+                        f"{summary['simulations_fixed']} simulação(ões) ajustada(s)"
+                    )
                 notif_body = (
                     "Taty's Agent revisou CEFR Materials automaticamente: "
                     + ", ".join(body_parts)
                     + ". Edições manuais foram preservadas — abra CEFR Materials para verificar."
                 )
-                for staff in User.objects.filter(role__in=["professor", "teacher", "programador", "admin"]).only("username")[:10]:
+                for staff in User.objects.filter(
+                    role__in=["professor", "teacher", "programador", "admin"]
+                ).only("username")[:10]:
                     notif = Notification.objects.create(
                         username=staff.username,
                         category="agent",
@@ -668,7 +714,9 @@ class HermesAutonomousCEFRReviewer:
                         },
                     )
             except Exception as notif_exc:
-                logger.debug(f"[Hermes Auto-Review] Staff notification skipped: {notif_exc}")
+                logger.debug(
+                    f"[Hermes Auto-Review] Staff notification skipped: {notif_exc}"
+                )
 
         logger.info(
             "[Hermes Auto-Review] Completed (%s): fc_checked=%d fc_fixed=%d fc_manual_skipped=%d "
@@ -693,7 +741,9 @@ class HermesAutonomousCEFRReviewer:
 
             User = get_user_model()
             staff_users = list(
-                User.objects.filter(role__in=["professor", "teacher", "programador", "admin"]).only("profile")[:10]
+                User.objects.filter(
+                    role__in=["professor", "teacher", "programador", "admin"]
+                ).only("profile")[:10]
             )
             if not staff_users:
                 return True
@@ -702,7 +752,7 @@ class HermesAutonomousCEFRReviewer:
                 prof = st.profile if isinstance(st.profile, dict) else {}
                 store = prof.get(StaffIntegrationsService.PROFILE_KEY)
                 if isinstance(store, dict):
-                    ta = ((store.get("hermes") or {}).get("trail_agent") or {})
+                    ta = (store.get("hermes") or {}).get("trail_agent") or {}
                     if isinstance(ta, dict) and "proactive_cefr_review_enabled" in ta:
                         flags.append(bool(ta["proactive_cefr_review_enabled"]))
             return any(flags) if flags else True

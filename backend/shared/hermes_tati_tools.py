@@ -3,7 +3,7 @@ import os
 import re
 import threading
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +91,7 @@ def _is_owned_media_url(url: str) -> bool:
     u = (url or "").strip().lower()
     if not u:
         return False
-    return (
-        "/media/flashcard_images/" in u
-        or "res.cloudinary.com/" in u
-    )
+    return "/media/flashcard_images/" in u or "res.cloudinary.com/" in u
 
 
 def _normalize_flashcard_items(
@@ -122,7 +119,9 @@ def _normalize_flashcard_items(
     for item in raw_cards[:20]:
         if not isinstance(item, dict):
             continue
-        front = _clean_flashcard_text(item.get("front") or item.get("term") or item.get("word") or "")
+        front = _clean_flashcard_text(
+            item.get("front") or item.get("term") or item.get("word") or ""
+        )
         if not front or front.lower() in seen_fronts:
             continue
         seen_fronts.add(front.lower())
@@ -131,12 +130,16 @@ def _normalize_flashcard_items(
             item.get("explanation") or item.get("back") or item.get("definition") or ""
         )
 
-        raw_distractors = item.get("distractors") if isinstance(item.get("distractors"), list) else []
-        raw_options = item.get("options") if isinstance(item.get("options"), list) else []
+        raw_distractors = (
+            item.get("distractors") if isinstance(item.get("distractors"), list) else []
+        )
+        raw_options = (
+            item.get("options") if isinstance(item.get("options"), list) else []
+        )
 
         distractors: List[str] = []
         seen_d: set[str] = {front.lower()}
-        for cand in (raw_distractors + raw_options):
+        for cand in raw_distractors + raw_options:
             clean_c = _clean_flashcard_text(cand)
             if not clean_c or clean_c.lower() in seen_d:
                 continue
@@ -150,9 +153,15 @@ def _normalize_flashcard_items(
             # Never keep random Unsplash/external placeholder URLs — Colab GPU generates clean WebPs
             img_url = raw_img_url if _is_owned_media_url(raw_img_url) else ""
         else:
-            img_url = raw_img_url if raw_img_url.startswith(("http://", "https://", "/media/")) else ""
+            img_url = (
+                raw_img_url
+                if raw_img_url.startswith(("http://", "https://", "/media/"))
+                else ""
+            )
 
-        image_prompt = _clean_flashcard_text(item.get("image_prompt") or item.get("visual_prompt") or "")
+        image_prompt = _clean_flashcard_text(
+            item.get("image_prompt") or item.get("visual_prompt") or ""
+        )
         # Se não vier prompt visual concreto, deixamos vazio para o rewriter semântico de `colab_images.py`
         # traduzir regras de gramática / frases abstratas em cenas fotográficas literais sem texto!
 
@@ -172,7 +181,9 @@ def _normalize_flashcard_items(
     all_fronts = [c["front"] for c in normalized]
     for card in normalized:
         if len(card["distractors"]) < 3:
-            existing_lower = {card["front"].lower()} | {d.lower() for d in card["distractors"]}
+            existing_lower = {card["front"].lower()} | {
+                d.lower() for d in card["distractors"]
+            }
             for cand in all_fronts:
                 if len(card["distractors"]) >= 3:
                     break
@@ -184,7 +195,9 @@ def _normalize_flashcard_items(
     return normalized
 
 
-def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = False) -> Dict[str, Any]:
+def _dispatch_module_colab_images_background(
+    module_id: str, overwrite: bool = False
+) -> Dict[str, Any]:
     """
     Queues background Google Colab GPU image generation for a Module deck.
     Persists immediate `queued` status in Redis + emits WebSocket so FlashcardsSection displays
@@ -197,7 +210,12 @@ def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = F
         set_module_colab_img_status,
     )
 
-    use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+    use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
     colab_enabled = ColabRunner.is_enabled()
 
     if not colab_enabled and not ColabRunner.is_available():
@@ -212,7 +230,11 @@ def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = F
 
     set_module_colab_img_status(
         str(module_id),
-        {"status": "queued", "overwrite": bool(overwrite), "started_at": int(_time.time())},
+        {
+            "status": "queued",
+            "overwrite": bool(overwrite),
+            "started_at": int(_time.time()),
+        },
         timeout=1800,
     )
     try:
@@ -228,7 +250,9 @@ def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = F
 
     if use_celery:
         try:
-            task = generate_module_flashcard_images_colab_task.delay(str(module_id), overwrite=bool(overwrite))
+            task = generate_module_flashcard_images_colab_task.delay(
+                str(module_id), overwrite=bool(overwrite)
+            )
             return {
                 "status": "queued",
                 "queued": True,
@@ -236,15 +260,23 @@ def _dispatch_module_colab_images_background(module_id: str, overwrite: bool = F
                 "message": "Google Colab GPU background image generation queued automatically. Photos will appear live when ready.",
             }
         except Exception as exc:
-            logger.warning(f"[Hermes] Celery dispatch for Colab module images failed ({exc}); using thread fallback.")
+            logger.warning(
+                f"[Hermes] Celery dispatch for Colab module images failed ({exc}); using thread fallback."
+            )
 
     def _run_bg():
         try:
-            generate_module_flashcard_images_colab_task(str(module_id), overwrite=bool(overwrite))
+            generate_module_flashcard_images_colab_task(
+                str(module_id), overwrite=bool(overwrite)
+            )
         except Exception as exc:
-            logger.warning(f"[Hermes] Background Colab module images thread failed: {exc}")
+            logger.warning(
+                f"[Hermes] Background Colab module images thread failed: {exc}"
+            )
 
-    t = threading.Thread(target=_run_bg, name=f"colab-mod-{str(module_id)[:8]}", daemon=True)
+    t = threading.Thread(
+        target=_run_bg, name=f"colab-mod-{str(module_id)[:8]}", daemon=True
+    )
     t.start()
     return {
         "status": "queued",
@@ -309,43 +341,90 @@ class HermesTatiToolExecutor:
             return cls._manage_whatsapp_schedule(user, action_obj)
 
         if act in ("tati_read_uploaded_file", "read_uploaded_file"):
-            from apps.notifications.services.pdf_document_builder import read_uploaded_file_text
+            from apps.notifications.services.pdf_document_builder import (
+                read_uploaded_file_text,
+            )
 
             res = read_uploaded_file_text(str(action_obj.get("file_path") or ""))
             return {**res, "action": "tati_read_uploaded_file", "needs_followup": True}
 
-        if act in ("tati_generate_pdf_document", "generate_pdf_document", "create_pdf_document"):
-            from apps.notifications.services.pdf_document_builder import generate_pdf_document
+        if act in (
+            "tati_generate_pdf_document",
+            "generate_pdf_document",
+            "create_pdf_document",
+        ):
+            from apps.notifications.services.pdf_document_builder import (
+                generate_pdf_document,
+            )
 
             res = generate_pdf_document(
-                title=str(action_obj.get("title") or "Activities – Taty's English Class"),
+                title=str(
+                    action_obj.get("title") or "Activities – Taty's English Class"
+                ),
                 filename=str(action_obj.get("filename") or "Activities_Complete.pdf"),
-                sections=action_obj.get("sections") if isinstance(action_obj.get("sections"), list) else None,
-                markdown_content=str(action_obj.get("markdown_content") or action_obj.get("content") or ""),
+                sections=(
+                    action_obj.get("sections")
+                    if isinstance(action_obj.get("sections"), list)
+                    else None
+                ),
+                markdown_content=str(
+                    action_obj.get("markdown_content")
+                    or action_obj.get("content")
+                    or ""
+                ),
             )
-            return {**res, "action": "tati_generate_pdf_document", "needs_followup": True}
+            return {
+                **res,
+                "action": "tati_generate_pdf_document",
+                "needs_followup": True,
+            }
 
-        if act in ("tati_export_activities_catalog_pdf", "export_activities_catalog_pdf"):
-            from apps.notifications.services.pdf_document_builder import build_activities_catalog_pdf_and_text
+        if act in (
+            "tati_export_activities_catalog_pdf",
+            "export_activities_catalog_pdf",
+        ):
+            from apps.notifications.services.pdf_document_builder import (
+                build_activities_catalog_pdf_and_text,
+            )
 
-            cats = action_obj.get("categories") if isinstance(action_obj.get("categories"), list) else None
-            lvls = action_obj.get("levels") if isinstance(action_obj.get("levels"), list) else None
+            cats = (
+                action_obj.get("categories")
+                if isinstance(action_obj.get("categories"), list)
+                else None
+            )
+            lvls = (
+                action_obj.get("levels")
+                if isinstance(action_obj.get("levels"), list)
+                else None
+            )
             res = build_activities_catalog_pdf_and_text(
                 categories=cats,
                 levels=lvls,
                 title=str(action_obj.get("title") or "All Activities – Test English"),
-                filename=str(action_obj.get("filename") or "All_Activities_Test_English.pdf"),
+                filename=str(
+                    action_obj.get("filename") or "All_Activities_Test_English.pdf"
+                ),
             )
             if not res.get("ok"):
                 return {**res, "action": "tati_export_activities_catalog_pdf"}
 
             if bool(action_obj.get("send_whatsapp", False)) or any(
-                action_obj.get(k) for k in ("phone", "number", "group_name", "group", "student_username", "student")
+                action_obj.get(k)
+                for k in (
+                    "phone",
+                    "number",
+                    "group_name",
+                    "group",
+                    "student_username",
+                    "student",
+                )
             ):
                 wa_payload = dict(action_obj)
                 wa_payload["message"] = res.get("whatsapp_text") or ""
                 wa_payload["file_path"] = res.get("file_path") or ""
-                wa_payload["file_name"] = res.get("file_name") or "All_Activities_Test_English.pdf"
+                wa_payload["file_name"] = (
+                    res.get("file_name") or "All_Activities_Test_English.pdf"
+                )
                 wa_res = cls._send_whatsapp_message(user, wa_payload)
                 return {
                     **wa_res,
@@ -356,7 +435,10 @@ class HermesTatiToolExecutor:
                         f"Catálogo completo gerado ({res.get('total_items')} atividades em {res.get('levels_count')} níveis) "
                         f"e enviado no WhatsApp com o PDF '{res.get('file_name')}'!"
                         if wa_res.get("ok")
-                        else str(wa_res.get("error") or "Erro ao enviar catálogo no WhatsApp.")
+                        else str(
+                            wa_res.get("error")
+                            or "Erro ao enviar catálogo no WhatsApp."
+                        )
                     ),
                 }
             return {
@@ -373,7 +455,12 @@ class HermesTatiToolExecutor:
                 "needs_followup": True,
             }
 
-        if act in ("tati_list_flashcard_decks", "list_flashcard_decks", "tati_list_decks", "list_decks"):
+        if act in (
+            "tati_list_flashcard_decks",
+            "list_flashcard_decks",
+            "tati_list_decks",
+            "list_decks",
+        ):
             return cls._list_flashcard_decks(action_obj)
 
         if act in (
@@ -385,7 +472,11 @@ class HermesTatiToolExecutor:
         ):
             return cls._get_flashcard_deck(action_obj)
 
-        if act in ("tati_create_flashcard_deck", "create_flashcard_deck", "create_flashcards"):
+        if act in (
+            "tati_create_flashcard_deck",
+            "create_flashcard_deck",
+            "create_flashcards",
+        ):
             return cls._create_flashcard_deck(action_obj)
 
         if act in (
@@ -416,6 +507,21 @@ class HermesTatiToolExecutor:
 
         if act in ("tati_get_catalog", "get_catalog", "tati_list_materials"):
             return cls._get_catalog(action_obj)
+
+        if act in (
+            "tati_restore_student_trail",
+            "tati_undo_student_trail",
+            "restore_student_trail",
+        ):
+            return cls._restore_student_trail(user, action_obj)
+
+        if act in (
+            "tati_add_trail_activities",
+            "tati_append_trail_activities",
+            "add_trail_activities",
+            "append_trail_activities",
+        ):
+            return cls._add_trail_activities(user, action_obj)
 
         if act in (
             "tati_propose_learning_trail",
@@ -449,11 +555,17 @@ class HermesTatiToolExecutor:
 
         if act in ("notion_read_page", "read_page"):
             if not notion_token:
-                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+                return {
+                    "ok": False,
+                    "action": act,
+                    "error": "Notion API key is not configured for this account.",
+                }
             from shared.integrations_service import StaffIntegrationsService
             from shared.notion_client import NotionClient
 
-            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(
+                notion_cfg
+            )
             page_id = str(action_obj.get("page_id") or "").strip()
             if not page_id and action_obj.get("title"):
                 q = str(action_obj["title"]).strip().lower()
@@ -461,8 +573,12 @@ class HermesTatiToolExecutor:
                     if q in (it.get("title") or "").lower():
                         page_id = it.get("page_id", "")
                         break
-            if selected_ids and page_id and not NotionClient.is_page_in_allowed_scope(
-                notion_token, page_id, selected_ids, live_items=live_items
+            if (
+                selected_ids
+                and page_id
+                and not NotionClient.is_page_in_allowed_scope(
+                    notion_token, page_id, selected_ids, live_items=live_items
+                )
             ):
                 return {
                     "ok": False,
@@ -485,11 +601,17 @@ class HermesTatiToolExecutor:
 
         if act in ("notion_list_subpages", "list_subpages"):
             if not notion_token:
-                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+                return {
+                    "ok": False,
+                    "action": act,
+                    "error": "Notion API key is not configured for this account.",
+                }
             from shared.integrations_service import StaffIntegrationsService
             from shared.notion_client import NotionClient
 
-            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(
+                notion_cfg
+            )
             page_id = str(action_obj.get("page_id") or "").strip()
             if not page_id and action_obj.get("title"):
                 q = str(action_obj["title"]).strip().lower()
@@ -497,8 +619,12 @@ class HermesTatiToolExecutor:
                     if q in (it.get("title") or "").lower():
                         page_id = it.get("page_id", "")
                         break
-            if selected_ids and page_id and not NotionClient.is_page_in_allowed_scope(
-                notion_token, page_id, selected_ids, live_items=live_items
+            if (
+                selected_ids
+                and page_id
+                and not NotionClient.is_page_in_allowed_scope(
+                    notion_token, page_id, selected_ids, live_items=live_items
+                )
             ):
                 return {
                     "ok": False,
@@ -517,25 +643,43 @@ class HermesTatiToolExecutor:
 
         if act in ("notion_search", "search_pages"):
             if not notion_token:
-                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+                return {
+                    "ok": False,
+                    "action": act,
+                    "error": "Notion API key is not configured for this account.",
+                }
             from shared.integrations_service import StaffIntegrationsService
             from shared.notion_client import NotionClient
 
-            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(notion_cfg)
+            selected_ids = StaffIntegrationsService.get_selected_notion_page_ids(
+                notion_cfg
+            )
             q = str(action_obj.get("query") or "").strip()
-            found_all = NotionClient.list_all_accessible_items(token=notion_token, max_items=150, query=q or None)
+            found_all = NotionClient.list_all_accessible_items(
+                token=notion_token, max_items=150, query=q or None
+            )
             if selected_ids:
                 # Merge live_items so ancestor hierarchy resolves cleanly even on narrow search queries
-                merged_for_hierarchy = {NotionClient.normalize_id(it.get("page_id", "")): it for it in live_items if isinstance(it, dict)}
+                merged_for_hierarchy = {
+                    NotionClient.normalize_id(it.get("page_id", "")): it
+                    for it in live_items
+                    if isinstance(it, dict)
+                }
                 for it in found_all:
                     nid = NotionClient.normalize_id(it.get("page_id", ""))
                     if nid and nid not in merged_for_hierarchy:
                         merged_for_hierarchy[nid] = it
                 allowed_ids = {
                     NotionClient.normalize_id(it.get("page_id", ""))
-                    for it in NotionClient.filter_items_by_selected_roots(list(merged_for_hierarchy.values()), selected_ids)
+                    for it in NotionClient.filter_items_by_selected_roots(
+                        list(merged_for_hierarchy.values()), selected_ids
+                    )
                 }
-                found = [it for it in found_all if NotionClient.normalize_id(it.get("page_id", "")) in allowed_ids]
+                found = [
+                    it
+                    for it in found_all
+                    if NotionClient.normalize_id(it.get("page_id", "")) in allowed_ids
+                ]
             else:
                 found = found_all
             return {
@@ -561,7 +705,11 @@ class HermesTatiToolExecutor:
 
         if act in ("notion_create_page", "create_page"):
             if not notion_token:
-                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+                return {
+                    "ok": False,
+                    "action": act,
+                    "error": "Notion API key is not configured for this account.",
+                }
             from shared.notion_client import NotionClient
 
             parent_id = str(action_obj.get("parent_page_id") or "").strip()
@@ -569,18 +717,32 @@ class HermesTatiToolExecutor:
             if not parent_id:
                 parent_id = str(notion_cfg.get("default_parent_page_id") or "").strip()
             if not parent_id:
-                mapped = [p for p in (notion_cfg.get("pages") or []) if isinstance(p, dict) and p.get("page_id")]
+                mapped = [
+                    p
+                    for p in (notion_cfg.get("pages") or [])
+                    if isinstance(p, dict) and p.get("page_id")
+                ]
                 if mapped:
                     parent_id = str(mapped[0]["page_id"])
-                    parent_type = "database_id" if mapped[0].get("resource_type") == "database" else "page_id"
+                    parent_type = (
+                        "database_id"
+                        if mapped[0].get("resource_type") == "database"
+                        else "page_id"
+                    )
                 elif live_items:
                     parent_id = str(live_items[0]["page_id"])
-                    parent_type = "database_id" if live_items[0].get("resource_type") == "database" else "page_id"
+                    parent_type = (
+                        "database_id"
+                        if live_items[0].get("resource_type") == "database"
+                        else "page_id"
+                    )
             res = NotionClient.create_page(
                 token=notion_token,
                 parent_page_id=parent_id,
                 title=str(action_obj.get("title") or "Untitled from Hermes"),
-                markdown_content=str(action_obj.get("markdown") or action_obj.get("content") or ""),
+                markdown_content=str(
+                    action_obj.get("markdown") or action_obj.get("content") or ""
+                ),
                 parent_type=parent_type,
                 cache_key_user=getattr(user, "username", None),
             )
@@ -589,13 +751,19 @@ class HermesTatiToolExecutor:
 
         if act in ("notion_append_blocks", "append_blocks"):
             if not notion_token:
-                return {"ok": False, "action": act, "error": "Notion API key is not configured for this account."}
+                return {
+                    "ok": False,
+                    "action": act,
+                    "error": "Notion API key is not configured for this account.",
+                }
             from shared.notion_client import NotionClient
 
             res = NotionClient.append_blocks(
                 token=notion_token,
                 page_id=str(action_obj.get("page_id") or ""),
-                markdown_content=str(action_obj.get("markdown") or action_obj.get("content") or ""),
+                markdown_content=str(
+                    action_obj.get("markdown") or action_obj.get("content") or ""
+                ),
             )
             res["action"] = "notion_append_blocks"
             return res
@@ -644,7 +812,9 @@ class HermesTatiToolExecutor:
             res = TrailCoCreationService.co_create_trail(
                 user,
                 username=str(action_obj.get("username") or ""),
-                teacher_brief=str(action_obj.get("teacher_brief") or action_obj.get("brief") or ""),
+                teacher_brief=str(
+                    action_obj.get("teacher_brief") or action_obj.get("brief") or ""
+                ),
                 weeks=int(action_obj.get("weeks") or 4),
                 focus_topics=action_obj.get("focus_topics"),
                 use_drive_rag=bool(action_obj.get("use_drive_rag", True)),
@@ -660,7 +830,9 @@ class HermesTatiToolExecutor:
             res = PostClassWorkflowService.run_post_class(
                 user,
                 username=str(action_obj.get("username") or ""),
-                class_notes=str(action_obj.get("class_notes") or action_obj.get("notes") or ""),
+                class_notes=str(
+                    action_obj.get("class_notes") or action_obj.get("notes") or ""
+                ),
                 difficulties=action_obj.get("difficulties"),
                 vocabulary_points=action_obj.get("vocabulary_points"),
                 grammar_points=action_obj.get("grammar_points"),
@@ -670,20 +842,30 @@ class HermesTatiToolExecutor:
                 create_simulation=bool(action_obj.get("create_simulation", True)),
                 simulation_title=action_obj.get("simulation_title"),
                 simulation_prompt=action_obj.get("simulation_prompt"),
-                draft_student_message=bool(action_obj.get("draft_student_message", True)),
+                draft_student_message=bool(
+                    action_obj.get("draft_student_message", True)
+                ),
                 message_subject=action_obj.get("message_subject"),
                 message_body=action_obj.get("message_body"),
                 message_channels=action_obj.get("message_channels"),
-                update_notes_and_goals=bool(action_obj.get("update_notes_and_goals", True)),
+                update_notes_and_goals=bool(
+                    action_obj.get("update_notes_and_goals", True)
+                ),
                 next_step_suggestion=action_obj.get("next_step_suggestion"),
             )
             res["action"] = "tati_post_class_workflow"
             return res
 
-        if act in ("tati_generate_pre_class_briefing", "generate_pre_class_briefing", "pre_class_briefing"):
+        if act in (
+            "tati_generate_pre_class_briefing",
+            "generate_pre_class_briefing",
+            "pre_class_briefing",
+        ):
             from shared.agent_phase2_service import PreClassBriefingService
 
-            res = PreClassBriefingService.generate_briefing(user, str(action_obj.get("username") or ""))
+            res = PreClassBriefingService.generate_briefing(
+                user, str(action_obj.get("username") or "")
+            )
             res["action"] = "tati_generate_pre_class_briefing"
             return res
 
@@ -706,7 +888,11 @@ class HermesTatiToolExecutor:
                 title=str(action_obj.get("title") or "Item para revisão"),
                 summary=str(action_obj.get("summary") or ""),
                 student_username=str(action_obj.get("student_username") or ""),
-                payload=action_obj.get("payload") if isinstance(action_obj.get("payload"), dict) else {},
+                payload=(
+                    action_obj.get("payload")
+                    if isinstance(action_obj.get("payload"), dict)
+                    else {}
+                ),
                 dashboard_url=str(action_obj.get("dashboard_url") or ""),
                 created_by_source="agent_chat",
             )
@@ -736,11 +922,23 @@ class HermesTatiToolExecutor:
         """
         from apps.activities.models import Flashcard, Module
 
-        raw_id = str(payload.get("deck_id") or payload.get("id") or payload.get("module_id") or "").strip()
-        raw_title = str(payload.get("title") or payload.get("deck_title") or payload.get("name") or "").strip()
+        raw_id = str(
+            payload.get("deck_id")
+            or payload.get("id")
+            or payload.get("module_id")
+            or ""
+        ).strip()
+        raw_title = str(
+            payload.get("title")
+            or payload.get("deck_title")
+            or payload.get("name")
+            or ""
+        ).strip()
 
         def _slug(s: str) -> str:
-            return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())).strip("_")
+            return re.sub(
+                r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())
+            ).strip("_")
 
         # 1. Exact ID lookup (CEFR group)
         if raw_id.startswith("cefr_fc_"):
@@ -750,7 +948,10 @@ class HermesTatiToolExecutor:
                 lvl = parts[2].upper()
                 t_slug = _slug("_".join(parts[3:]))
                 matched = [
-                    c for c in Flashcard.objects.filter(level__iexact=lvl).order_by("created_at")
+                    c
+                    for c in Flashcard.objects.filter(level__iexact=lvl).order_by(
+                        "created_at"
+                    )
                     if _slug(c.topic or "General Vocabulary") == t_slug
                 ]
                 if matched:
@@ -788,11 +989,15 @@ class HermesTatiToolExecutor:
         if raw_title:
             m = (
                 Module.objects.filter(title__iexact=raw_title).first()
-                or Module.objects.filter(title__icontains=raw_title).order_by("-created_at").first()
+                or Module.objects.filter(title__icontains=raw_title)
+                .order_by("-created_at")
+                .first()
             )
             if not m:
                 # Word-overlap fallback (e.g. "RAG System Fundamentals" vs "RAG System Fundamentals: Technical English")
-                q_tokens = [w for w in re.findall(r"[a-zA-Z0-9]{3,}", raw_title.lower())]
+                q_tokens = [
+                    w for w in re.findall(r"[a-zA-Z0-9]{3,}", raw_title.lower())
+                ]
                 if q_tokens:
                     best_m = None
                     best_score = 0
@@ -818,16 +1023,23 @@ class HermesTatiToolExecutor:
                 )
 
             # Fallback: CEFR Flashcard topic match
-            clean_t = re.sub(r"^CEFR\s+[A-Z0-9]+:\s*", "", raw_title, flags=re.IGNORECASE).strip()
+            clean_t = re.sub(
+                r"^CEFR\s+[A-Z0-9]+:\s*", "", raw_title, flags=re.IGNORECASE
+            ).strip()
             fc_hit = (
                 Flashcard.objects.filter(topic__iexact=clean_t).first()
-                or Flashcard.objects.filter(topic__icontains=clean_t).order_by("-created_at").first()
+                or Flashcard.objects.filter(topic__icontains=clean_t)
+                .order_by("-created_at")
+                .first()
             )
             if fc_hit:
                 lvl = (fc_hit.level or "A1").upper()
                 t_slug = _slug(fc_hit.topic or "General Vocabulary")
                 matched = [
-                    c for c in Flashcard.objects.filter(level__iexact=lvl).order_by("created_at")
+                    c
+                    for c in Flashcard.objects.filter(level__iexact=lvl).order_by(
+                        "created_at"
+                    )
                     if _slug(c.topic or "General Vocabulary") == t_slug
                 ]
                 if matched:
@@ -851,18 +1063,32 @@ class HermesTatiToolExecutor:
         from apps.activities.models import Flashcard, Module
 
         level = str(payload.get("level") or "ALL").strip().upper()
-        search = str(payload.get("search") or payload.get("query") or "").strip().lower()
+        search = (
+            str(payload.get("search") or payload.get("query") or "").strip().lower()
+        )
         filter_level = level in ("A1", "A2", "B1", "B2", "C1", "C2")
 
         decks: List[Dict[str, Any]] = []
         for m in Module.objects.all().order_by("-created_at")[:60]:
             m_lvl = (m.level or "ALL").upper()
-            if filter_level and m_lvl != level and level not in [str(x).upper() for x in (m.levels or [])]:
+            if (
+                filter_level
+                and m_lvl != level
+                and level not in [str(x).upper() for x in (m.levels or [])]
+            ):
                 continue
-            if search and search not in (m.title or "").lower() and search not in (m.description or "").lower():
+            if (
+                search
+                and search not in (m.title or "").lower()
+                and search not in (m.description or "").lower()
+            ):
                 continue
             fcs = m.flashcards if isinstance(m.flashcards, list) else []
-            with_imgs = sum(1 for c in fcs if isinstance(c, dict) and str(c.get("image_url") or "").strip())
+            with_imgs = sum(
+                1
+                for c in fcs
+                if isinstance(c, dict) and str(c.get("image_url") or "").strip()
+            )
             decks.append(
                 {
                     "id": str(m.id),
@@ -877,7 +1103,9 @@ class HermesTatiToolExecutor:
 
         # Also list grouped CEFR Flashcard decks
         def _slug(s: str) -> str:
-            return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())).strip("_")
+            return re.sub(
+                r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", (s or "").lower())
+            ).strip("_")
 
         cefr_qs = Flashcard.objects.all().order_by("-created_at")
         if filter_level:
@@ -888,7 +1116,9 @@ class HermesTatiToolExecutor:
             if search and search not in topic.lower():
                 continue
             lvl = (c.level or "A1").upper()
-            key = f"cefr_fc_{lvl}_{_slug(topic)}{'_pub' if c.is_published else '_draft'}"
+            key = (
+                f"cefr_fc_{lvl}_{_slug(topic)}{'_pub' if c.is_published else '_draft'}"
+            )
             entry = grouped.setdefault(
                 key,
                 {
@@ -942,7 +1172,11 @@ class HermesTatiToolExecutor:
         else:
             for idx, c in enumerate(obj):
                 opts = c.options if isinstance(c.options, list) else []
-                distractors = [o for o in opts if str(o).strip().lower() != (c.front or "").strip().lower()][:3]
+                distractors = [
+                    o
+                    for o in opts
+                    if str(o).strip().lower() != (c.front or "").strip().lower()
+                ][:3]
                 cards_out.append(
                     {
                         "index": idx,
@@ -1000,11 +1234,19 @@ class HermesTatiToolExecutor:
         )
         is_published = payload.get("is_published")
 
-        raw_full_cards = payload.get("cards") if payload.get("cards") is not None else payload.get("flashcards")
+        raw_full_cards = (
+            payload.get("cards")
+            if payload.get("cards") is not None
+            else payload.get("flashcards")
+        )
         raw_card_updates = (
             payload.get("card_updates")
             if isinstance(payload.get("card_updates"), list)
-            else (payload.get("updates") if isinstance(payload.get("updates"), list) else None)
+            else (
+                payload.get("updates")
+                if isinstance(payload.get("updates"), list)
+                else None
+            )
         )
 
         prompt_changed = False
@@ -1013,12 +1255,18 @@ class HermesTatiToolExecutor:
         topic_for_norm = new_title or meta.get("title") or "Flashcards"
 
         if kind == "module":
-            existing_cards = [dict(c) for c in (obj.flashcards or []) if isinstance(c, dict)]
+            existing_cards = [
+                dict(c) for c in (obj.flashcards or []) if isinstance(c, dict)
+            ]
         else:
             existing_cards = []
             for c in obj:
                 opts = c.options if isinstance(c.options, list) else []
-                distractors = [o for o in opts if str(o).strip().lower() != (c.front or "").strip().lower()][:3]
+                distractors = [
+                    o
+                    for o in opts
+                    if str(o).strip().lower() != (c.front or "").strip().lower()
+                ][:3]
                 existing_cards.append(
                     {
                         "front": str(c.front or ""),
@@ -1034,7 +1282,10 @@ class HermesTatiToolExecutor:
         if isinstance(raw_full_cards, list) and len(raw_full_cards) > 0:
             # Preserve existing owned image_url per front when replacing full list (unless overwrite_images clears/rebuilds)
             old_img_by_front = {
-                str(c.get("front") or "").strip().lower(): str(c.get("image_url") or "").strip()
+                str(c.get("front") or "")
+                .strip()
+                .lower(): str(c.get("image_url") or "")
+                .strip()
                 for c in existing_cards
             }
             merged_raw = []
@@ -1042,7 +1293,9 @@ class HermesTatiToolExecutor:
                 if not isinstance(raw_c, dict):
                     continue
                 item = dict(raw_c)
-                f_key = _clean_flashcard_text(item.get("front") or item.get("term") or "").lower()
+                f_key = _clean_flashcard_text(
+                    item.get("front") or item.get("term") or ""
+                ).lower()
                 if not item.get("image_url") and f_key in old_img_by_front:
                     item["image_url"] = old_img_by_front[f_key]
                 merged_raw.append(item)
@@ -1052,11 +1305,14 @@ class HermesTatiToolExecutor:
                 use_colab_images=True,
             )
             cards_modified = len(final_cards)
-            prompt_changed = any(bool(str(c.get("image_prompt") or "").strip()) for c in final_cards)
+            prompt_changed = any(
+                bool(str(c.get("image_prompt") or "").strip()) for c in final_cards
+            )
         elif raw_card_updates:
             updated_list = [dict(c) for c in existing_cards]
             front_to_idx = {
-                str(c.get("front") or "").strip().lower(): i for i, c in enumerate(updated_list)
+                str(c.get("front") or "").strip().lower(): i
+                for i, c in enumerate(updated_list)
             }
             for patch_item in raw_card_updates:
                 if not isinstance(patch_item, dict):
@@ -1071,7 +1327,10 @@ class HermesTatiToolExecutor:
                         pass
                 if target_idx is None:
                     match_f = _clean_flashcard_text(
-                        patch_item.get("match_front") or patch_item.get("front") or patch_item.get("term") or ""
+                        patch_item.get("match_front")
+                        or patch_item.get("front")
+                        or patch_item.get("term")
+                        or ""
                     ).lower()
                     if match_f in front_to_idx:
                         target_idx = front_to_idx[match_f]
@@ -1079,27 +1338,45 @@ class HermesTatiToolExecutor:
                     continue
 
                 card = dict(updated_list[target_idx])
-                if patch_item.get("new_front") or (patch_item.get("front") and "index" in patch_item):
-                    nf = _clean_flashcard_text(patch_item.get("new_front") or patch_item.get("front"))
+                if patch_item.get("new_front") or (
+                    patch_item.get("front") and "index" in patch_item
+                ):
+                    nf = _clean_flashcard_text(
+                        patch_item.get("new_front") or patch_item.get("front")
+                    )
                     if nf:
                         card["front"] = nf
-                if patch_item.get("explanation") is not None or patch_item.get("back") is not None:
+                if (
+                    patch_item.get("explanation") is not None
+                    or patch_item.get("back") is not None
+                ):
                     ne = _clean_flashcard_text(
-                        patch_item.get("explanation") if patch_item.get("explanation") is not None else patch_item.get("back")
+                        patch_item.get("explanation")
+                        if patch_item.get("explanation") is not None
+                        else patch_item.get("back")
                     )
                     if ne:
                         card["explanation"] = ne
                         card["back"] = ne
-                if isinstance(patch_item.get("distractors"), list) and patch_item["distractors"]:
+                if (
+                    isinstance(patch_item.get("distractors"), list)
+                    and patch_item["distractors"]
+                ):
                     clean_d = [
                         _clean_flashcard_text(x)
                         for x in patch_item["distractors"]
-                        if _clean_flashcard_text(x) and _clean_flashcard_text(x).lower() != str(card.get("front") or "").lower()
+                        if _clean_flashcard_text(x)
+                        and _clean_flashcard_text(x).lower()
+                        != str(card.get("front") or "").lower()
                     ][:3]
                     if clean_d:
                         card["distractors"] = clean_d
                         card["options"] = [card["front"]] + clean_d
-                new_p = _clean_flashcard_text(patch_item.get("image_prompt") or patch_item.get("visual_prompt") or "")
+                new_p = _clean_flashcard_text(
+                    patch_item.get("image_prompt")
+                    or patch_item.get("visual_prompt")
+                    or ""
+                )
                 if new_p:
                     card["image_prompt"] = new_p
                     prompt_changed = True
@@ -1120,7 +1397,9 @@ class HermesTatiToolExecutor:
         if "target_students" in payload and payload.get("target_students") is not None:
             update_payload["target_students"] = payload.get("target_students")
         elif payload.get("student") or payload.get("username"):
-            update_payload["target_students"] = [str(payload.get("student") or payload.get("username"))]
+            update_payload["target_students"] = [
+                str(payload.get("student") or payload.get("username"))
+            ]
         if final_cards is not None:
             update_payload["flashcards"] = final_cards
             update_payload["cards"] = final_cards
@@ -1135,14 +1414,24 @@ class HermesTatiToolExecutor:
         saved = DashboardService.update_flashcard_deck(deck_id, update_payload)
 
         # Trigger automatic Colab GPU image regeneration if prompts changed or explicitly requested
-        explicit_regen = payload.get("regenerate_images", payload.get("generate_images"))
-        should_regen = bool(explicit_regen) if explicit_regen is not None else prompt_changed
+        explicit_regen = payload.get(
+            "regenerate_images", payload.get("generate_images")
+        )
+        should_regen = (
+            bool(explicit_regen) if explicit_regen is not None else prompt_changed
+        )
         overwrite_imgs = bool(payload.get("overwrite_images", True))
 
-        colab_info: Dict[str, Any] = {"status": "skipped", "queued": False, "message": ""}
+        colab_info: Dict[str, Any] = {
+            "status": "skipped",
+            "queued": False,
+            "message": "",
+        }
         if should_regen:
             if kind == "module":
-                colab_info = _dispatch_module_colab_images_background(deck_id, overwrite=overwrite_imgs)
+                colab_info = _dispatch_module_colab_images_background(
+                    deck_id, overwrite=overwrite_imgs
+                )
             else:
                 colab_info = cls._dispatch_cefr_deck_colab_images(
                     level=new_level or meta.get("level") or "A1",
@@ -1158,7 +1447,11 @@ class HermesTatiToolExecutor:
             "level": new_level or meta.get("level"),
             "card_count": saved.get("card_count", len(final_cards or existing_cards)),
             "cards_modified": cards_modified,
-            "is_published": bool(is_published) if is_published is not None else bool(meta.get("is_published", False)),
+            "is_published": (
+                bool(is_published)
+                if is_published is not None
+                else bool(meta.get("is_published", False))
+            ),
             "status_label": "Updated",
             "colab_images_status": colab_info.get("status"),
             "colab_images_queued": bool(colab_info.get("queued")),
@@ -1168,7 +1461,9 @@ class HermesTatiToolExecutor:
         }
 
     @classmethod
-    def _dispatch_cefr_deck_colab_images(cls, level: str, topic: str, overwrite: bool = True) -> Dict[str, Any]:
+    def _dispatch_cefr_deck_colab_images(
+        cls, level: str, topic: str, overwrite: bool = True
+    ) -> Dict[str, Any]:
         from apps.activities.models import Flashcard
         from apps.activities.tasks import generate_flashcard_images_colab_task
         from shared.colab_runner import ColabRunner
@@ -1181,14 +1476,27 @@ class HermesTatiToolExecutor:
             }
         card_ids = [
             str(cid)
-            for cid in Flashcard.objects.filter(level__iexact=level, topic__iexact=topic).values_list("id", flat=True)[:40]
+            for cid in Flashcard.objects.filter(
+                level__iexact=level, topic__iexact=topic
+            ).values_list("id", flat=True)[:40]
         ]
         if not card_ids:
-            return {"status": "skipped", "queued": False, "message": "No CEFR cards matched for regeneration."}
-        use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+            return {
+                "status": "skipped",
+                "queued": False,
+                "message": "No CEFR cards matched for regeneration.",
+            }
+        use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         if use_celery:
             try:
-                task = generate_flashcard_images_colab_task.delay(card_ids=card_ids, overwrite=bool(overwrite))
+                task = generate_flashcard_images_colab_task.delay(
+                    card_ids=card_ids, overwrite=bool(overwrite)
+                )
                 return {
                     "status": "queued",
                     "queued": True,
@@ -1196,11 +1504,15 @@ class HermesTatiToolExecutor:
                     "message": f"Google Colab GPU image regeneration queued for {len(card_ids)} CEFR card(s).",
                 }
             except Exception as exc:
-                logger.warning(f"[Hermes] Celery dispatch for CEFR images failed ({exc}); using thread fallback.")
+                logger.warning(
+                    f"[Hermes] Celery dispatch for CEFR images failed ({exc}); using thread fallback."
+                )
 
         def _run_bg():
             try:
-                generate_flashcard_images_colab_task(card_ids=card_ids, overwrite=bool(overwrite))
+                generate_flashcard_images_colab_task(
+                    card_ids=card_ids, overwrite=bool(overwrite)
+                )
             except Exception as exc:
                 logger.warning(f"[Hermes] Background CEFR images thread failed: {exc}")
 
@@ -1220,9 +1532,13 @@ class HermesTatiToolExecutor:
                 "action": "tati_regenerate_deck_images",
                 "error": "Flashcard deck not found. Pass a valid 'deck_id' or exact 'title'.",
             }
-        overwrite = bool(payload.get("overwrite", payload.get("overwrite_images", True)))
+        overwrite = bool(
+            payload.get("overwrite", payload.get("overwrite_images", True))
+        )
         if kind == "module":
-            colab_info = _dispatch_module_colab_images_background(deck_id, overwrite=overwrite)
+            colab_info = _dispatch_module_colab_images_background(
+                deck_id, overwrite=overwrite
+            )
             card_count = len(obj.flashcards or [])
         else:
             colab_info = cls._dispatch_cefr_deck_colab_images(
@@ -1239,7 +1555,9 @@ class HermesTatiToolExecutor:
             "title": meta.get("title", ""),
             "level": meta.get("level", "ALL"),
             "card_count": card_count,
-            "status_label": "GPU Images Queued" if colab_info.get("queued") else "Colab Unavailable",
+            "status_label": (
+                "GPU Images Queued" if colab_info.get("queued") else "Colab Unavailable"
+            ),
             "colab_images_status": colab_info.get("status"),
             "colab_images_queued": bool(colab_info.get("queued")),
             "colab_images_message": colab_info.get("message", ""),
@@ -1251,7 +1569,9 @@ class HermesTatiToolExecutor:
     def _create_flashcard_deck(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
         from apps.dashboard.services import DashboardService
 
-        title = _clean_flashcard_text(payload.get("title") or "Vocabulary Flashcards")[:180]
+        title = _clean_flashcard_text(payload.get("title") or "Vocabulary Flashcards")[
+            :180
+        ]
         level, levels_list = _parse_cefr_levels(
             raw_levels=payload.get("levels"),
             raw_level=payload.get("level"),
@@ -1261,7 +1581,9 @@ class HermesTatiToolExecutor:
         # Default to draft (is_published=False) for teacher review unless explicitly published
         is_published = bool(payload.get("is_published", False))
         # Always generate didactic flashcard images via Google Colab GPU in background unless explicitly disabled
-        generate_images = bool(payload.get("generate_images", payload.get("with_images", True)))
+        generate_images = bool(
+            payload.get("generate_images", payload.get("with_images", True))
+        )
         raw_cards = payload.get("cards") or payload.get("flashcards") or []
         cards = _normalize_flashcard_items(
             raw_cards,
@@ -1293,7 +1615,11 @@ class HermesTatiToolExecutor:
             }
         )
         module_id = str(created.get("id") or "")
-        colab_info: Dict[str, Any] = {"status": "skipped", "queued": False, "message": ""}
+        colab_info: Dict[str, Any] = {
+            "status": "skipped",
+            "queued": False,
+            "message": "",
+        }
         if generate_images and module_id:
             colab_info = _dispatch_module_colab_images_background(module_id)
 
@@ -1320,7 +1646,9 @@ class HermesTatiToolExecutor:
     def _create_simulation(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
         from apps.dashboard.services import DashboardService
 
-        name = str(payload.get("name") or payload.get("title") or "English Roleplay Simulation").strip()[:180]
+        name = str(
+            payload.get("name") or payload.get("title") or "English Roleplay Simulation"
+        ).strip()[:180]
         level, levels = _parse_cefr_levels(
             raw_levels=payload.get("levels"),
             raw_level=payload.get("level") or payload.get("difficulty"),
@@ -1338,7 +1666,10 @@ class HermesTatiToolExecutor:
                 "description": str(payload.get("description") or "").strip()[:600],
                 "difficulty": level,
                 "levels": levels,
-                "system_prompt": str(payload.get("system_prompt") or f"You are roleplaying in English: {name}.").strip(),
+                "system_prompt": str(
+                    payload.get("system_prompt")
+                    or f"You are roleplaying in English: {name}."
+                ).strip(),
                 "initial_message": str(payload.get("initial_message") or "").strip(),
                 "emoji": str(payload.get("emoji") or "🎭").strip()[:8],
                 "is_published": is_published,
@@ -1444,7 +1775,13 @@ class HermesTatiToolExecutor:
         for the given CEFR level so Hermes can assemble realistic Learning Trails,
         Simulations, and Flashcard decks grounded in Tati_AI's actual content.
         """
-        from apps.activities.models import CEFRReference, Game, Module, NewsItem, ScrapedActivityContent
+        from apps.activities.models import (
+            CEFRReference,
+            Game,
+            Module,
+            NewsItem,
+            ScrapedActivityContent,
+        )
         from apps.chat.models import CEFRSimulation, SimulationScenario
 
         level = str(payload.get("level") or "ALL").strip().upper()
@@ -1518,11 +1855,12 @@ class HermesTatiToolExecutor:
             if filter_by_level:
                 sq = sq.filter(level__iexact=level)
             for cat in ("grammar", "vocabulary", "reading", "listening"):
-                items = list(sq.filter(category__iexact=cat).order_by("-scraped_at")[:5])
+                items = list(
+                    sq.filter(category__iexact=cat).order_by("-scraped_at")[:5]
+                )
                 if items:
                     scraped_by_cat[cat] = [
-                        {"title": it.title or it.slug, "url": it.url}
-                        for it in items
+                        {"title": it.title or it.slug, "url": it.url} for it in items
                     ]
         except Exception:
             pass
@@ -1531,7 +1869,13 @@ class HermesTatiToolExecutor:
         try:
             for g in Game.objects.all().order_by("-created_at")[:15]:
                 if _matches_level("ALL", g.levels):
-                    games.append({"title": g.title, "is_published": bool(g.is_published), "route": "/activities?tab=games"})
+                    games.append(
+                        {
+                            "title": g.title,
+                            "is_published": bool(g.is_published),
+                            "route": "/activities?tab=games",
+                        }
+                    )
                 if len(games) >= 5:
                     break
         except Exception:
@@ -1541,7 +1885,13 @@ class HermesTatiToolExecutor:
         try:
             for n in NewsItem.objects.all().order_by("-created_at")[:15]:
                 if _matches_level("ALL", n.levels):
-                    news.append({"title": n.title, "is_published": bool(n.is_published), "route": "/activities?tab=news"})
+                    news.append(
+                        {
+                            "title": n.title,
+                            "is_published": bool(n.is_published),
+                            "route": "/activities?tab=news",
+                        }
+                    )
                 if len(news) >= 5:
                     break
         except Exception:
@@ -1570,22 +1920,352 @@ class HermesTatiToolExecutor:
             "cefr_references": references,
         }
 
+    @staticmethod
+    def _normalize_trail_step(raw_st: Dict[str, Any], p_idx: int, s_idx: int) -> Dict[str, Any]:
+        st_title = str(
+            raw_st.get("title") or raw_st.get("name") or f"Activity {s_idx}"
+        ).strip()[:160]
+        st_desc = str(raw_st.get("description") or "").strip()[:400]
+        raw_route = str(
+            raw_st.get("route") or raw_st.get("url") or raw_st.get("link") or ""
+        ).strip()
+        raw_cat = str(
+            raw_st.get("category")
+            or raw_st.get("type")
+            or raw_st.get("activity_type")
+            or raw_st.get("skill")
+            or ""
+        ).strip().lower()
+        cat_aliases = {
+            "vocab": "vocabulary",
+            "listen": "listening",
+            "podcast": "listening",
+            "podcasts": "listening",
+            "read": "reading",
+            "flashcard": "flashcards",
+            "game": "games",
+            "wordwall": "games",
+            "simulation": "simulations",
+            "roleplay": "simulations",
+        }
+        cat = cat_aliases.get(raw_cat, raw_cat)
+        if cat not in _STEP_ROUTE_DEFAULTS:
+            probe = f"{st_title} {raw_route}".lower()
+            if "listening" in probe or "podcast" in probe:
+                cat = "listening"
+            elif "reading" in probe:
+                cat = "reading"
+            elif "flashcard" in probe:
+                cat = "flashcards"
+            elif "vocab" in probe:
+                cat = "vocabulary"
+            elif "game" in probe or "wordwall" in probe:
+                cat = "games"
+            elif "simul" in probe or "/voice" in probe:
+                cat = "simulations"
+            elif "pronun" in probe:
+                cat = "pronunciation"
+            elif "news" in probe:
+                cat = "news"
+            else:
+                cat = "grammar"
+        st_route = raw_route or _STEP_ROUTE_DEFAULTS.get(cat, "/activities?tab=grammar")
+        st_id = str(
+            raw_st.get("id") or f"step-{p_idx}-{s_idx}-{uuid.uuid4().hex[:5]}"
+        ).strip()
+        return {
+            "id": st_id,
+            "category": cat,
+            "title": st_title,
+            "description": st_desc,
+            "route": st_route,
+            "target_count": max(1, int(raw_st.get("target_count") or 1)),
+            "progress": 0,
+            "status": "pending",
+            "is_completed": False,
+            "completed_at": None,
+        }
+
+    @staticmethod
+    def _merge_steps_no_duplicates(
+        existing_steps: List[Dict[str, Any]], incoming_steps: List[Dict[str, Any]]
+    ) -> tuple[List[Dict[str, Any]], int]:
+        merged = list(existing_steps or [])
+        seen_keys = {
+            (
+                str(s.get("category") or "").strip().lower(),
+                str(s.get("title") or "").strip().lower(),
+            )
+            for s in merged
+            if isinstance(s, dict)
+        }
+        added = 0
+        for st in incoming_steps:
+            key = (
+                str(st.get("category") or "").strip().lower(),
+                str(st.get("title") or "").strip().lower(),
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            merged.append(st)
+            added += 1
+        return merged, added
+
+    @staticmethod
+    def _pick_target_phase_index(
+        existing_phases: List[Dict[str, Any]],
+        *,
+        phase_id: str = "",
+        phase_number: Optional[int] = None,
+    ) -> int:
+        if not existing_phases:
+            return -1
+        if phase_id:
+            for idx, ph in enumerate(existing_phases):
+                if str(ph.get("id") or "").strip() == phase_id:
+                    return idx
+        if phase_number is not None:
+            for idx, ph in enumerate(existing_phases):
+                if int(ph.get("number") or (idx + 1)) == int(phase_number):
+                    return idx
+        for idx, ph in enumerate(existing_phases):
+            if str(ph.get("status") or "").strip().lower() == "active":
+                return idx
+        return len(existing_phases) - 1
+
     @classmethod
-    def _propose_learning_trail(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _restore_student_trail(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        from apps.users.services.learning_trails import LearningTrailService
+
+        target_username = str(
+            payload.get("username") or payload.get("student_username") or ""
+        ).strip()
+        if not target_username:
+            return {
+                "ok": False,
+                "action": "tati_restore_student_trail",
+                "error": "Student 'username' is required.",
+            }
+        history = LearningTrailService.list_trail_history(target_username)
+        if bool(payload.get("list_only", False)):
+            return {
+                "ok": True,
+                "action": "tati_restore_student_trail",
+                "username": target_username,
+                "available_snapshots": history,
+                "count": len(history),
+            }
+        if not history:
+            return {
+                "ok": False,
+                "action": "tati_restore_student_trail",
+                "username": target_username,
+                "error": "No previous Learning Trail snapshot found for this student.",
+            }
+        try:
+            version_index = int(payload.get("version_index") or 0)
+            restored = LearningTrailService.restore_student_trail(
+                teacher_user=staff_user,
+                student_username=target_username,
+                version_index=version_index,
+            )
+            phases = restored.get("phases") or []
+            return {
+                "ok": True,
+                "action": "tati_restore_student_trail",
+                "username": target_username,
+                "restored_version_index": version_index,
+                "title": restored.get("title") or "",
+                "phase_count": len(phases),
+                "step_count": sum(len(p.get("steps") or []) for p in phases if isinstance(p, dict)),
+                "is_unlocked_for_student": bool(restored.get("is_unlocked_for_student", False)),
+                "dashboard_url": "/dashboard?tab=learning_trails",
+                "dashboard_label": "Open in Learning Trails",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "action": "tati_restore_student_trail",
+                "username": target_username,
+                "error": str(exc),
+            }
+
+    @classmethod
+    def _add_trail_activities(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         """
-        Creates/updates a structured English Learning Trail for a specific student OR
+        Appends one or more activities/steps to a student's EXISTING Learning Trail
+        (into the active/last phase by default), NEVER erasing existing phases or steps.
+        """
+        import copy
+        from django.contrib.auth import get_user_model
+        from apps.users.services.learning_trails import LearningTrailService
+
+        User = get_user_model()
+        target_username = str(
+            payload.get("username") or payload.get("student_username") or ""
+        ).strip()
+        if not target_username:
+            return {
+                "ok": False,
+                "action": "tati_add_trail_activities",
+                "error": "Student 'username' is required.",
+            }
+        student = User.objects.filter(username__iexact=target_username).first()
+        if not student:
+            return {
+                "ok": False,
+                "action": "tati_add_trail_activities",
+                "error": f"Student '{target_username}' not found.",
+            }
+
+        raw_steps = payload.get("steps") or payload.get("activities") or []
+        if not isinstance(raw_steps, list) or not raw_steps:
+            return {
+                "ok": False,
+                "action": "tati_add_trail_activities",
+                "error": "At least one step/activity is required in 'steps'.",
+            }
+
+        existing = copy.deepcopy(LearningTrailService.get_student_trail(student) or {})
+        existing_phases = (
+            list(existing.get("phases")) if isinstance(existing.get("phases"), list) else []
+        )
+        create_new_phase = bool(payload.get("create_new_phase", False))
+        phase_id = str(payload.get("phase_id") or "").strip()
+        phase_number_raw = payload.get("phase_number")
+        phase_number = int(phase_number_raw) if phase_number_raw not in (None, "") else None
+
+        target_idx = (
+            -1
+            if (create_new_phase or not existing_phases)
+            else cls._pick_target_phase_index(
+                existing_phases, phase_id=phase_id, phase_number=phase_number
+            )
+        )
+        effective_p_num = (
+            len(existing_phases) + 1
+            if target_idx < 0
+            else int(existing_phases[target_idx].get("number") or (target_idx + 1))
+        )
+        norm_steps = [
+            cls._normalize_trail_step(st, effective_p_num, s_idx)
+            for s_idx, st in enumerate(raw_steps[:12], start=1)
+            if isinstance(st, dict)
+        ]
+        if not norm_steps:
+            return {
+                "ok": False,
+                "action": "tati_add_trail_activities",
+                "error": "No valid activity dicts found inside 'steps'.",
+            }
+
+        if target_idx < 0:
+            new_p_num = len(existing_phases) + 1
+            new_phase_title = str(
+                payload.get("new_phase_title")
+                or payload.get("phase_title")
+                or f"Phase {new_p_num}: Extra Practice"
+            ).strip()[:150]
+            existing_phases.append(
+                {
+                    "id": f"phase-{new_p_num}-{uuid.uuid4().hex[:6]}",
+                    "number": new_p_num,
+                    "title": new_phase_title,
+                    "description": str(payload.get("phase_description") or "").strip()[:400],
+                    "duration_days": 14,
+                    "status": "active" if new_p_num == 1 else "locked",
+                    "steps": norm_steps,
+                    "boss_fight": {
+                        "id": f"boss-p{new_p_num}-{uuid.uuid4().hex[:4]}",
+                        "title": f"Phase {new_p_num} Exam",
+                        "description": "Custom evaluation based on this student's Learning Trail and level activities.",
+                        "min_score": 7.0,
+                        "exam_generated": False,
+                        "exam_id": None,
+                        "is_unlocked": False,
+                        "is_completed": False,
+                        "score": None,
+                        "completed_at": None,
+                        "teacher_feedback": None,
+                        "route": "/exams",
+                    },
+                }
+            )
+            added_count = len(norm_steps)
+            target_phase_title = new_phase_title
+        else:
+            target_ph = existing_phases[target_idx]
+            merged_steps, added_count = cls._merge_steps_no_duplicates(
+                target_ph.get("steps") or [], norm_steps
+            )
+            target_ph["steps"] = merged_steps
+            target_phase_title = str(target_ph.get("title") or f"Phase {target_idx + 1}")
+
+        for idx, ph in enumerate(existing_phases, start=1):
+            ph["number"] = idx
+
+        if "is_unlocked_for_student" in payload and payload.get("is_unlocked_for_student") is not None:
+            is_unlocked = bool(payload.get("is_unlocked_for_student"))
+        else:
+            is_unlocked = bool(existing.get("is_unlocked_for_student", False))
+
+        trail_payload = {
+            **existing,
+            "trail_id": existing.get("trail_id") or f"trail-{student.username}-{uuid.uuid4().hex[:6]}",
+            "username": student.username,
+            "level": (student.level or existing.get("level") or "A1").upper(),
+            "title": existing.get("title") or f"{(student.level or 'A1').upper()} English Learning Trail",
+            "is_teacher_custom": True,
+            "is_unlocked_for_student": is_unlocked,
+            "phases": existing_phases,
+        }
+        LearningTrailService.save_student_trail(
+            teacher_user=staff_user,
+            student_username=student.username,
+            trail_data=trail_payload,
+            preserve_student_progress=True,
+        )
+        total_steps = sum(len(ph.get("steps") or []) for ph in existing_phases)
+        return {
+            "ok": True,
+            "action": "tati_add_trail_activities",
+            "username": student.username,
+            "target_phase": target_phase_title,
+            "added_steps_count": added_count,
+            "phase_count": len(existing_phases),
+            "total_steps": total_steps,
+            "is_unlocked_for_student": is_unlocked,
+            "dashboard_url": "/dashboard?tab=learning_trails",
+            "dashboard_label": "Open in Learning Trails",
+        }
+
+    @classmethod
+    def _propose_learning_trail(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Creates or safely merges/updates a structured English Learning Trail for a specific student OR
         for all students of a target CEFR level (e.g., A1, A2, B1, B2, C1).
         Safety guarantees:
+          - By default (`mode="merge"`), NEVER wipes existing phases/steps of a student's trail!
+            Only overwrites all phases when explicitly called with `mode="replace"`.
           - Preserves existing student progress (preserve_student_progress=True)
           - Never alters any student's CEFR level
-          - Saves locked/draft (is_unlocked_for_student=False) by default for teacher review
+          - Preserves existing unlock state on merge unless `is_unlocked_for_student` is explicitly passed
         """
         from django.contrib.auth import get_user_model
         from apps.users.services.learning_trails import LearningTrailService
 
         User = get_user_model()
 
-        target_username = str(payload.get("username") or payload.get("student_username") or "").strip()
+        target_username = str(
+            payload.get("username") or payload.get("student_username") or ""
+        ).strip()
         target_level = ""
         target_levels: List[str] = []
         if payload.get("levels") is not None or payload.get("level") is not None:
@@ -1596,7 +2276,12 @@ class HermesTatiToolExecutor:
             )
             target_level = ", ".join(t_list)
             target_levels = [lvl for lvl in t_list if lvl in _VALID_CEFR_ORDER]
-        raw_phases = payload.get("phases") if isinstance(payload.get("phases"), list) else []
+        raw_phases = (
+            payload.get("phases") if isinstance(payload.get("phases"), list) else []
+        )
+        mode = str(payload.get("mode") or "merge").strip().lower()
+        if mode not in ("merge", "append", "append_steps", "append_phase", "replace"):
+            mode = "merge"
 
         if not raw_phases:
             return {
@@ -1622,7 +2307,9 @@ class HermesTatiToolExecutor:
             lvl_q = Q()
             for lvl in target_levels:
                 lvl_q |= Q(level__iexact=lvl)
-            students = list(User.objects.filter(role="student").filter(lvl_q).order_by("name")[:100])
+            students = list(
+                User.objects.filter(role="student").filter(lvl_q).order_by("name")[:100]
+            )
             if not students:
                 return {
                     "ok": False,
@@ -1636,9 +2323,14 @@ class HermesTatiToolExecutor:
                 "error": "Provide either a student 'username' or valid CEFR 'level'/'levels' (A1, A2, B1, B2, C1, C2).",
             }
 
-        trail_title = str(payload.get("title") or f"{target_level} English Learning Trail").strip()[:180]
-        teacher_notes = str(payload.get("teacher_notes") or payload.get("description") or "").strip()[:1000]
-        # Default LOCKED (draft) for Teacher Tatiana's review unless explicitly unlocked
+        explicit_title = str(payload.get("title") or "").strip()[:180]
+        trail_title = explicit_title or f"{target_level} English Learning Trail"
+        explicit_notes = payload.get("teacher_notes") if "teacher_notes" in payload else payload.get("description")
+        teacher_notes = str(explicit_notes or "").strip()[:1000]
+        has_explicit_unlock = (
+            "is_unlocked_for_student" in payload
+            and payload.get("is_unlocked_for_student") is not None
+        )
         is_unlocked = bool(payload.get("is_unlocked_for_student", False))
 
         normalized_phases: List[Dict[str, Any]] = []
@@ -1647,41 +2339,31 @@ class HermesTatiToolExecutor:
         for p_idx, raw_ph in enumerate(raw_phases[:8], start=1):
             if not isinstance(raw_ph, dict):
                 continue
-            ph_title = str(raw_ph.get("title") or f"Learning Module {p_idx}").strip()[:150]
+            ph_title = str(raw_ph.get("title") or f"Learning Module {p_idx}").strip()[
+                :150
+            ]
             ph_desc = str(raw_ph.get("description") or "").strip()[:400]
             duration_days = int(raw_ph.get("duration_days") or 14)
 
-            raw_steps = raw_ph.get("steps") if isinstance(raw_ph.get("steps"), list) else []
-            norm_steps: List[Dict[str, Any]] = []
-            for s_idx, raw_st in enumerate(raw_steps[:12], start=1):
-                if not isinstance(raw_st, dict):
-                    continue
-                cat = str(raw_st.get("category") or "grammar").strip().lower()
-                if cat not in _STEP_ROUTE_DEFAULTS:
-                    cat = "grammar"
-                st_title = str(raw_st.get("title") or f"Activity {s_idx}").strip()[:160]
-                st_desc = str(raw_st.get("description") or "").strip()[:400]
-                st_route = str(raw_st.get("route") or "").strip() or _STEP_ROUTE_DEFAULTS.get(cat, "/activities?tab=grammar")
-                st_id = str(raw_st.get("id") or f"step-{p_idx}-{s_idx}-{uuid.uuid4().hex[:5]}").strip()
-                norm_steps.append(
-                    {
-                        "id": st_id,
-                        "category": cat,
-                        "title": st_title,
-                        "description": st_desc,
-                        "route": st_route,
-                        "target_count": max(1, int(raw_st.get("target_count") or 1)),
-                        "progress": 0,
-                        "status": "pending",
-                        "is_completed": False,
-                        "completed_at": None,
-                    }
-                )
+            raw_steps = (
+                raw_ph.get("steps") if isinstance(raw_ph.get("steps"), list) else []
+            )
+            norm_steps: List[Dict[str, Any]] = [
+                cls._normalize_trail_step(raw_st, p_idx, s_idx)
+                for s_idx, raw_st in enumerate(raw_steps[:12], start=1)
+                if isinstance(raw_st, dict)
+            ]
             total_steps += len(norm_steps)
-            raw_boss = raw_ph.get("boss_fight") if isinstance(raw_ph.get("boss_fight"), dict) else {}
+            raw_boss = (
+                raw_ph.get("boss_fight")
+                if isinstance(raw_ph.get("boss_fight"), dict)
+                else {}
+            )
             normalized_phases.append(
                 {
-                    "id": str(raw_ph.get("id") or f"phase-{p_idx}-{uuid.uuid4().hex[:6]}").strip(),
+                    "id": str(
+                        raw_ph.get("id") or f"phase-{p_idx}-{uuid.uuid4().hex[:6]}"
+                    ).strip(),
                     "number": p_idx,
                     "title": ph_title,
                     "description": ph_desc,
@@ -1690,7 +2372,9 @@ class HermesTatiToolExecutor:
                     "steps": norm_steps,
                     "boss_fight": {
                         "id": f"boss-p{p_idx}-{uuid.uuid4().hex[:4]}",
-                        "title": str(raw_boss.get("title") or f"Phase {p_idx} Exam").strip()[:120],
+                        "title": str(
+                            raw_boss.get("title") or f"Phase {p_idx} Exam"
+                        ).strip()[:120],
                         "description": str(
                             raw_boss.get("description")
                             or "Custom evaluation based on this student's Learning Trail and level activities."
@@ -1716,18 +2400,121 @@ class HermesTatiToolExecutor:
             }
 
         updated_students: List[str] = []
+        final_phase_count = len(normalized_phases)
+        final_step_count = total_steps
+        final_unlocked = is_unlocked
+
         for student in students:
             import copy
 
+            existing = copy.deepcopy(LearningTrailService.get_student_trail(student) or {})
+            existing_phases = (
+                list(existing.get("phases"))
+                if isinstance(existing.get("phases"), list)
+                else []
+            )
+            has_existing_trail = bool(existing_phases)
+
+            if mode == "replace" or not has_existing_trail:
+                merged_phases = copy.deepcopy(normalized_phases)
+                eff_title = trail_title
+                eff_notes = teacher_notes
+                eff_unlocked = is_unlocked
+                eff_trail_id = (
+                    existing.get("trail_id")
+                    or f"trail-{student.username}-{uuid.uuid4().hex[:6]}"
+                )
+            else:
+                merged_phases = copy.deepcopy(existing_phases)
+                if mode == "append_steps":
+                    target_idx = cls._pick_target_phase_index(merged_phases)
+                    all_new_steps = [
+                        st
+                        for ph in normalized_phases
+                        for st in (ph.get("steps") or [])
+                    ]
+                    merged_phases[target_idx]["steps"], _ = cls._merge_steps_no_duplicates(
+                        merged_phases[target_idx].get("steps") or [], all_new_steps
+                    )
+                elif mode == "append_phase":
+                    for new_ph in copy.deepcopy(normalized_phases):
+                        new_ph["status"] = "locked" if merged_phases else "active"
+                        merged_phases.append(new_ph)
+                else:
+                    # Safe default ("merge" / "append"): preserve every existing phase & step.
+                    # Match by phase id/title when possible; otherwise append steps into active/last phase
+                    # when adding a small set of steps, or append new phases without wiping existing ones.
+                    existing_by_id = {
+                        str(ph.get("id") or "").strip(): idx
+                        for idx, ph in enumerate(merged_phases)
+                        if ph.get("id")
+                    }
+                    existing_by_title = {
+                        str(ph.get("title") or "").strip().lower(): idx
+                        for idx, ph in enumerate(merged_phases)
+                        if ph.get("title")
+                    }
+                    unmatched_phases: List[Dict[str, Any]] = []
+                    for new_ph in copy.deepcopy(normalized_phases):
+                        nid = str(new_ph.get("id") or "").strip()
+                        ntitle = str(new_ph.get("title") or "").strip().lower()
+                        match_idx = existing_by_id.get(nid)
+                        if match_idx is None:
+                            match_idx = existing_by_title.get(ntitle)
+                        if match_idx is not None:
+                            merged_phases[match_idx]["steps"], _ = cls._merge_steps_no_duplicates(
+                                merged_phases[match_idx].get("steps") or [],
+                                new_ph.get("steps") or [],
+                            )
+                        else:
+                            unmatched_phases.append(new_ph)
+
+                    if unmatched_phases:
+                        total_unmatched_steps = sum(
+                            len(p.get("steps") or []) for p in unmatched_phases
+                        )
+                        if len(unmatched_phases) == 1 and total_unmatched_steps <= 4:
+                            target_idx = cls._pick_target_phase_index(merged_phases)
+                            merged_phases[target_idx]["steps"], _ = (
+                                cls._merge_steps_no_duplicates(
+                                    merged_phases[target_idx].get("steps") or [],
+                                    unmatched_phases[0].get("steps") or [],
+                                )
+                            )
+                        else:
+                            for new_ph in unmatched_phases:
+                                new_ph["status"] = "locked" if merged_phases else "active"
+                                merged_phases.append(new_ph)
+
+                for idx, ph in enumerate(merged_phases, start=1):
+                    ph["number"] = idx
+
+                eff_title = explicit_title or existing.get("title") or trail_title
+                eff_notes = (
+                    teacher_notes
+                    if explicit_notes is not None
+                    else (existing.get("teacher_notes") or "")
+                )
+                eff_unlocked = (
+                    is_unlocked
+                    if has_explicit_unlock
+                    else bool(existing.get("is_unlocked_for_student", False))
+                )
+                eff_trail_id = (
+                    existing.get("trail_id")
+                    or f"trail-{student.username}-{uuid.uuid4().hex[:6]}"
+                )
+
             trail_payload = {
-                "trail_id": f"trail-{student.username}-{uuid.uuid4().hex[:6]}",
+                **existing,
+                "trail_id": eff_trail_id,
                 "username": student.username,
                 "level": (student.level or target_level or "A1").upper(),
-                "title": trail_title,
-                "teacher_notes": teacher_notes,
+                "title": eff_title,
+                "teacher_notes": eff_notes,
                 "is_teacher_custom": True,
-                "is_unlocked_for_student": is_unlocked,
-                "phases": copy.deepcopy(normalized_phases),
+                "is_unlocked_for_student": eff_unlocked,
+                "phases": merged_phases,
             }
             LearningTrailService.save_student_trail(
                 teacher_user=staff_user,
@@ -1736,18 +2523,22 @@ class HermesTatiToolExecutor:
                 preserve_student_progress=True,
             )
             updated_students.append(student.username)
+            final_phase_count = len(merged_phases)
+            final_step_count = sum(len(ph.get("steps") or []) for ph in merged_phases)
+            final_unlocked = eff_unlocked
 
         return {
             "ok": True,
             "action": "tati_propose_learning_trail",
+            "mode": mode,
             "title": trail_title,
             "level": target_level,
-            "phase_count": len(normalized_phases),
-            "step_count": total_steps,
+            "phase_count": final_phase_count,
+            "step_count": final_step_count,
             "updated_students": updated_students,
             "updated_count": len(updated_students),
-            "is_unlocked_for_student": is_unlocked,
-            "status_label": "Unlocked" if is_unlocked else "Draft (Locked for Review)",
+            "is_unlocked_for_student": final_unlocked,
+            "status_label": "Unlocked" if final_unlocked else "Draft (Locked for Review)",
             "dashboard_url": "/dashboard?tab=learning_trails",
             "dashboard_label": "Open in Learning Trails",
         }
@@ -1795,9 +2586,15 @@ class HermesTatiToolExecutor:
         username = str(payload.get("username") or "").strip()
         student = User.objects.filter(username__iexact=username).first()
         if not student:
-            return {"ok": False, "action": "tati_get_student_context", "error": f"Student '{username}' not found."}
+            return {
+                "ok": False,
+                "action": "tati_get_student_context",
+                "error": f"Student '{username}' not found.",
+            }
 
-        dossier = StudentMemoryService.build_student_memory_dossier(student, max_chars=1600)
+        dossier = StudentMemoryService.build_student_memory_dossier(
+            student, max_chars=1600
+        )
         return {
             "ok": True,
             "action": "tati_get_student_context",
@@ -1810,12 +2607,18 @@ class HermesTatiToolExecutor:
         }
 
     @classmethod
-    def _generate_student_exam(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _generate_student_exam(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from apps.activities.exams.admin_review import AdminExamReviewService
 
         username = str(payload.get("username") or "").strip()
         if not username:
-            return {"ok": False, "action": "tati_generate_student_exam", "error": "Student 'username' is required."}
+            return {
+                "ok": False,
+                "action": "tati_generate_student_exam",
+                "error": "Student 'username' is required.",
+            }
         try:
             res = AdminExamReviewService.generate_student_exam(
                 username=username,
@@ -1828,10 +2631,18 @@ class HermesTatiToolExecutor:
                 "status_label": "Pending Teacher Review",
                 "dashboard_url": f"/dashboard?tab=exams&student={username}",
                 "dashboard_label": "Review in Exams",
-                "details": str(res.get("message") or "Exam generated")[:200] if isinstance(res, dict) else "Exam generated",
+                "details": (
+                    str(res.get("message") or "Exam generated")[:200]
+                    if isinstance(res, dict)
+                    else "Exam generated"
+                ),
             }
         except Exception as e:
-            return {"ok": False, "action": "tati_generate_student_exam", "error": str(e)}
+            return {
+                "ok": False,
+                "action": "tati_generate_student_exam",
+                "error": str(e),
+            }
 
     @classmethod
     def _list_whatsapp_allowed_groups(cls, staff_user) -> Dict[str, Any]:
@@ -1841,7 +2652,9 @@ class HermesTatiToolExecutor:
         )
 
         scope = resolve_owner_scope(staff_user)
-        groups = [g for g in WhatsAppAgentService.list_groups(scope) if g.get("is_allowed")]
+        groups = [
+            g for g in WhatsAppAgentService.list_groups(scope) if g.get("is_allowed")
+        ]
         return {
             "ok": True,
             "action": "tati_list_whatsapp_allowed_groups",
@@ -1873,7 +2686,9 @@ class HermesTatiToolExecutor:
         }
 
     @classmethod
-    def _send_whatsapp_message(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _send_whatsapp_message(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from apps.notifications.services.whatsapp_agent_service import (
             WhatsAppAgentService,
             resolve_owner_scope,
@@ -1881,8 +2696,18 @@ class HermesTatiToolExecutor:
 
         scope = resolve_owner_scope(staff_user)
         raw_target_type = str(payload.get("target_type") or "").strip().lower()
-        raw_group = str(payload.get("group_name") or payload.get("group") or payload.get("group_jid") or "").strip()
-        raw_student = str(payload.get("student_username") or payload.get("student") or payload.get("username") or "").strip()
+        raw_group = str(
+            payload.get("group_name")
+            or payload.get("group")
+            or payload.get("group_jid")
+            or ""
+        ).strip()
+        raw_student = str(
+            payload.get("student_username")
+            or payload.get("student")
+            or payload.get("username")
+            or ""
+        ).strip()
         raw_phone = str(
             payload.get("phone")
             or payload.get("number")
@@ -1890,7 +2715,9 @@ class HermesTatiToolExecutor:
             or payload.get("whatsapp")
             or ""
         ).strip()
-        raw_to = str(payload.get("to") or payload.get("recipient") or payload.get("target") or "").strip()
+        raw_to = str(
+            payload.get("to") or payload.get("recipient") or payload.get("target") or ""
+        ).strip()
 
         target_type = raw_target_type
         if not target_type:
@@ -1910,9 +2737,18 @@ class HermesTatiToolExecutor:
 
         common_kwargs = {
             "owner_scope": scope,
-            "message": str(payload.get("message") or payload.get("text") or payload.get("caption") or ""),
-            "image_path": str(payload.get("file_path") or payload.get("image_path") or ""),
-            "image_base64": str(payload.get("file_base64") or payload.get("image_base64") or ""),
+            "message": str(
+                payload.get("message")
+                or payload.get("text")
+                or payload.get("caption")
+                or ""
+            ),
+            "image_path": str(
+                payload.get("file_path") or payload.get("image_path") or ""
+            ),
+            "image_base64": str(
+                payload.get("file_base64") or payload.get("image_base64") or ""
+            ),
             "file_name": str(payload.get("file_name") or payload.get("filename") or ""),
             "attach_activity_card": bool(payload.get("attach_activity_card", False)),
             "activity_type": str(payload.get("activity_type") or ""),
@@ -1923,14 +2759,22 @@ class HermesTatiToolExecutor:
             res = WhatsAppAgentService.send_to_group(
                 group_name_or_jid=raw_group,
                 template_slug=str(payload.get("template_slug") or ""),
-                variables=payload.get("variables") if isinstance(payload.get("variables"), dict) else None,
+                variables=(
+                    payload.get("variables")
+                    if isinstance(payload.get("variables"), dict)
+                    else None
+                ),
                 **common_kwargs,
             )
         elif target_type == "student":
             res = WhatsAppAgentService.send_to_student(
                 student_query=raw_student,
                 template_slug=str(payload.get("template_slug") or ""),
-                variables=payload.get("variables") if isinstance(payload.get("variables"), dict) else None,
+                variables=(
+                    payload.get("variables")
+                    if isinstance(payload.get("variables"), dict)
+                    else None
+                ),
                 **common_kwargs,
             )
         elif target_type == "phone":
@@ -1939,7 +2783,10 @@ class HermesTatiToolExecutor:
                 **common_kwargs,
             )
         else:
-            res = {"ok": False, "error": "Informe o destinatário (group_name, student_username ou phone)."}
+            res = {
+                "ok": False,
+                "error": "Informe o destinatário (group_name, student_username ou phone).",
+            }
 
         return {
             **res,
@@ -1949,7 +2796,9 @@ class HermesTatiToolExecutor:
         }
 
     @classmethod
-    def _manage_whatsapp_schedule(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _manage_whatsapp_schedule(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from apps.notifications.services.whatsapp_agent_service import (
             WhatsAppAgentService,
             resolve_owner_scope,

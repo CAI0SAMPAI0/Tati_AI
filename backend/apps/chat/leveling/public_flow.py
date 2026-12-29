@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from django.core.cache import cache
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.authentication.models import User, UserRole
 from apps.chat.services.audio import AudioService, strip_emojis
@@ -18,10 +18,30 @@ from .report_pdf import generate_pdf_report
 logger = logging.getLogger(__name__)
 
 DEFAULT_FALLBACK_QUESTIONS: List[Dict[str, Any]] = [
-    {"id": "A1_1", "level": "A1", "question": "What's your name and where are you from?", "target": "Basic introduction"},
-    {"id": "A2_1", "level": "A2", "question": "What did you do last weekend?", "target": "Past simple tense"},
-    {"id": "B1_1", "level": "B1", "question": "What's something you used to do but don't do anymore?", "target": "Used to habit"},
-    {"id": "B2_1", "level": "B2", "question": "Do you think people today are more impatient than before? Why?", "target": "Abstract opinion"},
+    {
+        "id": "A1_1",
+        "level": "A1",
+        "question": "What's your name and where are you from?",
+        "target": "Basic introduction",
+    },
+    {
+        "id": "A2_1",
+        "level": "A2",
+        "question": "What did you do last weekend?",
+        "target": "Past simple tense",
+    },
+    {
+        "id": "B1_1",
+        "level": "B1",
+        "question": "What's something you used to do but don't do anymore?",
+        "target": "Used to habit",
+    },
+    {
+        "id": "B2_1",
+        "level": "B2",
+        "question": "Do you think people today are more impatient than before? Why?",
+        "target": "Abstract opinion",
+    },
 ]
 
 
@@ -64,7 +84,9 @@ def start_public_leveling_session(
         selected_questions = list(DEFAULT_FALLBACK_QUESTIONS)
 
     total_q = len(selected_questions)
-    user_accent = accent if accent and str(accent).lower() not in ["default", ""] else "en-US"
+    user_accent = (
+        accent if accent and str(accent).lower() not in ["default", ""] else "en-US"
+    )
 
     session_data = {
         "session_id": session_id,
@@ -72,10 +94,22 @@ def start_public_leveling_session(
         "current_index": 0,
         "total_questions": total_q,
         "scores": {
-            "A1": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "A1")},
-            "A2": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "A2")},
-            "B1": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "B1")},
-            "B2": {"correct": 0, "total": sum(1 for q in selected_questions if q.get("level") == "B2")},
+            "A1": {
+                "correct": 0,
+                "total": sum(1 for q in selected_questions if q.get("level") == "A1"),
+            },
+            "A2": {
+                "correct": 0,
+                "total": sum(1 for q in selected_questions if q.get("level") == "A2"),
+            },
+            "B1": {
+                "correct": 0,
+                "total": sum(1 for q in selected_questions if q.get("level") == "B1"),
+            },
+            "B2": {
+                "correct": 0,
+                "total": sum(1 for q in selected_questions if q.get("level") == "B2"),
+            },
         },
         "answers": [],
         "completed": False,
@@ -133,10 +167,15 @@ def process_public_leveling_step(
     total_q = session.get("total_questions", len(questions))
 
     clean_input = user_text.strip().lower()
-    is_early_finish = (
-        clean_input in ["/finish", "/fim", "/encerrar", "/end", "/stop", "finish", "fim"]
-        or clean_input.startswith("/finish")
-    )
+    is_early_finish = clean_input in [
+        "/finish",
+        "/fim",
+        "/encerrar",
+        "/end",
+        "/stop",
+        "finish",
+        "fim",
+    ] or clean_input.startswith("/finish")
 
     if is_early_finish or curr_idx >= total_q:
         scores = session.get("scores", {})
@@ -342,7 +381,9 @@ def submit_public_leveling(
         if existing_user:
             account_exists = True
         else:
-            candidate_username = (username or student_email.split("@")[0]).strip().lower()
+            candidate_username = (
+                (username or student_email.split("@")[0]).strip().lower()
+            )
             candidate_username = re.sub(r"[^a-z0-9_]", "", candidate_username) or "lead"
             final_username = candidate_username
             counter = 1
@@ -364,13 +405,7 @@ def submit_public_leveling(
             )
             account_created = True
 
-            token_response = AuthService.build_token_response(user)
-            token_data = {
-                "access_token": token_response.access_token,
-                "token_type": token_response.token_type,
-                "refresh_token": token_response.refresh_token,
-                "user": token_response.user.dict() if hasattr(token_response.user, "dict") else {},
-            }
+            token_data = AuthService.build_token_response(user)
 
     pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")
 
@@ -387,7 +422,11 @@ def submit_public_leveling(
             + (
                 " Conta de acesso criada!"
                 if account_created
-                else (" Já existe uma conta com este e-mail — faça login para acessar." if account_exists else "")
+                else (
+                    " Já existe uma conta com este e-mail — faça login para acessar."
+                    if account_exists
+                    else ""
+                )
             )
         ),
     }

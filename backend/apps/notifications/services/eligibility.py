@@ -1,12 +1,3 @@
-"""Regras centralizadas de elegibilidade para notificações do sistema.
-
-Garante de forma uniforme em todos os canais (e-mail, push, WhatsApp e lembretes):
-1. Respeito a bloqueio global por usuário (`profile.notifications_disabled`).
-2. Corte automático após mais de 30 dias sem uso na plataforma (exceto e-mails
-   transacionais de autenticação, 2FA/OTP e redefinição de senha).
-3. Controle granular por categoria de notificação no e-mail e chave mestra.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -36,7 +27,9 @@ def normalize_email_notification_categories(
     raw: Any, default_enabled: bool = False
 ) -> dict[str, bool]:
     """Normaliza o dicionário de categorias de notificação por e-mail."""
-    normalized = {key: bool(default_enabled) for key in EMAIL_NOTIFICATION_CATEGORY_KEYS}
+    normalized = {
+        key: bool(default_enabled) for key in EMAIL_NOTIFICATION_CATEGORY_KEYS
+    }
     if not isinstance(raw, dict):
         return normalized
     for key in EMAIL_NOTIFICATION_CATEGORY_KEYS:
@@ -45,7 +38,9 @@ def normalize_email_notification_categories(
     return normalized
 
 
-def _parse_utc_datetime(value: Any, *, end_of_day_for_date_only: bool = False) -> Optional[datetime]:
+def _parse_utc_datetime(
+    value: Any, *, end_of_day_for_date_only: bool = False
+) -> Optional[datetime]:
     """Converte string ISO, datetime ou date em `datetime` timezone-aware em UTC."""
     if not value:
         return None
@@ -75,7 +70,9 @@ def _parse_utc_datetime(value: Any, *, end_of_day_for_date_only: bool = False) -
         return None
 
 
-def get_user_last_activity_dt(user: Any, *, include_presence: bool = True) -> Optional[datetime]:
+def get_user_last_activity_dt(
+    user: Any, *, include_presence: bool = True
+) -> Optional[datetime]:
     """Retorna o timestamp UTC mais recente de uso real do usuário."""
     if not user:
         return None

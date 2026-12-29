@@ -1,6 +1,5 @@
 from typing import Any, Dict, List
 
-
 FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
     "A1": [
         {
@@ -11,7 +10,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "He waters the flowers and trims the grass.",
                 "He prepares hot lunch for park visitors.",
                 "He sells fresh fruits and drinks orange juice.",
-                "He locks the park gates and cleans the office."
+                "He locks the park gates and cleans the office.",
             ],
             "correct_answer": "He waters the flowers and trims the grass.",
             "explanation": "The text states explicitly: 'Every morning at 8:00 AM, he waters the flowers and trims the grass.'",
@@ -24,7 +23,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Fresh bread, apples, and milk.",
                 "New clothes and magazines.",
                 "Flowers and paintings for her room.",
-                "Kitchen knives and coffee mugs."
+                "Kitchen knives and coffee mugs.",
             ],
             "correct_answer": "Fresh bread, apples, and milk.",
             "explanation": "The passage states: 'On Saturdays, she buys fresh bread, apples, and milk.'",
@@ -101,7 +100,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "With a picnic in the park.",
                 "By buying her a new bicycle.",
                 "By traveling abroad to a marathon.",
-                "With dinner at a luxury restaurant."
+                "With dinner at a luxury restaurant.",
             ],
             "correct_answer": "With a picnic in the park.",
             "explanation": "The text states: 'Elena completed her very first five-kilometer race in thirty-two minutes, and her family celebrated with a picnic in the park.'",
@@ -114,7 +113,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "They save money on train tickets and avoid traffic jams.",
                 "They are faster than airplanes and trains.",
                 "They can carry heavy cargo across long highways.",
-                "They do not require rechargeable batteries."
+                "They do not require rechargeable batteries.",
             ],
             "correct_answer": "They save money on train tickets and avoid traffic jams.",
             "explanation": "The text mentions commuters avoid traffic jams and save money on train tickets.",
@@ -163,7 +162,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "On the second floor",
                 "In the basement",
                 "In the west wing",
-                "Outside in the garden"
+                "Outside in the garden",
             ],
             "correct_answer": "On the second floor",
             "explanation": "The guide notes: 'The ancient Roman gallery is located on the second floor'.",
@@ -196,7 +195,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "They have lowered summer temperatures and provided habitats for pollinators.",
                 "They generate industrial wind power for the entire municipality.",
                 "They completely eliminated the need for public transport in the city center.",
-                "They replaced all traditional commercial grocery stores."
+                "They replaced all traditional commercial grocery stores.",
             ],
             "correct_answer": "They have lowered summer temperatures and provided habitats for pollinators.",
             "explanation": "The passage confirms: 'green belts have significantly lowered summer temperatures in surrounding neighborhoods while providing vital habitats for pollinating bees'.",
@@ -209,7 +208,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "To combine spontaneous collaborative office sessions with focused remote days.",
                 "To permanently close all company headquarters and reduce operating overhead.",
                 "To eliminate employee vacation allowances and weekend rest periods.",
-                "To monitor staff computers with continuous automated surveillance software."
+                "To monitor staff computers with continuous automated surveillance software.",
             ],
             "correct_answer": "To combine spontaneous collaborative office sessions with focused remote days.",
             "explanation": "The text explains companies designate 'two collaborative days in the office for strategy workshops while keeping the remaining days remote for focused individual tasks'.",
@@ -250,7 +249,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Stricter commercial fishing bans and expanded coastal marine reserves.",
                 "A dramatic rise in oceanic water temperatures near the Arctic.",
                 "The introduction of artificial feeding stations along migration routes.",
-                "Reduced competition from other predatory marine species."
+                "Reduced competition from other predatory marine species.",
             ],
             "correct_answer": "Stricter commercial fishing bans and expanded coastal marine reserves.",
             "explanation": "Dr. Jenkins explicitly credits 'stricter international commercial fishing bans and expanded coastal marine reserve sanctuaries.'",
@@ -291,7 +290,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Taking advantage of discounted long-haul business airline fares.",
                 "Attending international electronic music festivals in coastal capitals.",
                 "Escaping oppressive summer heat in search of comfortable, peaceful northern landscapes.",
-                "Complying with municipal regulations prohibiting seaside sunbathing."
+                "Complying with municipal regulations prohibiting seaside sunbathing.",
             ],
             "correct_answer": "Escaping oppressive summer heat in search of comfortable, peaceful northern landscapes.",
             "explanation": "The text explains that intense heatwaves are causing travelers to seek temperate northern destinations for thermal comfort and peaceful nature.",
@@ -304,7 +303,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "It completely stops international visitors from spending money in neighborhood cafes.",
                 "It drives housing costs up and forces long-term residents out of their traditional neighborhoods.",
                 "It prevents municipal public transportation networks from operating morning schedules.",
-                "It requires residential property owners to convert private living rooms into souvenir shops."
+                "It requires residential property owners to convert private living rooms into souvenir shops.",
             ],
             "correct_answer": "It drives housing costs up and forces long-term residents out of their traditional neighborhoods.",
             "explanation": "The passage explains that converting residential flats into tourist rentals drives up housing costs, pricing out families and eroding local community life.",
@@ -312,14 +311,24 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
         {
             "type": "grammar",
             "question": "Complete the sentence using inversion: 'Not only _______ the prestigious international marathon, but she also raised thousands of pounds for a local children's hospital.'",
-            "options": ["she completed", "she did complete", "completed she", "did she complete"],
+            "options": [
+                "she completed",
+                "she did complete",
+                "completed she",
+                "did she complete",
+            ],
             "correct_answer": "did she complete",
             "explanation": "Negative adverbials placed at the beginning of a clause ('Not only...') trigger subject-auxiliary inversion ('did she complete').",
         },
         {
             "type": "grammar",
             "question": "Complete the third conditional sentence: 'If Marcus _______ the job offer in Edinburgh ten years ago, he would never have met his future wife at the neighborhood arts festival.'",
-            "options": ["wouldn't accept", "didn't accept", "hadn't accepted", "hasn't accepted"],
+            "options": [
+                "wouldn't accept",
+                "didn't accept",
+                "hadn't accepted",
+                "hasn't accepted",
+            ],
             "correct_answer": "hadn't accepted",
             "explanation": "Third conditional past counterfactual uses 'If + Past Perfect (hadn't accepted), would have + participle'.",
         },
@@ -345,7 +354,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "It completely replaces the physiological necessity for sleep and physical exercise.",
                 "It causes individuals to avoid social interaction and live in total acoustic solitude.",
                 "It permanently eliminates the requirement for balanced nutrition in daily life.",
-                "It lowers stress hormone levels and stimulates neurotransmitters associated with relaxation."
+                "It lowers stress hormone levels and stimulates neurotransmitters associated with relaxation.",
             ],
             "correct_answer": "It lowers stress hormone levels and stimulates neurotransmitters associated with relaxation.",
             "explanation": "Dr. Foster notes that music lowers cortisol levels and stimulates dopamine, alleviating chronic work stress.",
@@ -358,7 +367,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Choosing between opening a bakery or starting a commercial bookstore.",
                 "Balancing a demanding international career opportunity with her relationship and shared life goals.",
                 "Deciding whether to move into a university dormitory after retirement.",
-                "Selecting an appropriate training regimen for an upcoming athletic triathlon."
+                "Selecting an appropriate training regimen for an upcoming athletic triathlon.",
             ],
             "correct_answer": "Balancing a demanding international career opportunity with her relationship and shared life goals.",
             "explanation": "Sarah is weighing a promotion requiring extensive travel against settling down and buying a home with her partner.",
@@ -391,7 +400,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "It enables individuals to permanently abandon all professional responsibilities and obligations.",
                 "It guarantees an automatic promotion and salary doubling upon returning to corporate employment.",
                 "It facilitates a profound reordering of personal priorities and nurtures latent creative capacities.",
-                "It completely shields professionals from experiencing any future interpersonal conflicts at work."
+                "It completely shields professionals from experiencing any future interpersonal conflicts at work.",
             ],
             "correct_answer": "It facilitates a profound reordering of personal priorities and nurtures latent creative capacities.",
             "explanation": "The text explains that stepping away from linear corporate ambition enables individuals to reorder personal priorities, cultivate latent creative capacities, and achieve psychological recalibration.",
@@ -404,7 +413,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "By synthesizing contextual heritage with progressive environmental engineering and thermodynamics.",
                 "By demanding the complete abandonment of modern steel reinforcement and electrical grids.",
                 "By replicating identical pre-industrial wooden cottages in suburban developments.",
-                "By relying exclusively on imported luxury alloys from non-European suppliers."
+                "By relying exclusively on imported luxury alloys from non-European suppliers.",
             ],
             "correct_answer": "By synthesizing contextual heritage with progressive environmental engineering and thermodynamics.",
             "explanation": "The text concludes that critical regionalism 'represents a rigorous structural synthesis between contextual heritage and progressive environmental engineering.'",
@@ -412,14 +421,24 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
         {
             "type": "grammar",
             "question": "Complete the formal cleft sentence: 'What _______ most compelling about her historical thesis was the meticulous archival evidence retrieved from private maritime diaries.'",
-            "options": ["scholars found", "did scholars find", "found scholars", "scholars finding"],
+            "options": [
+                "scholars found",
+                "did scholars find",
+                "found scholars",
+                "scholars finding",
+            ],
             "correct_answer": "scholars found",
             "explanation": "In a wh-cleft sentence functioning as subject ('What scholars found most compelling...'), normal Subject-Verb order is preserved within the relative clause.",
         },
         {
             "type": "grammar",
             "question": "Complete the participle clause: '_______ the voluminous diplomatic correspondence spanning three decades, the biographer was able to reconstruct the secret negotiations with unprecedented precision.'",
-            "options": ["Having scrutinized", "Scrutinizing had", "To have scrutinized", "Being scrutinized"],
+            "options": [
+                "Having scrutinized",
+                "Scrutinizing had",
+                "To have scrutinized",
+                "Being scrutinized",
+            ],
             "correct_answer": "Having scrutinized",
             "explanation": "The perfect active participle ('Having scrutinized') indicates an action completed prior to the main clause action ('was able to reconstruct').",
         },
@@ -445,7 +464,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "They actively repurpose localized markers to assert communal identity and resist linguistic conformity.",
                 "They completely abandon regional dialects in favor of standardized computer-generated syntax.",
                 "They exclusively communicate through non-verbal digital pictograms rather than natural syntax.",
-                "They demand federal censorship of localized regional slang across public television."
+                "They demand federal censorship of localized regional slang across public television.",
             ],
             "correct_answer": "They actively repurpose localized markers to assert communal identity and resist linguistic conformity.",
             "explanation": "The speaker observes that younger cohorts repurpose localized markers 'as badges of communal identity... subverting top-down linguistic conformity.'",
@@ -458,7 +477,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Through fragmented polyphonic recollections that reject comfortable aesthetic catharsis.",
                 "Through strictly chronological autobiographical memoirs with predictable resolutions.",
                 "By framing historical events within lighthearted satirical theatrical comedies.",
-                "By avoiding communal recollections in favor of solitary heroic fantasy quests."
+                "By avoiding communal recollections in favor of solitary heroic fantasy quests.",
             ],
             "correct_answer": "Through fragmented polyphonic recollections that reject comfortable aesthetic catharsis.",
             "explanation": "The panelist highlights 'fragmented polyphonic recollections rather than linear causal timelines' resisting comfortable catharsis.",
@@ -491,7 +510,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "An exponential proliferation of empirical data coexisting with an acute impoverishment of overarching wisdom.",
                 "A total abandonment of scientific publishing in favor of oral storytelling traditions.",
                 "The displacement of quantitative scientific research by speculative theological mysticism.",
-                "The inability of academic libraries to archive digital monographs due to server storage limits."
+                "The inability of academic libraries to archive digital monographs due to server storage limits.",
             ],
             "correct_answer": "An exponential proliferation of empirical data coexisting with an acute impoverishment of overarching wisdom.",
             "explanation": "The text explicitly diagnoses 'an exponential proliferation of empirical granular data coexisting with an acute impoverishment of overarching wisdom.'",
@@ -504,7 +523,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Because functionalist orthodoxy historically operated to erase rich indigenous architectural cosmologies and vernacular diversity.",
                 "Because minimalist architecture is structurally incapable of supporting modern electrical engineering installations.",
                 "Because they advocate the total elimination of functional public infrastructure in favor of decorative sculpture.",
-                "Because interwar functionalists explicitly prohibited the construction of residential apartment buildings."
+                "Because interwar functionalists explicitly prohibited the construction of residential apartment buildings.",
             ],
             "correct_answer": "Because functionalist orthodoxy historically operated to erase rich indigenous architectural cosmologies and vernacular diversity.",
             "explanation": "The text argues modernism's dogma 'often operated as a tacit justification for erasing rich vernacular architectural tapestries across the Global South'.",
@@ -512,14 +531,24 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
         {
             "type": "grammar",
             "question": "Complete the formal hypothetical inversion: 'Were the international arbitration tribunal _______ the treaty stipulations in bad faith, the sovereign signatory would have had immediate recourse to unilateral suspension.'",
-            "options": ["to have interpreted", "having interpreted", "should interpret", "interpreting had"],
+            "options": [
+                "to have interpreted",
+                "having interpreted",
+                "should interpret",
+                "interpreting had",
+            ],
             "correct_answer": "to have interpreted",
             "explanation": "'Were + subject + to have + past participle' expresses formal, high-register counterfactual conditions in the past.",
         },
         {
             "type": "grammar",
             "question": "Complete the negative restrictive clause: 'Hardly _______ the rostrum to deliver his keynote when an unexpected standing ovation reverberated through the hall.'",
-            "options": ["had the laureate approached", "the laureate approached", "did the laureate approach", "has the laureate approached"],
+            "options": [
+                "had the laureate approached",
+                "the laureate approached",
+                "did the laureate approach",
+                "has the laureate approached",
+            ],
             "correct_answer": "had the laureate approached",
             "explanation": "'Hardly... when' requires past perfect with subject-auxiliary inversion ('had the laureate approached').",
         },
@@ -545,7 +574,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "Friendships require substantial financial investments and legally binding contracts.",
                 "Non-kin companionate bonds offer an autonomous psychological sanctuary free of obligatory caretaking friction.",
                 "Familial obligations consistently improve cognitive vitality more than non-kin friendships.",
-                "Friendships inevitably dissolve as individuals transition into late adulthood."
+                "Friendships inevitably dissolve as individuals transition into late adulthood.",
             ],
             "correct_answer": "Non-kin companionate bonds offer an autonomous psychological sanctuary free of obligatory caretaking friction.",
             "explanation": "The speaker contrasts familial relationships bounded by obligation with friendships that provide an autonomous psychological sanctuary rooted in reciprocal vulnerability.",
@@ -558,7 +587,7 @@ FALLBACK_QUESTION_BANKS: Dict[str, List[Dict[str, Any]]] = {
                 "They require visitors to purchase annual memberships before entering reading rooms.",
                 "They are exclusively situated in affluent suburban neighborhoods away from public transport.",
                 "They provide a non-commercial civic space that welcomes presence without requiring financial expenditure.",
-                "They replace traditional municipal government offices for official public voting."
+                "They replace traditional municipal government offices for official public voting.",
             ],
             "correct_answer": "They provide a non-commercial civic space that welcomes presence without requiring financial expenditure.",
             "explanation": "The speaker emphasizes that unlike commercial venues where presence depends on consumer spending, libraries validate civic presence without any financial transactions.",

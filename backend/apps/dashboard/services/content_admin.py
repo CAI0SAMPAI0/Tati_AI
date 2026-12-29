@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import (
     ActivitySubmission,
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 def _notify_dashboard_section(*args, **kwargs) -> None:
     import apps.dashboard.services as _pkg
+
     _pkg._notify_dashboard_section(*args, **kwargs)
 
 
@@ -126,9 +127,11 @@ class ContentAdminDashboardMixin:
                         "target_students": cefr_targets.get(deck_id, []),
                         "is_published": is_pub,
                         "is_cefr": True,
-                        "created_at": cards[0].created_at.isoformat()
-                        if cards[0].created_at
-                        else "",
+                        "created_at": (
+                            cards[0].created_at.isoformat()
+                            if cards[0].created_at
+                            else ""
+                        ),
                     }
                 )
         except Exception as e:
@@ -137,7 +140,6 @@ class ContentAdminDashboardMixin:
         decks.sort(key=lambda x: x.get("created_at") or "", reverse=True)
         sync_cache_set(cache_key, decks, ttl=300)
         return decks
-
 
     @staticmethod
     def create_flashcard_deck(data: dict) -> dict:
@@ -164,7 +166,9 @@ class ContentAdminDashboardMixin:
 
         from shared.activity_targeting import set_targets
 
-        resolved_targets = set_targets("flashcard_module", str(m.id), data.get("target_students"))
+        resolved_targets = set_targets(
+            "flashcard_module", str(m.id), data.get("target_students")
+        )
 
         if is_published:
             try:
@@ -202,7 +206,6 @@ class ContentAdminDashboardMixin:
             "card_count": len(cards),
             "target_students": resolved_targets,
         }
-
 
     @staticmethod
     def update_flashcard_deck(deck_id: str, data: dict) -> dict:
@@ -267,7 +270,11 @@ class ContentAdminDashboardMixin:
                                 back=str(item.get("back") or "").strip(),
                                 explanation=str(item.get("explanation") or "").strip(),
                                 image_url=image_url_val or video_url_val,
-                                options=item.get("options") if isinstance(item.get("options"), list) else [],
+                                options=(
+                                    item.get("options")
+                                    if isinstance(item.get("options"), list)
+                                    else []
+                                ),
                                 is_published=now_published,
                             )
                         )
@@ -280,10 +287,15 @@ class ContentAdminDashboardMixin:
                         update_fields["is_published"] = now_published
                     if raw_title and raw_title != "Novo Baralho":
                         update_fields["topic"] = target_topic
-                    if data.get("level") and str(data["level"]).strip().lower() != "all":
+                    if (
+                        data.get("level")
+                        and str(data["level"]).strip().lower() != "all"
+                    ):
                         update_fields["level"] = target_level
                     if update_fields:
-                        Flashcard.objects.filter(id__in=matched_ids).update(**update_fields)
+                        Flashcard.objects.filter(id__in=matched_ids).update(
+                            **update_fields
+                        )
                     card_total = len(matched_cards)
 
                 if now_published and not was_published:
@@ -347,7 +359,9 @@ class ContentAdminDashboardMixin:
         from shared.activity_targeting import get_targets, set_targets
 
         if "target_students" in data and data["target_students"] is not None:
-            resolved_targets = set_targets("flashcard_module", str(m.id), data["target_students"])
+            resolved_targets = set_targets(
+                "flashcard_module", str(m.id), data["target_students"]
+            )
         else:
             resolved_targets = get_targets("flashcard_module", str(m.id))
 
@@ -386,7 +400,6 @@ class ContentAdminDashboardMixin:
             "target_students": resolved_targets,
         }
 
-
     @staticmethod
     def delete_flashcard_deck(deck_id: str) -> dict:
         import re
@@ -417,7 +430,6 @@ class ContentAdminDashboardMixin:
             return {"success": True, "deleted": deck_id}
         raise HttpError(404, "Baralho não encontrado.")
 
-
     @staticmethod
     def bulk_flashcard_decks(
         deck_ids: list[str],
@@ -444,7 +456,6 @@ class ContentAdminDashboardMixin:
             "processed": processed,
             "errors": errors,
         }
-
 
     @staticmethod
     def get_all_simulations(limit: int = 200, offset: int = 0) -> list[dict]:
@@ -515,7 +526,6 @@ class ContentAdminDashboardMixin:
         sync_cache_set(cache_key, sliced, ttl=300)
         return sliced
 
-
     @staticmethod
     def get_simulation_detail(sim_id: str) -> dict:
         if sim_id.startswith("cefr_sim_"):
@@ -553,7 +563,6 @@ class ContentAdminDashboardMixin:
             "initial_message": s.initial_message or "",
         }
 
-
     @staticmethod
     def create_simulation(data: dict) -> dict:
         name = data.get("name") or "Nova Simulação"
@@ -578,7 +587,9 @@ class ContentAdminDashboardMixin:
 
         from shared.activity_targeting import set_targets
 
-        resolved_targets = set_targets("simulation", str(s.id), data.get("target_students"))
+        resolved_targets = set_targets(
+            "simulation", str(s.id), data.get("target_students")
+        )
 
         if is_published:
             try:
@@ -609,8 +620,12 @@ class ContentAdminDashboardMixin:
                 )
 
         _notify_dashboard_section("simulations", "created", {"id": str(s.id)})
-        return {"success": True, "id": str(s.id), "name": s.name, "target_students": resolved_targets}
-
+        return {
+            "success": True,
+            "id": str(s.id),
+            "name": s.name,
+            "target_students": resolved_targets,
+        }
 
     @staticmethod
     def update_simulation(sim_id: str, data: dict) -> dict:
@@ -670,7 +685,9 @@ class ContentAdminDashboardMixin:
         from shared.activity_targeting import get_targets, set_targets
 
         if "target_students" in data and data["target_students"] is not None:
-            resolved_targets = set_targets("simulation", str(s.id), data["target_students"])
+            resolved_targets = set_targets(
+                "simulation", str(s.id), data["target_students"]
+            )
         else:
             resolved_targets = get_targets("simulation", str(s.id))
 
@@ -701,8 +718,12 @@ class ContentAdminDashboardMixin:
                 logger.warning(f"[Dashboard] Erro ao notificar alunos: {exc}")
 
         _notify_dashboard_section("simulations", "created", {"id": str(s.id)})
-        return {"success": True, "id": str(s.id), "name": s.name, "target_students": resolved_targets}
-
+        return {
+            "success": True,
+            "id": str(s.id),
+            "name": s.name,
+            "target_students": resolved_targets,
+        }
 
     @staticmethod
     def delete_simulation(sim_id: str) -> dict:
@@ -715,19 +736,19 @@ class ContentAdminDashboardMixin:
         _notify_dashboard_section("simulations", "deleted", {"id": sim_id})
         return {"success": True, "deleted": sim_id}
 
-
     @staticmethod
     def _clean_levels(raw_levels) -> list[str]:
         if not raw_levels:
             return ["all"]
         if isinstance(raw_levels, str):
             raw_levels = [l.strip().upper() for l in raw_levels.split(",") if l.strip()]
-        normalized = [str(l).strip().upper() for l in raw_levels if l and str(l).strip()]
+        normalized = [
+            str(l).strip().upper() for l in raw_levels if l and str(l).strip()
+        ]
         if not normalized or any(l in ("ALL", "ANY", "TODOS") for l in normalized):
             return ["all"]
         clean = [l for l in normalized if l != "ALL"]
         return clean if clean else ["all"]
-
 
     @staticmethod
     def get_games_admin() -> list[dict]:
@@ -751,7 +772,6 @@ class ContentAdminDashboardMixin:
         ]
         sync_cache_set(cache_key, res, ttl=300)
         return res
-
 
     @staticmethod
     def create_game(data: dict) -> dict:
@@ -786,7 +806,6 @@ class ContentAdminDashboardMixin:
 
         _notify_dashboard_section("games", "created", {"id": str(g.id)})
         return {"success": True, "id": str(g.id), "title": g.title}
-
 
     @staticmethod
     def update_game(game_id: str, data: dict) -> dict:
@@ -823,7 +842,6 @@ class ContentAdminDashboardMixin:
         _notify_dashboard_section("games", "created", {"id": str(g.id)})
         return {"success": True, "id": str(g.id), "title": g.title}
 
-
     @staticmethod
     def delete_game(game_id: str) -> dict:
         g = Game.objects.filter(id=game_id).first()
@@ -832,7 +850,6 @@ class ContentAdminDashboardMixin:
             _notify_dashboard_section("games", "deleted", {"id": game_id})
             return {"success": True, "deleted": game_id}
         raise HttpError(404, "Game não encontrado.")
-
 
     @staticmethod
     def get_news_admin() -> list[dict]:
@@ -857,7 +874,6 @@ class ContentAdminDashboardMixin:
         ]
         sync_cache_set(cache_key, res, ttl=300)
         return res
-
 
     @staticmethod
     def create_news(data: dict) -> dict:
@@ -895,7 +911,6 @@ class ContentAdminDashboardMixin:
 
         _notify_dashboard_section("news", "created", {"id": str(n.id)})
         return {"success": True, "id": str(n.id), "title": n.title}
-
 
     @staticmethod
     def update_news(news_id: str, data: dict) -> dict:
@@ -935,7 +950,6 @@ class ContentAdminDashboardMixin:
 
         _notify_dashboard_section("news", "created", {"id": str(n.id)})
         return {"success": True, "id": str(n.id), "title": n.title}
-
 
     @staticmethod
     def delete_news(news_id: str) -> dict:

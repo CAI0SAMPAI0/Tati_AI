@@ -8,28 +8,53 @@ class Migration(migrations.Migration):
 
     initial = True
 
-    dependencies = [
-    ]
+    dependencies = []
 
     operations = [
         migrations.CreateModel(
-            name='RagMaterial',
+            name="RagMaterial",
             fields=[
-                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ('title', models.CharField(max_length=255)),
-                ('source', models.CharField(choices=[('CEFR', 'CEFR Curriculum & Activity'), ('GOOGLE_DRIVE', 'Google Drive'), ('NOTION', 'Notion Workspace'), ('LOCAL_UPLOAD', 'Upload Local')], db_index=True, default='LOCAL_UPLOAD', max_length=50)),
-                ('source_identifier', models.CharField(blank=True, db_index=True, max_length=512, null=True)),
-                ('file_url', models.CharField(blank=True, max_length=1000, null=True)),
-                ('file_size', models.BigIntegerField(default=0)),
-                ('chunk_count', models.IntegerField(default=0)),
-                ('metadata_info', models.JSONField(blank=True, default=dict)),
-                ('is_active', models.BooleanField(db_index=True, default=True)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                ("title", models.CharField(max_length=255)),
+                (
+                    "source",
+                    models.CharField(
+                        choices=[
+                            ("CEFR", "CEFR Curriculum & Activity"),
+                            ("GOOGLE_DRIVE", "Google Drive"),
+                            ("NOTION", "Notion Workspace"),
+                            ("LOCAL_UPLOAD", "Upload Local"),
+                        ],
+                        db_index=True,
+                        default="LOCAL_UPLOAD",
+                        max_length=50,
+                    ),
+                ),
+                (
+                    "source_identifier",
+                    models.CharField(
+                        blank=True, db_index=True, max_length=512, null=True
+                    ),
+                ),
+                ("file_url", models.CharField(blank=True, max_length=1000, null=True)),
+                ("file_size", models.BigIntegerField(default=0)),
+                ("chunk_count", models.IntegerField(default=0)),
+                ("metadata_info", models.JSONField(blank=True, default=dict)),
+                ("is_active", models.BooleanField(db_index=True, default=True)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
             ],
             options={
-                'db_table': 'rag_materials',
-                'ordering': ['-created_at'],
+                "db_table": "rag_materials",
+                "ordering": ["-created_at"],
             },
         ),
     ]

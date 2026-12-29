@@ -132,7 +132,10 @@ def get_gemini_client(*, fresh: bool = False):
 
             return genai.Client(api_key=api_key.strip())
         except Exception as e:
-            logger.error(f"[AudioService] Erro ao instanciar genai.Client(fresh=True): {e}", exc_info=True)
+            logger.error(
+                f"[AudioService] Erro ao instanciar genai.Client(fresh=True): {e}",
+                exc_info=True,
+            )
             return None
     if _gemini_client is None:
         try:
@@ -140,7 +143,9 @@ def get_gemini_client(*, fresh: bool = False):
 
             _gemini_client = genai.Client(api_key=api_key.strip())
         except Exception as e:
-            logger.error(f"[AudioService] Erro ao instanciar genai.Client: {e}", exc_info=True)
+            logger.error(
+                f"[AudioService] Erro ao instanciar genai.Client: {e}", exc_info=True
+            )
     return _gemini_client
 
 
@@ -154,7 +159,13 @@ def detect_audio_mime_type(audio_bytes: bytes) -> str:
         return "audio/ogg"
     elif audio_bytes.startswith(b"RIFF"):
         return "audio/wav"
-    elif audio_bytes.startswith((b"\x00\x00\x00\x18ftypmp42", b"\x00\x00\x00\x20ftypM4A ", b"\x00\x00\x00\x1cftypM4A ")):
+    elif audio_bytes.startswith(
+        (
+            b"\x00\x00\x00\x18ftypmp42",
+            b"\x00\x00\x00\x20ftypM4A ",
+            b"\x00\x00\x00\x1cftypM4A ",
+        )
+    ):
         return "audio/m4a"
     elif b"ftyp" in audio_bytes[:16]:
         return "audio/mp4"
@@ -218,6 +229,7 @@ class AudioService:
         """
         try:
             from gtts import gTTS
+
             tld = "com"
             norm = (accent or "").upper()
             if "GB" in norm or "UK" in norm:
@@ -323,7 +335,9 @@ class AudioService:
                         pass
                     return cloned_b64
             except Exception as omni_err:
-                logger.debug(f"[AudioService] OmniVoice fallback para Edge-TTS: {omni_err}")
+                logger.debug(
+                    f"[AudioService] OmniVoice fallback para Edge-TTS: {omni_err}"
+                )
 
         voice = VOICE_ACCENT_MAP.get(norm_accent)
         if not voice:
@@ -360,11 +374,20 @@ class AudioService:
                 # e NÃO tenta a mesma conexão para JennyNeural (evitando somar mais 5s de delay inútil)
                 is_throttled = any(
                     token in err_str.lower()
-                    for token in ["429", "invalid response status", "403", "timed out", "timeout", "connectionreset"]
+                    for token in [
+                        "429",
+                        "invalid response status",
+                        "403",
+                        "timed out",
+                        "timeout",
+                        "connectionreset",
+                    ]
                 )
                 if is_throttled:
                     _edge_tts_cooldown_until = time.time() + 60.0
-                    logger.info("[AudioService] Edge-TTS temporariamente throttled (429). Cooldown de 60s ativado; usando gTTS direto.")
+                    logger.info(
+                        "[AudioService] Edge-TTS temporariamente throttled (429). Cooldown de 60s ativado; usando gTTS direto."
+                    )
                 elif voice != "en-US-JennyNeural":
                     try:
                         communicate = edge_tts.Communicate(cleaned, "en-US-JennyNeural")
@@ -379,7 +402,9 @@ class AudioService:
                         if buf.tell() > 0:
                             audio_b64 = base64.b64encode(buf.getvalue()).decode()
                     except Exception as fb_err:
-                        logger.warning(f"[AudioService] Erro no TTS fallback Edge-TTS JennyNeural: {fb_err}")
+                        logger.warning(
+                            f"[AudioService] Erro no TTS fallback Edge-TTS JennyNeural: {fb_err}"
+                        )
                         _edge_tts_cooldown_until = time.time() + 60.0
         else:
             logger.info(
@@ -389,11 +414,16 @@ class AudioService:
         # 3. Fallback de emergência com gTTS (alta confiabilidade e sem bloqueios 429)
         if not audio_b64:
             try:
-                gtts_audio = await asyncio.to_thread(cls._gtts_fallback, cleaned, norm_accent)
+                gtts_audio = await asyncio.to_thread(
+                    cls._gtts_fallback, cleaned, norm_accent
+                )
                 if gtts_audio:
                     audio_b64 = gtts_audio
             except Exception as gtts_err:
-                logger.error(f"[AudioService] Erro no fallback emergencial gTTS: {gtts_err}", exc_info=True)
+                logger.error(
+                    f"[AudioService] Erro no fallback emergencial gTTS: {gtts_err}",
+                    exc_info=True,
+                )
 
         # 4. Grava no cache assíncrono por 7 dias sem bloquear o Event Loop ASGI
         if audio_b64:
@@ -417,8 +447,11 @@ class AudioService:
 
             if loop and loop.is_running():
                 import concurrent.futures
+
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    future = pool.submit(lambda: asyncio.run(cls.text_to_speech_async(text, accent)))
+                    future = pool.submit(
+                        lambda: asyncio.run(cls.text_to_speech_async(text, accent))
+                    )
                     return future.result(timeout=30)
             else:
                 return async_to_sync(cls.text_to_speech_async)(text, accent)
@@ -431,7 +464,11 @@ class AudioService:
 
     @classmethod
     async def _transcribe_gemini_async(
-        cls, audio_bytes: bytes, mime_type: str, prompt: str = "", language: Optional[str] = None
+        cls,
+        audio_bytes: bytes,
+        mime_type: str,
+        prompt: str = "",
+        language: Optional[str] = None,
     ) -> str:
         """
         Transcreve áudio via Google Gemini STT em memória (Inline Data).
@@ -451,13 +488,10 @@ class AudioService:
                 if m and m not in unique_models:
                     unique_models.append(m)
 
-            instruction = (
-                prompt
-                or (
-                    "Transcribe the audio speech verbatim and accurately in English. Do not translate to Portuguese. Output only the verbatim spoken words without markdown, introductions or commentary."
-                    if language == "en"
-                    else "Transcribe the audio speech verbatim and accurately, preserving ESL pronunciation, accents, and mixed English/Portuguese without translating or normalizing words. Output only the verbatim spoken words without markdown, introductions or commentary."
-                )
+            instruction = prompt or (
+                "Transcribe the audio speech verbatim and accurately in English. Do not translate to Portuguese. Output only the verbatim spoken words without markdown, introductions or commentary."
+                if language == "en"
+                else "Transcribe the audio speech verbatim and accurately, preserving ESL pronunciation, accents, and mixed English/Portuguese without translating or normalizing words. Output only the verbatim spoken words without markdown, introductions or commentary."
             )
 
             for model in unique_models:
@@ -483,8 +517,13 @@ class AudioService:
                     cand = resp.candidates[0]
                     if cand.content and cand.content.parts:
                         for part in cand.content.parts:
-                            if hasattr(part, "audio_transcription") and part.audio_transcription:
-                                text_found = (part.audio_transcription.text or "").strip()
+                            if (
+                                hasattr(part, "audio_transcription")
+                                and part.audio_transcription
+                            ):
+                                text_found = (
+                                    part.audio_transcription.text or ""
+                                ).strip()
                                 if text_found:
                                     return text_found
                             elif getattr(part, "text", None):
@@ -493,9 +532,18 @@ class AudioService:
                                     return text_found
                 except Exception as mod_err:
                     err_str = str(mod_err).lower()
-                    logger.warning(f"[AudioService] Gemini STT ({model}) falhou ({type(mod_err).__name__}): {mod_err}")
-                    if "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or isinstance(mod_err, asyncio.TimeoutError):
-                        logger.info("[AudioService] Gemini STT quota excedida ou timeout, abortando tentativa de outros modelos Gemini.")
+                    logger.warning(
+                        f"[AudioService] Gemini STT ({model}) falhou ({type(mod_err).__name__}): {mod_err}"
+                    )
+                    if (
+                        "429" in err_str
+                        or "quota" in err_str
+                        or "resource_exhausted" in err_str
+                        or isinstance(mod_err, asyncio.TimeoutError)
+                    ):
+                        logger.info(
+                            "[AudioService] Gemini STT quota excedida ou timeout, abortando tentativa de outros modelos Gemini."
+                        )
                         break
 
             return ""
@@ -522,7 +570,9 @@ class AudioService:
             ext = "ogg"
         elif audio_bytes.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
             ext = "mp3"
-        elif b"ftyp" in audio_bytes[:16] or audio_bytes.startswith((b"\xff\xf1", b"\xff\xf9")):
+        elif b"ftyp" in audio_bytes[:16] or audio_bytes.startswith(
+            (b"\xff\xf1", b"\xff\xf9")
+        ):
             ext = "m4a"
 
         groq_models = ["whisper-large-v3-turbo", "whisper-large-v3"]
@@ -554,13 +604,22 @@ class AudioService:
                         )
                         if resp:
                             text = str(resp).strip()
-                            text = re.sub(r"^(?:verbatim\s+)?transcription[:\s.]*", "", text, flags=re.IGNORECASE).strip()
+                            text = re.sub(
+                                r"^(?:verbatim\s+)?transcription[:\s.]*",
+                                "",
+                                text,
+                                flags=re.IGNORECASE,
+                            ).strip()
                             if is_noise_or_hallucination(text):
-                                logger.info(f"[AudioService] Whisper ruído ignorado: {text}")
+                                logger.info(
+                                    f"[AudioService] Whisper ruído ignorado: {text}"
+                                )
                                 return ""
                             return text
                 except Exception as e:
-                    logger.warning(f"[AudioService] Whisper ({g_model}) falhou na chave {key[:10]}: {e}")
+                    logger.warning(
+                        f"[AudioService] Whisper ({g_model}) falhou na chave {key[:10]}: {e}"
+                    )
         return ""
 
     @classmethod
@@ -602,16 +661,24 @@ class AudioService:
             b"\xff\xf1",
             b"\xff\xf9",
         )
-        if not (audio_bytes.startswith(known_audio_headers) or b"ftyp" in audio_bytes[:16]):
-            logger.info(f"[AudioService] Formato com cabeçalho incomum ({audio_bytes[:8]!r}), tentando transcrever...")
+        if not (
+            audio_bytes.startswith(known_audio_headers) or b"ftyp" in audio_bytes[:16]
+        ):
+            logger.info(
+                f"[AudioService] Formato com cabeçalho incomum ({audio_bytes[:8]!r}), tentando transcrever..."
+            )
 
         provider = os.getenv("STT_PROVIDER", "whisper").lower()
 
         # 1. Se provedor primário for Groq Whisper (padrão de alta performance: ~0.7s)
         if provider != "gemini":
-            groq_text = await cls._transcribe_groq_async(audio_bytes=audio_bytes, prompt=prompt, language=language)
+            groq_text = await cls._transcribe_groq_async(
+                audio_bytes=audio_bytes, prompt=prompt, language=language
+            )
             if groq_text and not is_noise_or_hallucination(groq_text):
-                logger.info(f"[AudioService] Transcrito com Groq Whisper: '{groq_text[:40]}...'")
+                logger.info(
+                    f"[AudioService] Transcrito com Groq Whisper: '{groq_text[:40]}...'"
+                )
                 return groq_text
 
             # Fallback para Google Gemini STT
@@ -619,26 +686,42 @@ class AudioService:
                 mime_type = detect_audio_mime_type(audio_bytes)
                 logger.info("[AudioService] Fallback para Google Gemini STT...")
                 gemini_text = await cls._transcribe_gemini_async(
-                    audio_bytes=audio_bytes, mime_type=mime_type, prompt=prompt, language=language
+                    audio_bytes=audio_bytes,
+                    mime_type=mime_type,
+                    prompt=prompt,
+                    language=language,
                 )
                 if gemini_text and not is_noise_or_hallucination(gemini_text):
-                    logger.info(f"[AudioService] Transcrito com Gemini STT: '{gemini_text[:40]}...'")
+                    logger.info(
+                        f"[AudioService] Transcrito com Gemini STT: '{gemini_text[:40]}...'"
+                    )
                     return gemini_text
         else:
             # Se explicitamente configurado STT_PROVIDER=gemini
             if get_gemini_client():
                 mime_type = detect_audio_mime_type(audio_bytes)
-                logger.info("[AudioService] Utilizando Gemini STT como motor primário...")
+                logger.info(
+                    "[AudioService] Utilizando Gemini STT como motor primário..."
+                )
                 gemini_text = await cls._transcribe_gemini_async(
-                    audio_bytes=audio_bytes, mime_type=mime_type, prompt=prompt, language=language
+                    audio_bytes=audio_bytes,
+                    mime_type=mime_type,
+                    prompt=prompt,
+                    language=language,
                 )
                 if gemini_text and not is_noise_or_hallucination(gemini_text):
-                    logger.info(f"[AudioService] Transcrito com Gemini STT: '{gemini_text[:40]}...'")
+                    logger.info(
+                        f"[AudioService] Transcrito com Gemini STT: '{gemini_text[:40]}...'"
+                    )
                     return gemini_text
             # Fallback resiliente imediato para Groq Whisper caso Gemini falhe ou 503
-            groq_text = await cls._transcribe_groq_async(audio_bytes=audio_bytes, prompt=prompt, language=language)
+            groq_text = await cls._transcribe_groq_async(
+                audio_bytes=audio_bytes, prompt=prompt, language=language
+            )
             if groq_text and not is_noise_or_hallucination(groq_text):
-                logger.info(f"[AudioService] Fallback imediato Groq Whisper: '{groq_text[:40]}...'")
+                logger.info(
+                    f"[AudioService] Fallback imediato Groq Whisper: '{groq_text[:40]}...'"
+                )
                 return groq_text
 
         return ""
@@ -656,8 +739,13 @@ class AudioService:
 
             if loop and loop.is_running():
                 import concurrent.futures
+
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    future = pool.submit(lambda: asyncio.run(cls.transcribe_audio_async(audio_data, prompt)))
+                    future = pool.submit(
+                        lambda: asyncio.run(
+                            cls.transcribe_audio_async(audio_data, prompt)
+                        )
+                    )
                     return future.result(timeout=30)
             else:
                 return async_to_sync(cls.transcribe_audio_async)(audio_data, prompt)

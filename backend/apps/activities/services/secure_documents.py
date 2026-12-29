@@ -129,9 +129,18 @@ _SOFFICE_MAX_ATTEMPTS = 3
 _SOFFICE_TIMEOUT = 120
 
 _OFFICE_EXTENSIONS = (
-    ".pptx", ".ppt", ".pps", ".ppsx", ".odp",
-    ".docx", ".doc", ".odt", ".rtf",
-    ".xlsx", ".xls", ".ods",
+    ".pptx",
+    ".ppt",
+    ".pps",
+    ".ppsx",
+    ".odp",
+    ".docx",
+    ".doc",
+    ".odt",
+    ".rtf",
+    ".xlsx",
+    ".xls",
+    ".ods",
 )
 
 
@@ -300,11 +309,15 @@ def _convert_to_pdf(input_path: str, output_dir: str) -> str | None:
     try:
         soffice_path = _find_soffice()
         if not soffice_path:
-            logging.warning("[SecureDoc] Binário do LibreOffice não encontrado no sistema.")
+            logging.warning(
+                "[SecureDoc] Binário do LibreOffice não encontrado no sistema."
+            )
             return None
 
         if not os.path.exists(input_path) or os.path.getsize(input_path) == 0:
-            logging.error(f"[SecureDoc] Arquivo de entrada inexistente ou vazio: {input_path}")
+            logging.error(
+                f"[SecureDoc] Arquivo de entrada inexistente ou vazio: {input_path}"
+            )
             return None
 
         with open(input_path, "rb") as f:
@@ -325,7 +338,9 @@ def _convert_to_pdf(input_path: str, output_dir: str) -> str | None:
 
         with _SOFFICE_LOCK:
             for attempt in range(1, _SOFFICE_MAX_ATTEMPTS + 1):
-                pdf_tmp = _run_soffice_once(soffice_path, isolated_input, work_dir, attempt)
+                pdf_tmp = _run_soffice_once(
+                    soffice_path, isolated_input, work_dir, attempt
+                )
                 if pdf_tmp:
                     os.makedirs(output_dir, exist_ok=True)
                     final_pdf = os.path.join(output_dir, f"{base_name}.pdf")
@@ -476,9 +491,7 @@ class SecureDocumentService:
                     f"[Cache] Caches do catálogo invalidados pós-status: {status}"
                 )
             except Exception as cache_err:
-                logging.info(
-                    f"[Cache] Erro ao invalidar cache pós-status: {cache_err}"
-                )
+                logging.info(f"[Cache] Erro ao invalidar cache pós-status: {cache_err}")
         except Exception as e:
             logging.info(f"[SecureDoc] Erro ao atualizar status: {e}")
 
@@ -503,7 +516,9 @@ class SecureDocumentService:
             )
             return file.get("id")
         except ImportError:
-            logging.warning("[SecureDoc] googleapiclient não disponível para upload no Drive.")
+            logging.warning(
+                "[SecureDoc] googleapiclient não disponível para upload no Drive."
+            )
             return None
         except Exception as e:
             logging.info(f"[SecureDoc] Erro no upload para o Drive: {e}")
@@ -853,7 +868,7 @@ def apply_watermark_cached(
         os.replace(tmp_path, cache_path)
         with _WM_DISK_LOCK:
             _WM_DISK_WRITE_COUNT += 1
-            should_prune = (_WM_DISK_WRITE_COUNT % 40 == 0)
+            should_prune = _WM_DISK_WRITE_COUNT % 40 == 0
         if should_prune:
             _prune_watermark_disk_cache()
     except OSError:

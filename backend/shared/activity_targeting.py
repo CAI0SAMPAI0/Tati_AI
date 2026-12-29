@@ -1,10 +1,3 @@
-"""
-Direcionamento de atividades (Flashcards e Simulações) para alunos específicos.
-
-- Lista vazia (`[]`): atividade visível para todos os alunos do(s) nível(is) CEFR configurado(s).
-- Lista preenchida (ex.: `["caio.sampaio"]`): visível EXCLUSIVAMENTE para aqueles alunos + equipe pedagógica/admin.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -14,7 +7,9 @@ from django.contrib.auth import get_user_model
 
 logger = logging.getLogger(__name__)
 
-STAFF_ROLES = frozenset({"teacher", "professor", "admin", "programador", "programmer", "superuser"})
+STAFF_ROLES = frozenset(
+    {"teacher", "professor", "admin", "programador", "programmer", "superuser"}
+)
 
 
 def is_staff_viewer(user: Any) -> bool:
@@ -57,7 +52,10 @@ def resolve_target_usernames(raw_targets: Any) -> List[str]:
             User.objects.filter(username__iexact=clean).only("username").first()
             or User.objects.filter(email__iexact=clean).only("username").first()
             or User.objects.filter(name__iexact=clean).only("username").first()
-            or User.objects.filter(name__icontains=clean).only("username").order_by("username").first()
+            or User.objects.filter(name__icontains=clean)
+            .only("username")
+            .order_by("username")
+            .first()
         )
         uname = (user.username if user else clean).strip().lower()
         if uname and uname not in seen:
@@ -78,10 +76,14 @@ def get_targets_map(activity_type: str) -> Dict[str, List[str]]:
         for row in rows:
             ts = row.get("target_students")
             if isinstance(ts, list) and ts:
-                out[str(row["activity_id"])] = [str(u).strip().lower() for u in ts if str(u).strip()]
+                out[str(row["activity_id"])] = [
+                    str(u).strip().lower() for u in ts if str(u).strip()
+                ]
         return out
     except Exception as exc:
-        logger.debug("[ActivityTargeting] get_targets_map(%s) skipped: %s", activity_type, exc)
+        logger.debug(
+            "[ActivityTargeting] get_targets_map(%s) skipped: %s", activity_type, exc
+        )
         return {}
 
 
@@ -103,7 +105,12 @@ def get_targets(activity_type: str, activity_id: str) -> List[str]:
         if isinstance(ts, list):
             return [str(u).strip().lower() for u in ts if str(u).strip()]
     except Exception as exc:
-        logger.debug("[ActivityTargeting] get_targets(%s, %s) skipped: %s", activity_type, activity_id, exc)
+        logger.debug(
+            "[ActivityTargeting] get_targets(%s, %s) skipped: %s",
+            activity_type,
+            activity_id,
+            exc,
+        )
     return []
 
 
@@ -130,16 +137,25 @@ def set_targets(activity_type: str, activity_id: str, raw_targets: Any) -> List[
             ).delete()
         invalidate_dashboard_content_caches()
     except Exception as exc:
-        logger.warning("[ActivityTargeting] Failed saving targets for %s:%s: %s", activity_type, clean_id, exc)
+        logger.warning(
+            "[ActivityTargeting] Failed saving targets for %s:%s: %s",
+            activity_type,
+            clean_id,
+            exc,
+        )
     return resolved
 
 
-def is_activity_visible_to_user(user: Any, target_students: Optional[Iterable[str]]) -> bool:
+def is_activity_visible_to_user(
+    user: Any, target_students: Optional[Iterable[str]]
+) -> bool:
     """
     - Se `target_students` estiver vazio: visível para todos (respeitando filtro CEFR normal).
     - Se `target_students` estiver preenchido: visível apenas para staff/professores ou alunos listados.
     """
-    targets = [str(u).strip().lower() for u in (target_students or []) if str(u).strip()]
+    targets = [
+        str(u).strip().lower() for u in (target_students or []) if str(u).strip()
+    ]
     if not targets:
         return True
     if is_staff_viewer(user):

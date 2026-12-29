@@ -195,13 +195,19 @@ class PromptManager:
         filepath = cls._resolve_active_filepath(clean_name)
 
         if not os.path.exists(filepath):
-            logger.warning(f"[PromptManager] Arquivo de prompt não encontrado: {filepath}")
+            logger.warning(
+                f"[PromptManager] Arquivo de prompt não encontrado: {filepath}"
+            )
             return ""
 
         try:
             mtime = os.path.getmtime(filepath)
             cache_sig = (filepath, mtime)
-            if not force_reload and clean_name in cls._CACHE and cls._MTIMES.get(clean_name) == cache_sig:
+            if (
+                not force_reload
+                and clean_name in cls._CACHE
+                and cls._MTIMES.get(clean_name) == cache_sig
+            ):
                 return cls._CACHE[clean_name]
 
             with open(filepath, "r", encoding="utf-8") as f:
@@ -211,7 +217,9 @@ class PromptManager:
             cls._MTIMES[clean_name] = cache_sig
             return content
         except Exception as e:
-            logger.error(f"[PromptManager] Erro ao ler prompt '{clean_name}' de {filepath}: {e}")
+            logger.error(
+                f"[PromptManager] Erro ao ler prompt '{clean_name}' de {filepath}: {e}"
+            )
             return cls._CACHE.get(clean_name, "")
 
     @classmethod
@@ -316,8 +324,12 @@ class PromptManager:
             required_vars = cls.extract_variables(default_content)
             current_vars = cls.extract_variables(active_content)
 
-            override_exists = bool(shared_dir and os.path.exists(os.path.join(shared_dir, entry)))
-            is_customized = override_exists or (active_content.strip() != default_content.strip())
+            override_exists = bool(
+                shared_dir and os.path.exists(os.path.join(shared_dir, entry))
+            )
+            is_customized = override_exists or (
+                active_content.strip() != default_content.strip()
+            )
 
             updated_at = None
             try:
@@ -351,7 +363,9 @@ class PromptManager:
         return items
 
     @classmethod
-    def validate_prompt_variables(cls, prompt_name: str, new_content: str) -> Dict[str, Any]:
+    def validate_prompt_variables(
+        cls, prompt_name: str, new_content: str
+    ) -> Dict[str, Any]:
         """
         Valida se todas as variáveis protegidas ({count}, {level}, etc.) presentes no
         prompt padrão continuam presentes no conteúdo editado.
@@ -410,7 +424,9 @@ class PromptManager:
             raise
 
     @classmethod
-    def save_prompt(cls, prompt_name: str, new_content: str, updated_by: str = "") -> Dict[str, Any]:
+    def save_prompt(
+        cls, prompt_name: str, new_content: str, updated_by: str = ""
+    ) -> Dict[str, Any]:
         """
         Salva alterações de um prompt após validar variáveis protegidas.
         Grava simultaneamente em:
@@ -443,17 +459,23 @@ class PromptManager:
             cls._atomic_write(repo_path, normalized_content)
             repo_written = True
         except Exception as e:
-            logger.warning(f"[PromptManager] Could not write to repo prompts dir ({repo_path}): {e}")
+            logger.warning(
+                f"[PromptManager] Could not write to repo prompts dir ({repo_path}): {e}"
+            )
 
         # 2. Atualiza o espelho compartilhado em MEDIA_ROOT/ai_prompts/<name>.md
         shared_written = False
         shared_dir = cls._get_shared_overrides_dir()
         if shared_dir:
             try:
-                cls._atomic_write(os.path.join(shared_dir, f"{clean_name}.md"), normalized_content)
+                cls._atomic_write(
+                    os.path.join(shared_dir, f"{clean_name}.md"), normalized_content
+                )
                 shared_written = True
             except Exception as e:
-                logger.warning(f"[PromptManager] Could not write shared prompt override: {e}")
+                logger.warning(
+                    f"[PromptManager] Could not write shared prompt override: {e}"
+                )
 
         if not repo_written and not shared_written:
             raise RuntimeError(f"Failed to persist prompt '{clean_name}' to disk.")
@@ -468,7 +490,11 @@ class PromptManager:
         for item in cls.list_prompts():
             if item["name"] == clean_name:
                 return item
-        return {"name": clean_name, "content": normalized_content, "is_customized": True}
+        return {
+            "name": clean_name,
+            "content": normalized_content,
+            "is_customized": True,
+        }
 
     @classmethod
     def reset_prompt(cls, prompt_name: str, updated_by: str = "") -> Dict[str, Any]:
@@ -489,7 +515,9 @@ class PromptManager:
                     try:
                         cls._atomic_write(repo_path, default_text)
                     except Exception as e:
-                        logger.warning(f"[PromptManager] Failed restoring default to {repo_path}: {e}")
+                        logger.warning(
+                            f"[PromptManager] Failed restoring default to {repo_path}: {e}"
+                        )
 
         shared_dir = cls._get_shared_overrides_dir()
         if shared_dir:
@@ -498,10 +526,14 @@ class PromptManager:
                 try:
                     os.remove(override_path)
                 except Exception as e:
-                    logger.warning(f"[PromptManager] Failed removing override {override_path}: {e}")
+                    logger.warning(
+                        f"[PromptManager] Failed removing override {override_path}: {e}"
+                    )
 
         cls.clear_cache()
-        logger.info(f"[PromptManager] Prompt '{clean_name}.md' reset to default by '{updated_by or 'staff'}'")
+        logger.info(
+            f"[PromptManager] Prompt '{clean_name}.md' reset to default by '{updated_by or 'staff'}'"
+        )
 
         for item in cls.list_prompts():
             if item["name"] == clean_name:

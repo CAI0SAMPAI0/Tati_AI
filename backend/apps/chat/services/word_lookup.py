@@ -53,7 +53,9 @@ class WordLookupService:
                 cached = dict(cached)
         if cached is not None:
             if not cached.get("audio_b64") or cached.get("accent") != resolved_accent:
-                cached["audio_b64"] = AudioService.text_to_speech(cleaned_alpha, accent=resolved_accent)
+                cached["audio_b64"] = AudioService.text_to_speech(
+                    cleaned_alpha, accent=resolved_accent
+                )
                 cached["audio"] = cached["audio_b64"]
                 cached["accent"] = resolved_accent
             return cached
@@ -63,8 +65,13 @@ class WordLookupService:
                 cached_data = cache.get(cache_key)
                 if cached_data and isinstance(cached_data, dict):
                     cached_copy = dict(cached_data)
-                    if not cached_copy.get("audio_b64") or cached_copy.get("accent") != resolved_accent:
-                        cached_copy["audio_b64"] = AudioService.text_to_speech(cleaned_alpha, accent=resolved_accent)
+                    if (
+                        not cached_copy.get("audio_b64")
+                        or cached_copy.get("accent") != resolved_accent
+                    ):
+                        cached_copy["audio_b64"] = AudioService.text_to_speech(
+                            cleaned_alpha, accent=resolved_accent
+                        )
                         cached_copy["audio"] = cached_copy["audio_b64"]
                         cached_copy["accent"] = resolved_accent
                     with _LOCAL_WORD_CACHE_LOCK:
@@ -103,18 +110,34 @@ class WordLookupService:
     def _fetch_google_translation(cls, text: str) -> Optional[str]:
         import urllib.parse
         import urllib.request
+
         try:
             url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=pt&dt=t&q={urllib.parse.quote(text)}"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            )
             with urllib.request.urlopen(req, timeout=4.0) as response:
                 if response.status == 200:
                     data = json.loads(response.read().decode("utf-8"))
-                    if data and isinstance(data, list) and len(data) > 0 and isinstance(data[0], list):
-                        translated = "".join([part[0] for part in data[0] if part and len(part) > 0 and part[0]])
+                    if (
+                        data
+                        and isinstance(data, list)
+                        and len(data) > 0
+                        and isinstance(data[0], list)
+                    ):
+                        translated = "".join(
+                            [
+                                part[0]
+                                for part in data[0]
+                                if part and len(part) > 0 and part[0]
+                            ]
+                        )
                         if translated and translated.strip():
                             return translated.strip()
         except Exception as e:
-            logger.warning(f"[WordLookup] Google Translate fallback failed for '{text}': {e}")
+            logger.warning(
+                f"[WordLookup] Google Translate fallback failed for '{text}': {e}"
+            )
         return None
 
     @classmethod
@@ -135,7 +158,9 @@ class WordLookupService:
         is_sentence = len(word.split()) > 1
 
         if is_sentence:
-            system_instruction = PromptManager.get_prompt("word_analysis", section="Sentence Translation System Instruction")
+            system_instruction = PromptManager.get_prompt(
+                "word_analysis", section="Sentence Translation System Instruction"
+            )
             if not system_instruction:
                 system_instruction = (
                     "You are an expert English-to-Portuguese translator for language learners. "
@@ -143,20 +168,25 @@ class WordLookupService:
                     "Return a JSON object with keys: 'word', 'translation', 'portuguese_explanation', 'partOfSpeech', 'phonetic'. "
                     "Respond with valid JSON ONLY. No markdown ticks, no emojis."
                 )
-            user_content = PromptManager.get_prompt("word_analysis", section="Sentence Translation User Content", word=word)
+            user_content = PromptManager.get_prompt(
+                "word_analysis", section="Sentence Translation User Content", word=word
+            )
             if not user_content:
-                user_content = f"Translate to Brazilian Portuguese: \"{word}\""
+                user_content = f'Translate to Brazilian Portuguese: "{word}"'
         else:
-            system_instruction = PromptManager.get_prompt("word_analysis", section="System Instruction")
+            system_instruction = PromptManager.get_prompt(
+                "word_analysis", section="System Instruction"
+            )
             if not system_instruction:
                 system_instruction = (
                     "You are an expert English-Portuguese linguistic dictionary for English learners. "
                     "Respond with valid JSON ONLY with keys: 'word', 'lemma', 'partOfSpeech', 'phonetic', 'translation', 'portuguese_explanation'."
                 )
-            user_content = PromptManager.get_prompt("word_analysis", section="User Content", word=word)
+            user_content = PromptManager.get_prompt(
+                "word_analysis", section="User Content", word=word
+            )
             if not user_content:
-                user_content = f"Define and translate the English word: \"{word}\""
-
+                user_content = f'Define and translate the English word: "{word}"'
 
         # 1. Tentativa via Groq
         groq_models = [
@@ -189,10 +219,16 @@ class WordLookupService:
                     data = json.loads(raw_json)
                     if data.get("translation") and data.get("translation") != word:
                         sanitized = cls._sanitize_data(data, word)
-                        AICache.set_llm_response(f"word_definition:{clean_word}", json.dumps(sanitized), ttl=604800)
+                        AICache.set_llm_response(
+                            f"word_definition:{clean_word}",
+                            json.dumps(sanitized),
+                            ttl=604800,
+                        )
                         return sanitized
                 except Exception as e:
-                    logger.debug(f"[WordLookup] Groq model '{model_name}' failed for '{word}': {e}")
+                    logger.debug(
+                        f"[WordLookup] Groq model '{model_name}' failed for '{word}': {e}"
+                    )
 
         # 2. Fallback para Gemini
         gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY_1")
@@ -206,6 +242,7 @@ class WordLookupService:
             ]
             try:
                 import google.generativeai as genai
+
                 genai.configure(api_key=gemini_key)
 
                 for g_model in gemini_models:
@@ -217,12 +254,21 @@ class WordLookupService:
                         match = re.search(r"\{.*\}", raw_text, re.DOTALL)
                         if match:
                             data = json.loads(match.group(0))
-                            if data.get("translation") and data.get("translation") != word:
+                            if (
+                                data.get("translation")
+                                and data.get("translation") != word
+                            ):
                                 sanitized = cls._sanitize_data(data, word)
-                                AICache.set_llm_response(f"word_definition:{clean_word}", json.dumps(sanitized), ttl=604800)
+                                AICache.set_llm_response(
+                                    f"word_definition:{clean_word}",
+                                    json.dumps(sanitized),
+                                    ttl=604800,
+                                )
                                 return sanitized
                     except Exception as e:
-                        logger.debug(f"[WordLookup] Gemini model '{g_model}' failed for '{word}': {e}")
+                        logger.debug(
+                            f"[WordLookup] Gemini model '{g_model}' failed for '{word}': {e}"
+                        )
             except Exception as e:
                 logger.warning(f"[WordLookup] Gemini init failed for '{word}': {e}")
 
@@ -245,7 +291,11 @@ class WordLookupService:
     def _sanitize_data(cls, data: Dict[str, Any], default_word: str) -> Dict[str, Any]:
         translation = strip_emojis(str(data.get("translation") or "")).strip()
         # Se tradução veio vazia ou genérica, usa Google Translate
-        if not translation or translation.lower() == default_word.lower() or "termo em ingl" in translation.lower():
+        if (
+            not translation
+            or translation.lower() == default_word.lower()
+            or "termo em ingl" in translation.lower()
+        ):
             gt_trans = cls._fetch_google_translation(default_word)
             if gt_trans:
                 translation = gt_trans
@@ -258,11 +308,17 @@ class WordLookupService:
         return {
             "word": strip_emojis(str(data.get("word") or default_word)),
             "lemma": strip_emojis(str(data.get("lemma") or default_word)),
-            "partOfSpeech": strip_emojis(str(data.get("partOfSpeech") or ("sentence" if is_sentence else "word"))),
+            "partOfSpeech": strip_emojis(
+                str(data.get("partOfSpeech") or ("sentence" if is_sentence else "word"))
+            ),
             "phonetic": phonetic,
             "translation": translation,
-            "english_definition": strip_emojis(str(data.get("english_definition") or "")),
-            "portuguese_explanation": strip_emojis(str(data.get("portuguese_explanation") or "")),
+            "english_definition": strip_emojis(
+                str(data.get("english_definition") or "")
+            ),
+            "portuguese_explanation": strip_emojis(
+                str(data.get("portuguese_explanation") or "")
+            ),
             "example": strip_emojis(str(data.get("example") or "")),
             "example_pt": strip_emojis(str(data.get("example_pt") or "")),
         }

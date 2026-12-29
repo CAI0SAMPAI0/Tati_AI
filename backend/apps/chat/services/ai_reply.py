@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from groq import Groq
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.authentication.models import User
 from apps.users.services import StreakService, XPService
@@ -47,7 +47,9 @@ class AIService:
         Gera resposta síncrona simples (texto direto sem áudio nem persistência),
         usada por serviços analíticos como insights pedagógicos no dashboard.
         """
-        sys_prompt = "You are Teacher Tatiana Duarte, an encouraging and expert English teacher."
+        sys_prompt = (
+            "You are Teacher Tatiana Duarte, an encouraging and expert English teacher."
+        )
         user_content = ""
         for m in messages:
             if m.get("role") == "system":
@@ -62,7 +64,9 @@ class AIService:
 
         def _qr_llama():
             try:
-                candidate = call_meta_llama(messages_payload, temperature=0.7, max_tokens=400)
+                candidate = call_meta_llama(
+                    messages_payload, temperature=0.7, max_tokens=400
+                )
                 if candidate:
                     return strip_emojis(candidate.strip())
             except Exception:
@@ -123,16 +127,26 @@ class AIService:
 
         # Verifica se o usuário digitou o comando /finish
         clean_user_lower = user_text.strip().lower()
-        if clean_user_lower in ["/finish", "/fim", "/encerrar", "/end", "/stop"] or clean_user_lower.startswith("/finish"):
+        if clean_user_lower in [
+            "/finish",
+            "/fim",
+            "/encerrar",
+            "/end",
+            "/stop",
+        ] or clean_user_lower.startswith("/finish"):
             if LevelingService.is_leveling_conversation(user, conversation_id):
-                res = LevelingService.finish_leveling_early(user, conversation_id, accent=accent)
+                res = LevelingService.finish_leveling_early(
+                    user, conversation_id, accent=accent
+                )
                 if on_token and isinstance(res, dict) and res.get("reply"):
                     for w in res["reply"].split(" "):
                         on_token(w + " ")
                 return res
 
         if LevelingService.is_leveling_conversation(user, conversation_id):
-            res = LevelingService.process_leveling_step(user, conversation_id, user_text, accent=accent)
+            res = LevelingService.process_leveling_step(
+                user, conversation_id, user_text, accent=accent
+            )
             if on_token and isinstance(res, dict) and res.get("reply"):
                 for w in res["reply"].split(" "):
                     on_token(w + " ")
@@ -146,7 +160,11 @@ class AIService:
 
         # Verifica autorização na conversa se ela já existir
         conv = Conversation.objects.filter(id=conversation_id).first()
-        if conv and str(getattr(conv, "username", "") or "").strip().lower() != str(getattr(user, "username", "") or "").strip().lower():
+        if (
+            conv
+            and str(getattr(conv, "username", "") or "").strip().lower()
+            != str(getattr(user, "username", "") or "").strip().lower()
+        ):
             raise HttpError(403, "Acesso não autorizado a esta conversa.")
 
         # 1. Salva mensagem do usuário com áudio da voz (se houver, e a menos que já tenha sido salva/editada)
@@ -161,7 +179,9 @@ class AIService:
             )
 
         # 2. Constrói histórico com Compressão e Retenção de Dados + Memória Persistente Cross-Sistema
-        memory_summary, active_dialog = build_conversation_context(conversation_id, max_recent=8)
+        memory_summary, active_dialog = build_conversation_context(
+            conversation_id, max_recent=8
+        )
         has_prior_turns = (
             bool(memory_summary)
             or any(m.get("role") == "assistant" for m in active_dialog)
@@ -176,7 +196,9 @@ class AIService:
                 user, exclude_conversation_id=conversation_id
             )
         except Exception as mem_err:
-            logger.debug(f"[StudentMemory] Failed loading cross-system dossier: {mem_err}")
+            logger.debug(
+                f"[StudentMemory] Failed loading cross-system dossier: {mem_err}"
+            )
 
         combined_memory_parts = []
         if cross_system_memory:
@@ -205,17 +227,15 @@ class AIService:
             if conv and (conv.is_simulation or conv.simulation_id):
                 is_simulation = True
                 if conv.simulation_id:
-                    sim_scenario_details = (
-                        _get_scenario_details(str(conv.simulation_id))
-                        or _get_scenario_details(f"cefr_sim_{conv.simulation_id}")
-                    )
+                    sim_scenario_details = _get_scenario_details(
+                        str(conv.simulation_id)
+                    ) or _get_scenario_details(f"cefr_sim_{conv.simulation_id}")
             elif str(conversation_id).startswith("sim_"):
                 is_simulation = True
                 raw_sim_id = str(conversation_id).replace("sim_", "")
-                sim_scenario_details = (
-                    _get_scenario_details(raw_sim_id)
-                    or _get_scenario_details(f"cefr_sim_{raw_sim_id}")
-                )
+                sim_scenario_details = _get_scenario_details(
+                    raw_sim_id
+                ) or _get_scenario_details(f"cefr_sim_{raw_sim_id}")
         except Exception as sim_check_err:
             logger.debug(f"[Simulation Check] {sim_check_err}")
 
@@ -229,7 +249,11 @@ class AIService:
             tz = ZoneInfo(user_tz)
             now_local = datetime.now(tz)
             hour = now_local.hour
-            period = "morning" if 5 <= hour < 12 else ("afternoon" if 12 <= hour < 18 else "evening")
+            period = (
+                "morning"
+                if 5 <= hour < 12
+                else ("afternoon" if 12 <= hour < 18 else "evening")
+            )
             if has_prior_turns:
                 time_instruction = (
                     "- ONGOING CONVERSATION: You have ALREADY greeted the student earlier in this chat. "
@@ -244,7 +268,12 @@ class AIService:
             pass
 
         if is_simulation and sim_scenario_details:
-            student_level = difficulty or getattr(user, "level", None) or sim_scenario_details.get("difficulty") or "A2"
+            student_level = (
+                difficulty
+                or getattr(user, "level", None)
+                or sim_scenario_details.get("difficulty")
+                or "A2"
+            )
             level_rules = _get_level_prompt_rules(student_level)
             scenario_prompt = (
                 sim_scenario_details.get("system_prompt")
@@ -295,8 +324,12 @@ class AIService:
                     messages_payload, temperature=0.7, max_tokens=500, on_token=on_token
                 )
                 if candidate:
-                    print(f"[AI Model] Resposta gerada via Meta Llama: {LLAMA_MODEL_NAME}")
-                    logger.info(f"[AI Model] Resposta gerada via Meta Llama: {LLAMA_MODEL_NAME}")
+                    print(
+                        f"[AI Model] Resposta gerada via Meta Llama: {LLAMA_MODEL_NAME}"
+                    )
+                    logger.info(
+                        f"[AI Model] Resposta gerada via Meta Llama: {LLAMA_MODEL_NAME}"
+                    )
                     return candidate, LLAMA_MODEL_NAME
             except Exception as llama_err:
                 logger.warning(f"[AI] Falha inesperada no Meta Llama: {llama_err}")
@@ -317,11 +350,11 @@ class AIService:
                 speaker = "Student" if turn.get("role") == "user" else "Teacher Tati"
                 history_lines.append(f"{speaker}: {turn.get('content', '')}")
             transcript_block = (
-                "\n".join(history_lines) if history_lines else f"Student: {current_user_turn}"
+                "\n".join(history_lines)
+                if history_lines
+                else f"Student: {current_user_turn}"
             )
-            prompt_full = (
-                f"{sys_prompt}\n\n=== CURRENT CONVERSATION ===\n{transcript_block}\nTeacher Tati:"
-            )
+            prompt_full = f"{sys_prompt}\n\n=== CURRENT CONVERSATION ===\n{transcript_block}\nTeacher Tati:"
             return call_gemini_chat(prompt_full, on_token=on_token)
 
         step_map = {
@@ -419,12 +452,16 @@ class AIService:
         # Gera áudio via Edge TTS de forma resiliente
         from .audio import AudioService
 
-        clean_tts_reply = re.sub(r"\[ATTACHED_DOCUMENT:.*?\]", "", reply_text, flags=re.DOTALL).strip()
+        clean_tts_reply = re.sub(
+            r"\[ATTACHED_DOCUMENT:.*?\]", "", reply_text, flags=re.DOTALL
+        ).strip()
         audio_b64 = None
         try:
             audio_b64 = AudioService.text_to_speech(clean_tts_reply, accent=user_accent)
         except Exception as tts_err:
-            logger.warning(f"[Chat] Falha no TTS (mensagem textual salva com sucesso): {tts_err}")
+            logger.warning(
+                f"[Chat] Falha no TTS (mensagem textual salva com sucesso): {tts_err}"
+            )
 
         if audio_b64:
             msg.audio_b64 = audio_b64
@@ -470,11 +507,17 @@ class AIService:
             )
             if not conv or conv.is_simulation:
                 return None
-            if user is not None and conv.username != user.username and not getattr(user, "is_teacher", False):
+            if (
+                user is not None
+                and conv.username != user.username
+                and not getattr(user, "is_teacher", False)
+            ):
                 return None
 
             current_title = (conv.title or "").strip()
-            if current_title.startswith("CEFR Leveling") or current_title.startswith("Simulation:"):
+            if current_title.startswith("CEFR Leveling") or current_title.startswith(
+                "Simulation:"
+            ):
                 return None
 
             placeholder_titles = {
@@ -511,7 +554,9 @@ class AIService:
                     )
 
                 groq_model = getattr(
-                    settings, "GROQ_MODEL", os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+                    settings,
+                    "GROQ_MODEL",
+                    os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
                 )
                 for key in keys:
                     try:
@@ -529,11 +574,15 @@ class AIService:
                             generated_title = " ".join(words)
                             break
                     except Exception as g_err:
-                        logger.warning(f"[Chat Title] Falha na chamada do Groq: {g_err}")
+                        logger.warning(
+                            f"[Chat Title] Falha na chamada do Groq: {g_err}"
+                        )
 
             # Fallback inteligente com as primeiras palavras significativas da mensagem
             if not generated_title:
-                clean_words = [w for w in re.findall(r"[A-Za-z0-9']+", user_text) if len(w) > 1]
+                clean_words = [
+                    w for w in re.findall(r"[A-Za-z0-9']+", user_text) if len(w) > 1
+                ]
                 if clean_words:
                     stopwords = {
                         "hi",
@@ -564,11 +613,15 @@ class AIService:
                     generated_title = "English Practice with Teacher Tati"
 
             if generated_title:
-                Conversation.objects.filter(id=conversation_id).update(title=generated_title)
+                Conversation.objects.filter(id=conversation_id).update(
+                    title=generated_title
+                )
                 logger.info(
                     f"[Chat Title] Título gerado com sucesso para conversa {conversation_id}: '{generated_title}'"
                 )
                 return generated_title
         except Exception as err:
-            logger.error(f"[Chat Title] Erro ao gerar título de conversa: {err}", exc_info=True)
+            logger.error(
+                f"[Chat Title] Erro ao gerar título de conversa: {err}", exc_info=True
+            )
         return None

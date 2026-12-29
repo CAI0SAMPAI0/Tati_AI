@@ -1,12 +1,3 @@
-"""
-Telemetria leve de latência, uso de tokens e erros de IA + Colab + Backups.
-
-- Armazena contadores agregados no Redis (compartilhados entre réplicas Gunicorn e Celery, <10 KB de RAM).
-- Nunca levanta exceção se o Redis estiver indisponível.
-- Expõe resumo JSON para o Dashboard Admin (`/dashboard/system/health`) e formato Prometheus
-  para scraping do Grafana (`/metrics/prometheus`).
-"""
-
 from __future__ import annotations
 
 import json
@@ -86,11 +77,19 @@ def record_ai_call(
         existing["calls"] = int(existing.get("calls", 0)) + 1
         if not ok:
             existing["errors"] = int(existing.get("errors", 0)) + 1
-        existing["input_tokens"] = int(existing.get("input_tokens", 0)) + max(0, int(input_tokens or 0))
-        existing["output_tokens"] = int(existing.get("output_tokens", 0)) + max(0, int(output_tokens or 0))
+        existing["input_tokens"] = int(existing.get("input_tokens", 0)) + max(
+            0, int(input_tokens or 0)
+        )
+        existing["output_tokens"] = int(existing.get("output_tokens", 0)) + max(
+            0, int(output_tokens or 0)
+        )
         existing["total_tokens"] = int(existing.get("total_tokens", 0)) + total_tokens
-        existing["total_latency_ms"] = round(float(existing.get("total_latency_ms", 0.0)) + lat, 2)
-        existing["max_latency_ms"] = round(max(float(existing.get("max_latency_ms", 0.0)), lat), 2)
+        existing["total_latency_ms"] = round(
+            float(existing.get("total_latency_ms", 0.0)) + lat, 2
+        )
+        existing["max_latency_ms"] = round(
+            max(float(existing.get("max_latency_ms", 0.0)), lat), 2
+        )
         existing["last_seen"] = datetime.now(timezone.utc).isoformat()
 
         cache.set(bucket_key, existing, timeout=AI_METRICS_TTL_SEC)
@@ -190,19 +189,25 @@ def render_prometheus_metrics() -> str:
         lbl = f'feature="{row["feature"]}",provider="{row["provider"]}",model="{row["model"]}"'
         lines.append(f'tati_ai_llm_calls_total{{{lbl}}} {row["calls"]}')
 
-    lines.append("# HELP tati_ai_llm_errors_total Total de erros em chamadas de IA/Colab")
+    lines.append(
+        "# HELP tati_ai_llm_errors_total Total de erros em chamadas de IA/Colab"
+    )
     lines.append("# TYPE tati_ai_llm_errors_total counter")
     for row in summary.get("by_feature", []):
         lbl = f'feature="{row["feature"]}",provider="{row["provider"]}",model="{row["model"]}"'
         lines.append(f'tati_ai_llm_errors_total{{{lbl}}} {row["errors"]}')
 
-    lines.append("# HELP tati_ai_llm_tokens_total Total de tokens consumidos por feature/provedor")
+    lines.append(
+        "# HELP tati_ai_llm_tokens_total Total de tokens consumidos por feature/provedor"
+    )
     lines.append("# TYPE tati_ai_llm_tokens_total counter")
     for row in summary.get("by_feature", []):
         lbl = f'feature="{row["feature"]}",provider="{row["provider"]}",model="{row["model"]}"'
         lines.append(f'tati_ai_llm_tokens_total{{{lbl}}} {row["total_tokens"]}')
 
-    lines.append("# HELP tati_ai_llm_latency_ms_avg Latência média em ms por feature/provedor")
+    lines.append(
+        "# HELP tati_ai_llm_latency_ms_avg Latência média em ms por feature/provedor"
+    )
     lines.append("# TYPE tati_ai_llm_latency_ms_avg gauge")
     for row in summary.get("by_feature", []):
         lbl = f'feature="{row["feature"]}",provider="{row["provider"]}",model="{row["model"]}"'

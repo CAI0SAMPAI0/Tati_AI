@@ -39,7 +39,9 @@ def get_verified_sender_email() -> str | None:
     if _CACHED_BREVO_VERIFIED_SENDER:
         return _CACHED_BREVO_VERIFIED_SENDER
 
-    brevo_key = _resolve_pkg_hook("get_brevo_api_key", _ORIG_GET_BREVO_API_KEY, get_brevo_api_key)()
+    brevo_key = _resolve_pkg_hook(
+        "get_brevo_api_key", _ORIG_GET_BREVO_API_KEY, get_brevo_api_key
+    )()
     if brevo_key:
         try:
             with httpx.Client(timeout=5.0) as client:
@@ -109,7 +111,7 @@ def _normalize_smtp_host(raw: str) -> str:
         host = host[3:]
     for prefix in ("smtp://", "smtps://", "http://", "https://"):
         if host.lower().startswith(prefix):
-            host = host[len(prefix):]
+            host = host[len(prefix) :]
     host = host.strip().strip("/")
     if host.lower() == "gmail.com":
         return "smtp.gmail.com"
@@ -208,10 +210,17 @@ class BrevoEmailService:
 
         raw_backend = getattr(settings, "EMAIL_BACKEND", None)
         email_backend = (
-            raw_backend
-            if raw_backend is not None
-            else os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
-        ).strip().strip('"').strip("'")
+            (
+                raw_backend
+                if raw_backend is not None
+                else os.getenv(
+                    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+                )
+            )
+            .strip()
+            .strip('"')
+            .strip("'")
+        )
 
         raw_host = getattr(settings, "EMAIL_HOST", None)
         smtp_host = _normalize_smtp_host(
@@ -222,17 +231,29 @@ class BrevoEmailService:
 
         raw_user = getattr(settings, "EMAIL_HOST_USER", None)
         smtp_user = (
-            raw_user
-            if raw_user is not None
-            else (os.getenv("EMAIL_HOST_USER") or os.getenv("SMTP_USER", ""))
-        ).strip().strip('"').strip("'")
+            (
+                raw_user
+                if raw_user is not None
+                else (os.getenv("EMAIL_HOST_USER") or os.getenv("SMTP_USER", ""))
+            )
+            .strip()
+            .strip('"')
+            .strip("'")
+        )
 
         raw_pass = getattr(settings, "EMAIL_HOST_PASSWORD", None)
         smtp_pass = (
-            raw_pass
-            if raw_pass is not None
-            else (os.getenv("EMAIL_HOST_PASSWORD") or os.getenv("SMTP_PASSWORD", ""))
-        ).strip().strip('"').strip("'")
+            (
+                raw_pass
+                if raw_pass is not None
+                else (
+                    os.getenv("EMAIL_HOST_PASSWORD") or os.getenv("SMTP_PASSWORD", "")
+                )
+            )
+            .strip()
+            .strip('"')
+            .strip("'")
+        )
 
         smtp_port = int(
             getattr(settings, "EMAIL_PORT", None)
@@ -241,7 +262,9 @@ class BrevoEmailService:
             or 587
         )
         use_ssl = bool(getattr(settings, "EMAIL_USE_SSL", smtp_port == 465))
-        use_tls = bool(getattr(settings, "EMAIL_USE_TLS", smtp_port == 587 and not use_ssl))
+        use_tls = bool(
+            getattr(settings, "EMAIL_USE_TLS", smtp_port == 587 and not use_ssl)
+        )
         if use_ssl and use_tls:
             use_tls = False
         smtp_timeout = int(getattr(settings, "EMAIL_TIMEOUT", 12))
@@ -275,7 +298,9 @@ class BrevoEmailService:
             token in email_backend.lower()
             for token in ("locmem", "console", "dummy", "filebased")
         )
-        if (smtp_host and smtp_user and smtp_pass) or (is_non_smtp_backend and smtp_host):
+        if (smtp_host and smtp_user and smtp_pass) or (
+            is_non_smtp_backend and smtp_host
+        ):
             try:
                 from django.core.mail import EmailMultiAlternatives, get_connection
 
@@ -306,13 +331,23 @@ class BrevoEmailService:
                         try:
                             raw_bytes = base64.b64decode(content_b64)
                             mime_type, _ = mimetypes.guess_type(att_name)
-                            msg.attach(att_name, raw_bytes, mime_type or "application/octet-stream")
+                            msg.attach(
+                                att_name,
+                                raw_bytes,
+                                mime_type or "application/octet-stream",
+                            )
                         except Exception as att_err:
-                            logger.warning(f"[SMTP] Error attaching file {att_name}: {att_err}")
+                            logger.warning(
+                                f"[SMTP] Error attaching file {att_name}: {att_err}"
+                            )
 
                 sent_count = msg.send(fail_silently=False)
                 if sent_count and sent_count > 0:
-                    provider_label = "Gmail SMTP" if "gmail" in smtp_host.lower() else f"SMTP ({smtp_host})"
+                    provider_label = (
+                        "Gmail SMTP"
+                        if "gmail" in smtp_host.lower()
+                        else f"SMTP ({smtp_host})"
+                    )
                     logger.info(
                         f"[{provider_label}] E-mail enviado com sucesso para {to_email} (from={smtp_from_header})"
                     )
@@ -335,7 +370,9 @@ class BrevoEmailService:
                 )
                 diagnostics["attempts"].append(
                     {
-                        "provider": "Gmail SMTP" if "gmail" in smtp_host.lower() else "SMTP",
+                        "provider": (
+                            "Gmail SMTP" if "gmail" in smtp_host.lower() else "SMTP"
+                        ),
                         "host": smtp_host,
                         "error": str(e),
                     }
@@ -371,7 +408,10 @@ class BrevoEmailService:
             }
             if attachments:
                 payload["attachment"] = [
-                    {"content": att.get("content", ""), "name": att.get("name", "attachment.pdf")}
+                    {
+                        "content": att.get("content", ""),
+                        "name": att.get("name", "attachment.pdf"),
+                    }
                     for att in attachments
                 ]
 
@@ -420,10 +460,13 @@ class BrevoEmailService:
                 resend_sender = (
                     os.getenv("RESEND_FROM")
                     or os.getenv("SMTP_FROM")
-                    or sender_email
+                    or os.getenv("DEFAULT_FROM_EMAIL")
+                    or ""
                 ).strip()
                 if not resend_sender:
-                    raise ValueError("RESEND_FROM não configurado nas variáveis de ambiente.")
+                    raise ValueError(
+                        "RESEND_FROM não configurado nas variáveis de ambiente."
+                    )
                 resend_payload = {
                     "from": resend_sender,
                     "to": [to_email],
@@ -432,7 +475,10 @@ class BrevoEmailService:
                 }
                 if attachments:
                     resend_payload["attachments"] = [
-                        {"content": att.get("content", ""), "filename": att.get("name", "attachment.pdf")}
+                        {
+                            "content": att.get("content", ""),
+                            "filename": att.get("name", "attachment.pdf"),
+                        }
                         for att in attachments
                     ]
                 resend_headers = {

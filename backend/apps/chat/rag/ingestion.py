@@ -8,7 +8,14 @@ from .chunking import SmartChunker
 logger = logging.getLogger(__name__)
 
 # Diretórios e pastas proibidas para proteção estrita de privacidade
-FORBIDDEN_KEYWORDS = ["PESSOAIS", "pessoais", "Personal", "personal", "privado", "private"]
+FORBIDDEN_KEYWORDS = [
+    "PESSOAIS",
+    "pessoais",
+    "Personal",
+    "personal",
+    "privado",
+    "private",
+]
 
 
 class DocumentIngestion:
@@ -19,12 +26,14 @@ class DocumentIngestion:
     - Apresentações PowerPoint (.pptx).
     - Documentos Markdown (.md) e Texto plano (.txt).
     - Conector para a pasta do Google Drive da Tatiana.
-    
+
     REGRA DE SEGURANÇA E PRIVACIDADE INVIOLÁVEL:
     Nunca acessa ou ingere pastas com o nome 'PESSOAIS'.
     """
 
-    def __init__(self, chunker: Optional[SmartChunker] = None, vector_store: Optional[Any] = None):
+    def __init__(
+        self, chunker: Optional[SmartChunker] = None, vector_store: Optional[Any] = None
+    ):
         self.chunker = chunker or SmartChunker()
         self.vector_store = vector_store
 
@@ -34,10 +43,14 @@ class DocumentIngestion:
         upper = path_or_name.upper()
         return any(f.upper() in upper for f in FORBIDDEN_KEYWORDS)
 
-    def extract_from_pdf(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
+    def extract_from_pdf(
+        self, file_path: str, title: Optional[str] = None
+    ) -> List[DocumentChunk]:
         """Extrai texto e metadados de arquivo PDF página a página."""
         if self.is_forbidden_path(file_path):
-            logger.warning(f"[RAG Ingestion] Arquivo ignorado por regra de privacidade: {file_path}")
+            logger.warning(
+                f"[RAG Ingestion] Arquivo ignorado por regra de privacidade: {file_path}"
+            )
             return []
 
         doc_title = title or os.path.splitext(os.path.basename(file_path))[0]
@@ -62,9 +75,13 @@ class DocumentIngestion:
                             page=page_num + 1,
                         )
                         chunks.extend(page_chunks)
-            logger.info(f"[RAG Ingestion] PDF '{doc_title}' processado: {len(chunks)} chunks gerados.")
+            logger.info(
+                f"[RAG Ingestion] PDF '{doc_title}' processado: {len(chunks)} chunks gerados."
+            )
         except Exception as e:
-            logger.warning(f"[RAG Ingestion] PyMuPDF falhou para '{file_path}': {e}. Tentando pypdf...")
+            logger.warning(
+                f"[RAG Ingestion] PyMuPDF falhou para '{file_path}': {e}. Tentando pypdf..."
+            )
             try:
                 from pypdf import PdfReader
 
@@ -86,7 +103,9 @@ class DocumentIngestion:
 
         return chunks
 
-    def extract_from_markdown_or_txt(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
+    def extract_from_markdown_or_txt(
+        self, file_path: str, title: Optional[str] = None
+    ) -> List[DocumentChunk]:
         """Extrai texto de arquivos Markdown e texto plano."""
         if self.is_forbidden_path(file_path):
             return []
@@ -104,10 +123,14 @@ class DocumentIngestion:
                 page=1,
             )
         except Exception as e:
-            logger.error(f"[RAG Ingestion] Erro ao ler arquivo de texto {file_path}: {e}")
+            logger.error(
+                f"[RAG Ingestion] Erro ao ler arquivo de texto {file_path}: {e}"
+            )
             return []
 
-    def extract_from_pptx(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
+    def extract_from_pptx(
+        self, file_path: str, title: Optional[str] = None
+    ) -> List[DocumentChunk]:
         """Extrai texto de apresentações PowerPoint (.pptx)."""
         if self.is_forbidden_path(file_path):
             return []
@@ -135,15 +158,21 @@ class DocumentIngestion:
                             page=idx + 1,
                         )
                     )
-            logger.info(f"[RAG Ingestion] PPTX '{doc_title}' processado: {len(chunks)} chunks gerados.")
+            logger.info(
+                f"[RAG Ingestion] PPTX '{doc_title}' processado: {len(chunks)} chunks gerados."
+            )
         except ImportError:
-            logger.warning("[RAG Ingestion] python-pptx não instalado. Pulando extração de slides.")
+            logger.warning(
+                "[RAG Ingestion] python-pptx não instalado. Pulando extração de slides."
+            )
         except Exception as e:
             logger.error(f"[RAG Ingestion] Erro ao processar PPTX {file_path}: {e}")
 
         return chunks
 
-    def extract_from_docx(self, file_path: str, title: Optional[str] = None) -> List[DocumentChunk]:
+    def extract_from_docx(
+        self, file_path: str, title: Optional[str] = None
+    ) -> List[DocumentChunk]:
         """Extrai texto de documentos Word (.docx) sem exigir dependências extras."""
         if self.is_forbidden_path(file_path):
             return []
@@ -216,7 +245,9 @@ class DocumentIngestion:
         Garante que nenhuma pasta ou subpasta com nome 'PESSOAIS' seja processada.
         """
         if not os.path.exists(directory_path):
-            logger.warning(f"[RAG Ingestion] Diretório não encontrado: {directory_path}")
+            logger.warning(
+                f"[RAG Ingestion] Diretório não encontrado: {directory_path}"
+            )
             return []
 
         all_chunks: List[DocumentChunk] = []
@@ -247,4 +278,3 @@ class DocumentIngestion:
             f"[RAG Ingestion] Ingestão concluída para {directory_path}: total de {len(all_chunks)} chunks gerados."
         )
         return all_chunks
-

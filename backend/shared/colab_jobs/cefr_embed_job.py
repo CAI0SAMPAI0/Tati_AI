@@ -1,28 +1,3 @@
-"""
-Job executado remotamente em VM GPU T4 do Google Colab via `google-colab-cli`.
-
-Calcula embeddings semânticos reais (384 dimensões, compatíveis com `cefr_documents.embedding vector(384)`)
-usando `BAAI/bge-small-en-v1.5` com `sentence-transformers` em GPU CUDA (fp16) e normalização L2.
-
-Entradas esperadas em `/content/`:
-  - `/content/embed_input.json`:
-      {
-        "model": "BAAI/bge-small-en-v1.5",
-        "batch_size": 64,
-        "items": [{"id": "uuid-or-key", "text": "..."}]
-      }
-
-Saída gerada em `/content/`:
-  - `/content/embed_output.json`:
-      {
-        "model": "BAAI/bge-small-en-v1.5",
-        "dimension": 384,
-        "device": "cuda",
-        "count": N,
-        "vectors": {"uuid-or-key": [float, ...]}
-      }
-"""
-
 from __future__ import annotations
 
 import json
@@ -77,7 +52,10 @@ def main() -> None:
     from sentence_transformers import SentenceTransformer
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"[colab-embed] Carregando '{model_name}' em {device} ({len(items)} itens)...", flush=True)
+    print(
+        f"[colab-embed] Carregando '{model_name}' em {device} ({len(items)} itens)...",
+        flush=True,
+    )
 
     model_kwargs = {"torch_dtype": torch.float16} if device == "cuda" else {}
     model = SentenceTransformer(model_name, device=device, model_kwargs=model_kwargs)

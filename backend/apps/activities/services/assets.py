@@ -8,7 +8,8 @@ import cloudinary.uploader
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"}
+# SVG removido deliberadamente para prevenir Stored XSS via upload de imagens
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".ogg", ".ogv"}
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_VIDEO_BYTES = 80 * 1024 * 1024  # 80 MB
@@ -98,9 +99,16 @@ class FlashcardMediaService:
     """
 
     @classmethod
-    def detect_media_type(cls, filename: str, content_type: str = "") -> tuple[str, str]:
+    def detect_media_type(
+        cls, filename: str, content_type: str = ""
+    ) -> tuple[str, str]:
         ext = os.path.splitext(filename or "")[1].lower()
         ct = (content_type or "").lower()
+
+        if ext == ".svg" or "svg" in ct:
+            raise ValueError(
+                "Formato SVG não é permitido por segurança. Envie PNG, JPG, WEBP, GIF ou AVIF."
+            )
 
         if ext in ALLOWED_VIDEO_EXTS or ct.startswith("video/"):
             if ext not in ALLOWED_VIDEO_EXTS:
@@ -138,7 +146,9 @@ class FlashcardMediaService:
         max_bytes = MAX_VIDEO_BYTES if media_type == "video" else MAX_IMAGE_BYTES
         if len(file_content) > max_bytes:
             limit_mb = max_bytes // (1024 * 1024)
-            raise ValueError(f"Arquivo excede o limite de {limit_mb} MB para {media_type}.")
+            raise ValueError(
+                f"Arquivo excede o limite de {limit_mb} MB para {media_type}."
+            )
 
         content_hash = hashlib.sha256(file_content).hexdigest()[:24]
         cache_key = f"flashcard_media_upload:{media_type}:{content_hash}"
@@ -182,10 +192,10 @@ class FlashcardMediaService:
 
             rel_url = f"/media/flashcard_media/{stored_name}"
             api_base = (
-                os.getenv("API_URL")
-                or os.getenv("BACKEND_BASE_URL")
-                or ""
-            ).strip().rstrip("/")
+                (os.getenv("API_URL") or os.getenv("BACKEND_BASE_URL") or "")
+                .strip()
+                .rstrip("/")
+            )
             if api_base:
                 url = f"{api_base}{rel_url}"
             elif request is not None:

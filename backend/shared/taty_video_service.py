@@ -1,15 +1,3 @@
-"""
-Serviço de Vídeos de Dica da Teacher Taty para Learning Trails.
-
-Modos suportados:
-1. Gravação / Upload Manual (sempre ativo):
-   - A professora grava o vídeo diretamente pela câmera do navegador ou envia um arquivo (.mp4/.webm/.mov).
-   - O vídeo é hospedado no Cloudinary (`tati_ai/trail_videos`) com fallback automático para disco local.
-2. HeyGen API v2 (opcional — pronto para ativar quando a Tatiana configurar as chaves em Agente → Conexões):
-   - Se `heygen.enabled` estiver ligado e `api_key`, `avatar_id` e `voice_id` estiverem configurados,
-     gera o vídeo via HeyGen API v2 e espelha o `.mp4` final no Cloudinary para link permanente.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -38,7 +26,11 @@ class TatyVideoService:
         from apps.activities.services.assets import CloudinaryService
         from shared.integrations_service import StaffIntegrationsService
 
-        hg = StaffIntegrationsService.get_heygen_runtime_config(user) if user is not None else {}
+        hg = (
+            StaffIntegrationsService.get_heygen_runtime_config(user)
+            if user is not None
+            else {}
+        )
         hg_enabled = bool(hg.get("enabled", False))
         hg_has_key = bool(hg.get("api_key"))
         hg_has_avatar = bool(hg.get("avatar_id"))
@@ -78,7 +70,10 @@ class TatyVideoService:
                     public_id=public_id,
                 )
             except Exception as exc:
-                logger.warning("[TatyVideo] Falha ao subir vídeo no Cloudinary (%s); usando disco local.", exc)
+                logger.warning(
+                    "[TatyVideo] Falha ao subir vídeo no Cloudinary (%s); usando disco local.",
+                    exc,
+                )
 
         if not url:
             media_root = Path(str(getattr(settings, "MEDIA_ROOT", "") or "/app/media"))
@@ -88,7 +83,11 @@ class TatyVideoService:
             stored_name = f"{public_id or f'vid_{digest}'}{ext}"
             (out_dir / stored_name).write_bytes(file_bytes)
             rel_url = f"/media/trail_videos/{stored_name}"
-            api_base = (os.getenv("API_URL") or os.getenv("BACKEND_BASE_URL") or "").strip().rstrip("/")
+            api_base = (
+                (os.getenv("API_URL") or os.getenv("BACKEND_BASE_URL") or "")
+                .strip()
+                .rstrip("/")
+            )
             if api_base:
                 url = f"{api_base}{rel_url}"
             elif request is not None:
@@ -140,7 +139,10 @@ class TatyVideoService:
 
         clean_script = re.sub(r"\s+", " ", (script_text or "").strip())
         if len(clean_script) < 5:
-            return {"ok": False, "error": "Escreva um roteiro curto de dica para gerar o vídeo no HeyGen."}
+            return {
+                "ok": False,
+                "error": "Escreva um roteiro curto de dica para gerar o vídeo no HeyGen.",
+            }
         if len(clean_script) > 1200:
             clean_script = clean_script[:1200].rsplit(" ", 1)[0]
 
@@ -201,7 +203,10 @@ class TatyVideoService:
             body = gen_res.json() or {}
             video_id = ((body.get("data") or {}).get("video_id") or "").strip()
             if not video_id:
-                return {"ok": False, "error": f"HeyGen não retornou video_id: {str(body)[:220]}"}
+                return {
+                    "ok": False,
+                    "error": f"HeyGen não retornou video_id: {str(body)[:220]}",
+                }
 
             # Polling de conclusão (até ~4 min)
             remote_video_url = ""
@@ -212,7 +217,10 @@ class TatyVideoService:
                     st_res = client.get(
                         f"{HEYGEN_API_BASE}/v1/video_status.get",
                         params={"video_id": video_id},
-                        headers={"X-Api-Key": hg["api_key"], "Accept": "application/json"},
+                        headers={
+                            "X-Api-Key": hg["api_key"],
+                            "Accept": "application/json",
+                        },
                     )
                     if st_res.status_code == 200:
                         st_data = (st_res.json() or {}).get("data") or {}
@@ -222,8 +230,14 @@ class TatyVideoService:
                             duration_sec = st_data.get("duration")
                             break
                         if st in ("failed", "error"):
-                            err_detail = st_data.get("error") or "Falha no processamento do HeyGen."
-                            return {"ok": False, "error": f"HeyGen falhou: {str(err_detail)[:220]}"}
+                            err_detail = (
+                                st_data.get("error")
+                                or "Falha no processamento do HeyGen."
+                            )
+                            return {
+                                "ok": False,
+                                "error": f"HeyGen falhou: {str(err_detail)[:220]}",
+                            }
                     time.sleep(4.0)
 
             if not remote_video_url:
@@ -236,7 +250,10 @@ class TatyVideoService:
             with httpx.Client(timeout=90.0, follow_redirects=True) as client:
                 dl = client.get(remote_video_url)
                 if dl.status_code != 200 or len(dl.content) < 2048:
-                    return {"ok": False, "error": f"Falha ao baixar o vídeo gerado pelo HeyGen (HTTP {dl.status_code})."}
+                    return {
+                        "ok": False,
+                        "error": f"Falha ao baixar o vídeo gerado pelo HeyGen (HTTP {dl.status_code}).",
+                    }
                 mp4_bytes = dl.content
 
             digest = hashlib.sha256(mp4_bytes).hexdigest()[:16]
@@ -259,7 +276,10 @@ class TatyVideoService:
             }
         except Exception as exc:
             logger.exception("[TatyVideo] Erro HeyGen: %s", exc)
-            return {"ok": False, "error": f"Erro ao gerar vídeo no HeyGen: {str(exc)[:240]}"}
+            return {
+                "ok": False,
+                "error": f"Erro ao gerar vídeo no HeyGen: {str(exc)[:240]}",
+            }
 
     @classmethod
     def suggest_tip_script(
@@ -294,13 +314,23 @@ class TatyVideoService:
             f"dando 1 dica prática e motivadora antes do aluno começar a atividade '{title}' "
             f"(categoria: {cat}, nível: {lvl}). "
             f"{lang_rule} "
-            + (f"Pode mencionar o aluno pelo primeiro nome ({first_name}) no início. " if first_name else "")
-            + (f"Observação extra da professora: {teacher_notes}. " if teacher_notes else "")
+            + (
+                f"Pode mencionar o aluno pelo primeiro nome ({first_name}) no início. "
+                if first_name
+                else ""
+            )
+            + (
+                f"Observação extra da professora: {teacher_notes}. "
+                if teacher_notes
+                else ""
+            )
             + "Retorne APENAS o texto falado puro (sem aspas, sem emojis, sem marcações de palco ou asteriscos)."
         )
 
         try:
-            gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+            gemini_key = (
+                os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+            ).strip()
             if gemini_key:
                 url = (
                     "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -313,7 +343,11 @@ class TatyVideoService:
                     )
                     if r.status_code == 200:
                         cands = (r.json() or {}).get("candidates") or []
-                        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                        parts = (
+                            ((cands[0].get("content") or {}).get("parts") or [])
+                            if cands
+                            else []
+                        )
                         txt = "".join(p.get("text", "") for p in parts).strip()
                         txt = re.sub(r"[*_`#\"“”]+", "", txt).strip()
                         if len(txt) >= 15:

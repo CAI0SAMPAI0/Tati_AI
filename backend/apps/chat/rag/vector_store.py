@@ -30,7 +30,11 @@ class VectorStore:
         self._io_lock = threading.RLock()
 
         try:
-            media_root = getattr(settings, "MEDIA_ROOT", "/app/media") if settings.configured else "media"
+            media_root = (
+                getattr(settings, "MEDIA_ROOT", "/app/media")
+                if settings.configured
+                else "media"
+            )
         except Exception:
             media_root = os.getenv("MEDIA_ROOT", "media")
 
@@ -47,7 +51,9 @@ class VectorStore:
                 self.chunks.append(c)
 
             self._save_to_disk()
-            logger.info(f"[VectorStore] {len(chunks)} chunks adicionados. Total no índice: {len(self.chunks)}.")
+            logger.info(
+                f"[VectorStore] {len(chunks)} chunks adicionados. Total no índice: {len(self.chunks)}."
+            )
 
     _pgvector_ready: Optional[bool] = None
 
@@ -68,12 +74,10 @@ class VectorStore:
 
             with connection.cursor() as cur:
                 cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
-                cur.execute(
-                    """
+                cur.execute("""
                     SELECT 1 FROM information_schema.tables
                     WHERE table_name = 'rag_chunks'
-                    """
-                )
+                    """)
                 if not cur.fetchone():
                     return False
                 cur.execute(
@@ -89,11 +93,15 @@ class VectorStore:
             cls._pgvector_ready = True
             return True
         except Exception as exc:
-            logger.debug(f"[VectorStore] pgvector indisponível (usando fallback JSON): {exc}")
+            logger.debug(
+                f"[VectorStore] pgvector indisponível (usando fallback JSON): {exc}"
+            )
             cls._pgvector_ready = False
             return False
 
-    def upsert_material_chunks_to_db(self, material, chunks: List[DocumentChunk]) -> int:
+    def upsert_material_chunks_to_db(
+        self, material, chunks: List[DocumentChunk]
+    ) -> int:
         """
         Substitui os chunks de um `RagMaterial` diretamente na tabela `rag_chunks`
         (com coluna `vector(384)` no PostgreSQL pgvector), mantendo consumo de RAM próximo de zero
@@ -117,7 +125,9 @@ class VectorStore:
             row = RagChunk(
                 material=material,
                 title=(c.title or material.title)[:255],
-                source=(c.source or material.source_identifier or str(material.id))[:512],
+                source=(c.source or material.source_identifier or str(material.id))[
+                    :512
+                ],
                 doc_type=(c.doc_type or "pdf")[:32],
                 page=c.page,
                 chunk_index=idx,
@@ -139,7 +149,10 @@ class VectorStore:
 
                         # Bulk UPDATE em lote (1 round-trip SQL por 200 chunks — até 100x mais rápido)
                         for i in range(0, len(pg_updates), 200):
-                            batch = [(rid, vec_str) for vec_str, rid in pg_updates[i : i + 200]]
+                            batch = [
+                                (rid, vec_str)
+                                for vec_str, rid in pg_updates[i : i + 200]
+                            ]
                             execute_values(
                                 cur,
                                 """
@@ -159,7 +172,9 @@ class VectorStore:
                                 batch,
                             )
             except Exception as exc:
-                logger.warning(f"[VectorStore] Falha ao gravar pgvector em rag_chunks: {exc}")
+                logger.warning(
+                    f"[VectorStore] Falha ao gravar pgvector em rag_chunks: {exc}"
+                )
 
         logger.info(
             f"[VectorStore] {len(rows_to_create)} chunks persistidos em rag_chunks "
@@ -206,7 +221,18 @@ class VectorStore:
                     rows = cur.fetchall()
 
                 for row in rows:
-                    cid, title, source, doc_type, page, text, meta, mid, rag_src, cos_sim = row
+                    (
+                        cid,
+                        title,
+                        source,
+                        doc_type,
+                        page,
+                        text,
+                        meta,
+                        mid,
+                        rag_src,
+                        cos_sim,
+                    ) = row
                     meta_dict = dict(meta) if isinstance(meta, dict) else {}
                     meta_dict.setdefault("material_id", str(mid))
                     meta_dict.setdefault("rag_source", rag_src)
@@ -224,9 +250,12 @@ class VectorStore:
                         for k, v in filter_metadata.items()
                     ):
                         continue
-                    chunk_tokens = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]+", chunk.text.lower()))
+                    chunk_tokens = set(
+                        re.findall(r"[a-zA-ZÀ-ÿ0-9]+", chunk.text.lower())
+                    )
                     lex_sim = (
-                        len(query_words_set.intersection(chunk_tokens)) / max(len(query_words_set), 1)
+                        len(query_words_set.intersection(chunk_tokens))
+                        / max(len(query_words_set), 1)
                         if query_words_set
                         else 0.0
                     )
@@ -238,7 +267,9 @@ class VectorStore:
             # Fallback portátil (SQLite em testes ou Postgres sem pgvector)
             from apps.dashboard.models import RagChunk
 
-            qs = RagChunk.objects.filter(material__is_active=True).select_related("material")
+            qs = RagChunk.objects.filter(material__is_active=True).select_related(
+                "material"
+            )
             for rc in qs.iterator(chunk_size=250):
                 meta_dict = dict(rc.metadata) if isinstance(rc.metadata, dict) else {}
                 meta_dict.setdefault("material_id", str(rc.material_id))
@@ -258,13 +289,16 @@ class VectorStore:
                 ):
                     continue
                 cos_sim = (
-                    self.embedding_service.cosine_similarity(query_vector, rc.embedding_json)
+                    self.embedding_service.cosine_similarity(
+                        query_vector, rc.embedding_json
+                    )
                     if isinstance(rc.embedding_json, list) and rc.embedding_json
                     else 0.0
                 )
                 chunk_tokens = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]+", chunk.text.lower()))
                 lex_sim = (
-                    len(query_words_set.intersection(chunk_tokens)) / max(len(query_words_set), 1)
+                    len(query_words_set.intersection(chunk_tokens))
+                    / max(len(query_words_set), 1)
                     if query_words_set
                     else 0.0
                 )
@@ -305,13 +339,51 @@ class VectorStore:
             return []
 
         stopwords = {
-            "o", "a", "os", "as", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na",
-            "nos", "nas", "por", "para", "com", "como", "que", "e", "é", "se", "qual", "quais",
-            "quando", "onde", "você", "posso", "dizer", "significa", "the", "an", "at", "to", "for", "of", "and", "is", "are"
+            "o",
+            "a",
+            "os",
+            "as",
+            "um",
+            "uma",
+            "de",
+            "do",
+            "da",
+            "dos",
+            "das",
+            "em",
+            "no",
+            "na",
+            "nos",
+            "nas",
+            "por",
+            "para",
+            "com",
+            "como",
+            "que",
+            "e",
+            "é",
+            "se",
+            "qual",
+            "quais",
+            "quando",
+            "onde",
+            "você",
+            "posso",
+            "dizer",
+            "significa",
+            "the",
+            "an",
+            "at",
+            "to",
+            "for",
+            "of",
+            "and",
+            "is",
+            "are",
         }
 
         query_vector = self.embedding_service.get_embedding(query)
-        raw_tokens = re.findall(r'[a-zA-ZÀ-ÿ0-9]+', query.lower())
+        raw_tokens = re.findall(r"[a-zA-ZÀ-ÿ0-9]+", query.lower())
         query_words = [w for w in raw_tokens if w not in stopwords]
         if not query_words:
             query_words = raw_tokens
@@ -330,13 +402,19 @@ class VectorStore:
                     continue
 
             if chunk.embedding:
-                cos_sim = self.embedding_service.cosine_similarity(query_vector, chunk.embedding)
+                cos_sim = self.embedding_service.cosine_similarity(
+                    query_vector, chunk.embedding
+                )
             else:
                 cos_sim = 0.0
 
-            chunk_tokens = set(re.findall(r'[a-zA-ZÀ-ÿ0-9]+', chunk.text.lower()))
+            chunk_tokens = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]+", chunk.text.lower()))
             intersection = query_words_set.intersection(chunk_tokens)
-            lex_sim = len(intersection) / max(len(query_words_set), 1) if query_words_set else 0.0
+            lex_sim = (
+                len(intersection) / max(len(query_words_set), 1)
+                if query_words_set
+                else 0.0
+            )
 
             hybrid_score = (cos_sim * 0.60) + (lex_sim * 0.40)
 
@@ -368,7 +446,6 @@ class VectorStore:
                 break
 
         return unique_results
-
 
     def _save_to_disk(self):
         """Persiste o índice no disco de forma atômica (temp file + os.replace) segura para multi-thread/multi-worker."""
@@ -403,7 +480,9 @@ class VectorStore:
             with open(self.storage_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
             self.chunks = [DocumentChunk.from_dict(d) for d in data]
-            logger.info(f"[VectorStore] {len(self.chunks)} chunks carregados de {self.storage_file}.")
+            logger.info(
+                f"[VectorStore] {len(self.chunks)} chunks carregados de {self.storage_file}."
+            )
         except Exception as e:
             logger.warning(f"[VectorStore] Falha ao carregar índice do disco: {e}")
 
@@ -427,8 +506,16 @@ class VectorStore:
             kept: List[DocumentChunk] = []
             for c in self.chunks:
                 meta = c.metadata if isinstance(c.metadata, dict) else {}
-                matches_mid = bool(target_mid and str(meta.get("material_id") or "") == target_mid)
-                matches_src = bool(target_src and (c.source == target_src or str(meta.get("source_identifier") or "") == target_src))
+                matches_mid = bool(
+                    target_mid and str(meta.get("material_id") or "") == target_mid
+                )
+                matches_src = bool(
+                    target_src
+                    and (
+                        c.source == target_src
+                        or str(meta.get("source_identifier") or "") == target_src
+                    )
+                )
                 if matches_mid or matches_src:
                     continue
                 kept.append(c)
@@ -456,7 +543,10 @@ class VectorStore:
             meta = c.metadata if isinstance(c.metadata, dict) else {}
             if target_mid and str(meta.get("material_id") or "") == target_mid:
                 count += 1
-            elif target_src and (c.source == target_src or str(meta.get("source_identifier") or "") == target_src):
+            elif target_src and (
+                c.source == target_src
+                or str(meta.get("source_identifier") or "") == target_src
+            ):
                 count += 1
         return count
 

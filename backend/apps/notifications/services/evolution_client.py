@@ -1,14 +1,3 @@
-"""
-Cliente HTTP unificado para Evolution API v2 (https://doc.evolution-api.com).
-
-Substitui o WAHA mantendo compatibilidade total com os endpoints existentes do painel
-(start, restart, stop, QR PNG, keepalive/health) e adicionando:
-- Listagem real de grupos do WhatsApp (`GET /group/fetchAllGroups/{instance}`)
-- Envio de texto para contatos individuais (`55...`) e grupos (`...@g.us`)
-- Envio de imagens (base64 ou URL) com legenda (`POST /message/sendMedia/{instance}`)
-- Suporte nativo a instâncias separadas (`tati_dev_programmer` vs `professor`)
-"""
-
 from __future__ import annotations
 
 import base64
@@ -138,9 +127,15 @@ class EvolutionClient:
             return []
         try:
             with httpx.Client(timeout=8.0) as client:
-                res = client.get(f"{api_url}/instance/fetchInstances", headers=cls.get_headers())
+                res = client.get(
+                    f"{api_url}/instance/fetchInstances", headers=cls.get_headers()
+                )
                 if res.status_code != 200:
-                    logger.warning("[Evolution] fetchInstances HTTP %s: %s", res.status_code, res.text[:200])
+                    logger.warning(
+                        "[Evolution] fetchInstances HTTP %s: %s",
+                        res.status_code,
+                        res.text[:200],
+                    )
                     return []
                 raw_list = res.json()
                 if not isinstance(raw_list, list):
@@ -149,8 +144,14 @@ class EvolutionClient:
                 for item in raw_list:
                     if not isinstance(item, dict):
                         continue
-                    inst_obj = item.get("instance") if isinstance(item.get("instance"), dict) else item
-                    name = str(inst_obj.get("instanceName") or item.get("name") or "").strip()
+                    inst_obj = (
+                        item.get("instance")
+                        if isinstance(item.get("instance"), dict)
+                        else item
+                    )
+                    name = str(
+                        inst_obj.get("instanceName") or item.get("name") or ""
+                    ).strip()
                     if not name:
                         continue
                     raw_state = (
@@ -159,8 +160,12 @@ class EvolutionClient:
                         or inst_obj.get("state")
                         or "close"
                     )
-                    owner_jid = str(item.get("ownerJid") or inst_obj.get("owner") or "").strip()
-                    profile_name = str(item.get("profileName") or inst_obj.get("profileName") or "").strip()
+                    owner_jid = str(
+                        item.get("ownerJid") or inst_obj.get("owner") or ""
+                    ).strip()
+                    profile_name = str(
+                        item.get("profileName") or inst_obj.get("profileName") or ""
+                    ).strip()
                     normalized.append(
                         {
                             "name": name,
@@ -195,7 +200,9 @@ class EvolutionClient:
                 if res.status_code == 200:
                     data = res.json() if res.content else {}
                     inst = data.get("instance") if isinstance(data, dict) else {}
-                    raw = (inst or {}).get("state") or (data.get("state") if isinstance(data, dict) else "")
+                    raw = (inst or {}).get("state") or (
+                        data.get("state") if isinstance(data, dict) else ""
+                    )
                     return _map_evolution_state(raw)
         except Exception as exc:
             logger.debug("[Evolution] get_connection_state(%s) erro: %s", clean, exc)
@@ -206,20 +213,36 @@ class EvolutionClient:
         clean = cls._clean_instance(instance_name)
         api_url = cls.get_api_url()
         if not api_url:
-            return {"success": False, "session": clean, "status": "STOPPED", "error": "EVOLUTION_API_URL não configurada."}
+            return {
+                "success": False,
+                "session": clean,
+                "status": "STOPPED",
+                "error": "EVOLUTION_API_URL não configurada.",
+            }
 
         headers = cls.get_headers(content_type="application/json")
         try:
             state = cls.get_connection_state(clean)
             if state == "WORKING":
-                return {"success": True, "session": clean, "status": "WORKING", "provider": "evolution"}
+                return {
+                    "success": True,
+                    "session": clean,
+                    "status": "WORKING",
+                    "provider": "evolution",
+                }
 
             with httpx.Client(timeout=15.0) as client:
                 # 1. Tenta conectar instância existente
-                conn_res = client.get(f"{api_url}/instance/connect/{clean}", headers=cls.get_headers())
+                conn_res = client.get(
+                    f"{api_url}/instance/connect/{clean}", headers=cls.get_headers()
+                )
                 if conn_res.status_code == 200:
                     data = conn_res.json() if conn_res.content else {}
-                    qr_b64 = data.get("base64") or (data.get("qrcode") or {}).get("base64") or ""
+                    qr_b64 = (
+                        data.get("base64")
+                        or (data.get("qrcode") or {}).get("base64")
+                        or ""
+                    )
                     if qr_b64:
                         cls._cache_qr(clean, qr_b64)
                     return {
@@ -244,7 +267,11 @@ class EvolutionClient:
                 )
                 if create_res.status_code in (200, 201):
                     data = create_res.json() if create_res.content else {}
-                    qr_obj = data.get("qrcode") if isinstance(data.get("qrcode"), dict) else {}
+                    qr_obj = (
+                        data.get("qrcode")
+                        if isinstance(data.get("qrcode"), dict)
+                        else {}
+                    )
                     qr_b64 = qr_obj.get("base64") or data.get("base64") or ""
                     if qr_b64:
                         cls._cache_qr(clean, qr_b64)
@@ -258,10 +285,16 @@ class EvolutionClient:
                     }
 
                 # 3. Se já existia (403/409), força /instance/connect
-                retry_res = client.get(f"{api_url}/instance/connect/{clean}", headers=cls.get_headers())
+                retry_res = client.get(
+                    f"{api_url}/instance/connect/{clean}", headers=cls.get_headers()
+                )
                 if retry_res.status_code == 200:
                     data = retry_res.json() if retry_res.content else {}
-                    qr_b64 = data.get("base64") or (data.get("qrcode") or {}).get("base64") or ""
+                    qr_b64 = (
+                        data.get("base64")
+                        or (data.get("qrcode") or {}).get("base64")
+                        or ""
+                    )
                     if qr_b64:
                         cls._cache_qr(clean, qr_b64)
                     return {
@@ -279,23 +312,36 @@ class EvolutionClient:
                 }
         except Exception as exc:
             logger.warning("[Evolution] Erro ao iniciar instância %s: %s", clean, exc)
-            return {"success": False, "session": clean, "status": "STOPPED", "error": str(exc)[:200]}
+            return {
+                "success": False,
+                "session": clean,
+                "status": "STOPPED",
+                "error": str(exc)[:200],
+            }
 
     @classmethod
     def restart_instance(cls, instance_name: str) -> dict[str, Any]:
         clean = cls._clean_instance(instance_name)
         api_url = cls.get_api_url()
         if not api_url:
-            return {"success": False, "session": clean, "error": "EVOLUTION_API_URL não configurada."}
+            return {
+                "success": False,
+                "session": clean,
+                "error": "EVOLUTION_API_URL não configurada.",
+            }
         try:
             current_state = cls.get_connection_state(clean)
             if current_state == "STOPPED":
                 # Evita crash do Baileys ao chamar /restart em instância já fechada
                 return cls.start_instance(clean)
             with httpx.Client(timeout=15.0) as client:
-                r = client.post(f"{api_url}/instance/restart/{clean}", headers=cls.get_headers())
+                r = client.post(
+                    f"{api_url}/instance/restart/{clean}", headers=cls.get_headers()
+                )
                 if r.status_code not in (200, 201):
-                    client.put(f"{api_url}/instance/restart/{clean}", headers=cls.get_headers())
+                    client.put(
+                        f"{api_url}/instance/restart/{clean}", headers=cls.get_headers()
+                    )
                 time.sleep(1.2)
             return cls.start_instance(clean)
         except Exception as exc:
@@ -310,10 +356,19 @@ class EvolutionClient:
             return {"success": True, "status": "STOPPED"}
         try:
             with httpx.Client(timeout=12.0) as client:
-                client.delete(f"{api_url}/instance/logout/{clean}", headers=cls.get_headers())
+                client.delete(
+                    f"{api_url}/instance/logout/{clean}", headers=cls.get_headers()
+                )
         except Exception as exc:
-            logger.warning("[Evolution] Erro ao desconectar instância %s: %s", clean, exc)
-        return {"success": True, "session": clean, "status": "STOPPED", "provider": "evolution"}
+            logger.warning(
+                "[Evolution] Erro ao desconectar instância %s: %s", clean, exc
+            )
+        return {
+            "success": True,
+            "session": clean,
+            "status": "STOPPED",
+            "provider": "evolution",
+        }
 
     @classmethod
     def get_qr_image(cls, instance_name: str) -> Optional[bytes]:
@@ -324,7 +379,9 @@ class EvolutionClient:
         try:
             with httpx.Client(timeout=15.0) as client:
                 for attempt in range(5):
-                    res = client.get(f"{api_url}/instance/connect/{clean}", headers=cls.get_headers())
+                    res = client.get(
+                        f"{api_url}/instance/connect/{clean}", headers=cls.get_headers()
+                    )
                     if res.status_code == 404:
                         cls.start_instance(clean)
                         cached = cls._get_cached_qr_bytes(clean)
@@ -342,11 +399,15 @@ class EvolutionClient:
                     if attempt < 4:
                         time.sleep(1.2)
         except Exception as exc:
-            logger.warning("[Evolution] Erro ao buscar QR da instância %s: %s", clean, exc)
+            logger.warning(
+                "[Evolution] Erro ao buscar QR da instância %s: %s", clean, exc
+            )
         return cls._get_cached_qr_bytes(clean)
 
     @classmethod
-    def fetch_all_groups(cls, instance_name: str, *, get_participants: bool = False) -> list[dict[str, Any]]:
+    def fetch_all_groups(
+        cls, instance_name: str, *, get_participants: bool = False
+    ) -> list[dict[str, Any]]:
         """Busca todos os grupos em que a instância conectada participa na Evolution API."""
         clean = cls._clean_instance(instance_name)
         api_url = cls.get_api_url()
@@ -448,14 +509,26 @@ class EvolutionClient:
                     )
                     if res.status_code not in (200, 201):
                         err = f"HTTP {res.status_code}: {res.text[:200]}"
-                        logger.warning("[Evolution] Falha sendText(%s -> %s): %s", clean_inst, dest, err)
+                        logger.warning(
+                            "[Evolution] Falha sendText(%s -> %s): %s",
+                            clean_inst,
+                            dest,
+                            err,
+                        )
                         return False, err
                     if idx + 1 < len(chunks):
                         time.sleep(0.4)
-            logger.info("[Evolution] Texto enviado para %s (%d parte(s), instância=%s)", dest, len(chunks), clean_inst)
+            logger.info(
+                "[Evolution] Texto enviado para %s (%d parte(s), instância=%s)",
+                dest,
+                len(chunks),
+                clean_inst,
+            )
             return True, ""
         except Exception as exc:
-            logger.error("[Evolution] Erro sendText(%s -> %s): %s", clean_inst, dest, exc)
+            logger.error(
+                "[Evolution] Erro sendText(%s -> %s): %s", clean_inst, dest, exc
+            )
             return False, str(exc)[:200]
 
     @classmethod
@@ -505,13 +578,19 @@ class EvolutionClient:
                     json=payload,
                 )
             if res.status_code in (200, 201):
-                logger.info("[Evolution] Mídia enviada para %s (instância=%s)", dest, clean_inst)
+                logger.info(
+                    "[Evolution] Mídia enviada para %s (instância=%s)", dest, clean_inst
+                )
                 return True, ""
             err = f"HTTP {res.status_code}: {res.text[:200]}"
-            logger.warning("[Evolution] Falha sendMedia(%s -> %s): %s", clean_inst, dest, err)
+            logger.warning(
+                "[Evolution] Falha sendMedia(%s -> %s): %s", clean_inst, dest, err
+            )
             return False, err
         except Exception as exc:
-            logger.error("[Evolution] Erro sendMedia(%s -> %s): %s", clean_inst, dest, exc)
+            logger.error(
+                "[Evolution] Erro sendMedia(%s -> %s): %s", clean_inst, dest, exc
+            )
             return False, str(exc)[:200]
 
     @classmethod

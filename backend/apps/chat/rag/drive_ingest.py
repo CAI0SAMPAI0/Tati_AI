@@ -15,9 +15,7 @@ logger = logging.getLogger(__name__)
 
 # Pasta atual compartilhada com o acervo pedagógico "2 - AULAS"
 DEFAULT_TATIANA_DRIVE_FOLDER_ID = "11V1PBdnTc51UC2giYb8kUwKuzgpodlMY"
-DEFAULT_TATIANA_DRIVE_URL = (
-    f"https://drive.google.com/drive/folders/{DEFAULT_TATIANA_DRIVE_FOLDER_ID}?usp=sharing"
-)
+DEFAULT_TATIANA_DRIVE_URL = f"https://drive.google.com/drive/folders/{DEFAULT_TATIANA_DRIVE_FOLDER_ID}?usp=sharing"
 
 INDEXABLE_EXTENSIONS = {".pdf", ".txt", ".md", ".pptx", ".ppt", ".docx"}
 MEDIA_SKIP_FOLDER_KEYWORDS = (
@@ -32,7 +30,9 @@ MEDIA_SKIP_FOLDER_KEYWORDS = (
     "songs",
     "zoom",
 )
-MAX_DRIVE_FILE_BYTES = int(os.getenv("RAG_DRIVE_MAX_FILE_MB", "300")) * 1024 * 1024  # 300 MB cap per individual document
+MAX_DRIVE_FILE_BYTES = (
+    int(os.getenv("RAG_DRIVE_MAX_FILE_MB", "300")) * 1024 * 1024
+)  # 300 MB cap per individual document
 
 
 def extract_drive_folder_id(url_or_id: Optional[str]) -> str:
@@ -74,7 +74,9 @@ class PublicDriveCrawler:
     )
 
     @classmethod
-    def list_folder_entries(cls, folder_id: str, timeout: float = 20.0) -> List[Dict[str, Any]]:
+    def list_folder_entries(
+        cls, folder_id: str, timeout: float = 20.0
+    ) -> List[Dict[str, Any]]:
         clean_id = extract_drive_folder_id(folder_id)
         url = f"https://drive.google.com/embeddedfolderview?id={clean_id}#list"
         with httpx.Client(
@@ -107,7 +109,11 @@ class PublicDriveCrawler:
             is_folder = kind == "drive/folders"
             is_forbidden = DocumentIngestion.is_forbidden_path(name)
             ext = os.path.splitext(name)[1].lower() if not is_folder else ""
-            is_media = is_media_only_folder_name(name) if is_folder else (ext not in INDEXABLE_EXTENSIONS)
+            is_media = (
+                is_media_only_folder_name(name)
+                if is_folder
+                else (ext not in INDEXABLE_EXTENSIONS)
+            )
             entry_url = (
                 f"https://drive.google.com/drive/folders/{entry_id}"
                 if is_folder
@@ -122,7 +128,9 @@ class PublicDriveCrawler:
                     "url": entry_url,
                     "is_forbidden": is_forbidden,
                     "is_media_only": is_media,
-                    "is_indexable": (not is_folder) and (not is_forbidden) and (ext in INDEXABLE_EXTENSIONS),
+                    "is_indexable": (not is_folder)
+                    and (not is_forbidden)
+                    and (ext in INDEXABLE_EXTENSIONS),
                     "recommended": (not is_forbidden) and (not is_media),
                 }
             )
@@ -142,12 +150,18 @@ class PublicDriveCrawler:
         documentos indexáveis (.pdf, .docx, .pptx, .txt, .md), pulando PESSOAIS e mídia pura.
         """
         clean_root = extract_drive_folder_id(root_folder_id)
-        selected_set = {str(x).strip() for x in (selected_subfolder_ids or []) if str(x).strip()}
+        selected_set = {
+            str(x).strip() for x in (selected_subfolder_ids or []) if str(x).strip()
+        }
         discovered: List[Dict[str, Any]] = []
         visited_folders: Set[str] = set()
 
         def _walk(fid: str, breadcrumb: str, depth: int) -> None:
-            if len(discovered) >= max_files or depth > max_depth or fid in visited_folders:
+            if (
+                len(discovered) >= max_files
+                or depth > max_depth
+                or fid in visited_folders
+            ):
                 return
             visited_folders.add(fid)
 
@@ -157,14 +171,18 @@ class PublicDriveCrawler:
             try:
                 entries = cls.list_folder_entries(fid)
             except Exception as exc:
-                logger.warning(f"[DriveCrawler] Falha ao listar pasta {fid} ({breadcrumb}): {exc}")
+                logger.warning(
+                    f"[DriveCrawler] Falha ao listar pasta {fid} ({breadcrumb}): {exc}"
+                )
                 return
 
             for entry in entries:
                 if len(discovered) >= max_files:
                     break
                 name = entry["name"]
-                if entry["is_forbidden"] or DocumentIngestion.is_forbidden_path(f"{breadcrumb}/{name}"):
+                if entry["is_forbidden"] or DocumentIngestion.is_forbidden_path(
+                    f"{breadcrumb}/{name}"
+                ):
                     continue
 
                 if entry["type"] == "folder":
@@ -182,7 +200,12 @@ class PublicDriveCrawler:
                     _walk(entry["id"], next_crumb, depth + 1)
                 else:
                     # Arquivos soltos na raiz entram apenas quando nenhum filtro restrito foi marcado ou quando raiz foi incluída
-                    if depth == 0 and selected_set and clean_root not in selected_set and "__ROOT__" not in selected_set:
+                    if (
+                        depth == 0
+                        and selected_set
+                        and clean_root not in selected_set
+                        and "__ROOT__" not in selected_set
+                    ):
                         continue
                     if not entry["is_indexable"]:
                         continue
@@ -193,7 +216,9 @@ class PublicDriveCrawler:
                             "extension": entry["extension"],
                             "url": entry["url"],
                             "folder_path": breadcrumb or "Root",
-                            "relative_path": f"{breadcrumb}/{name}" if breadcrumb else name,
+                            "relative_path": (
+                                f"{breadcrumb}/{name}" if breadcrumb else name
+                            ),
                         }
                     )
 
@@ -213,9 +238,7 @@ class PublicDriveCrawler:
         O chamador DEVE remover o arquivo temporário após extrair os chunks.
         """
         ext = os.path.splitext(filename or "doc.pdf")[1].lower() or ".pdf"
-        download_url = (
-            f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
-        )
+        download_url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 
         fd, tmp_path = tempfile.mkstemp(prefix="tati_gdrive_", suffix=ext)
         os.close(fd)
@@ -299,16 +322,24 @@ class GoogleDriveIngester:
         ingestion_pipeline: Optional[DocumentIngestion] = None,
     ):
         self.vector_store = vector_store or VectorStore()
-        self.ingestion = ingestion_pipeline or DocumentIngestion(vector_store=self.vector_store)
+        self.ingestion = ingestion_pipeline or DocumentIngestion(
+            vector_store=self.vector_store
+        )
 
     def ingest_local_drive_mirror(self, local_folder_path: str) -> int:
         if not os.path.exists(local_folder_path):
-            logger.error(f"[DriveIngester] Caminho local não encontrado: {local_folder_path}")
+            logger.error(
+                f"[DriveIngester] Caminho local não encontrado: {local_folder_path}"
+            )
             return 0
 
-        logger.info(f"[DriveIngester] Iniciando ingestão do espelho local do Drive em: {local_folder_path}")
+        logger.info(
+            f"[DriveIngester] Iniciando ingestão do espelho local do Drive em: {local_folder_path}"
+        )
         chunks = self.ingestion.ingest_directory(local_folder_path)
-        logger.info(f"[DriveIngester] Ingestão concluída com sucesso: {len(chunks)} chunks indexados.")
+        logger.info(
+            f"[DriveIngester] Ingestão concluída com sucesso: {len(chunks)} chunks indexados."
+        )
         return len(chunks)
 
     def sync_public_drive_folder(
@@ -330,7 +361,9 @@ class GoogleDriveIngester:
         for item in files:
             tmp_path = None
             try:
-                tmp_path, _ = PublicDriveCrawler.download_file_to_temp(item["id"], item["name"])
+                tmp_path, _ = PublicDriveCrawler.download_file_to_temp(
+                    item["id"], item["name"]
+                )
                 chunks = self.ingestion.ingest_file(
                     tmp_path,
                     title=os.path.splitext(item["name"])[0],
@@ -342,7 +375,9 @@ class GoogleDriveIngester:
                 )
                 total_chunks += len(chunks)
             except Exception as exc:
-                logger.warning(f"[DriveIngester] Erro ao processar '{item['name']}': {exc}")
+                logger.warning(
+                    f"[DriveIngester] Erro ao processar '{item['name']}': {exc}"
+                )
             finally:
                 if tmp_path and os.path.exists(tmp_path):
                     try:

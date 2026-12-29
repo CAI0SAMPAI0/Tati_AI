@@ -8,7 +8,6 @@ from django.contrib.auth import get_user_model
 from apps.authentication.models import DEFAULT_AVATAR_URL
 from shared.app_config import get_excluded_usernames, get_staff_roles
 from ..models import ActivitySubmission
-from ..schemas import RankingUserOut
 
 User = get_user_model()
 COMPETITION_TZ = ZoneInfo("America/Sao_Paulo")
@@ -21,10 +20,9 @@ class RankingService:
 
     @classmethod
     def _is_excluded_user(cls, username: str, role: str) -> bool:
-        return (
-            (role or "").strip().lower() in cls.EXCLUDED_ROLES
-            or (username or "").strip().lower() in get_excluded_usernames()
-        )
+        return (role or "").strip().lower() in cls.EXCLUDED_ROLES or (
+            username or ""
+        ).strip().lower() in get_excluded_usernames()
 
     ACTIVITY_POINTS = {
         "grammar": 25,
@@ -93,9 +91,7 @@ class RankingService:
                 created_at__lt=next_month_start_brt.astimezone(timezone.utc),
             )
         rows = list(
-            qs.only(
-                "username", "score", "metadata", "created_at", "activity_type"
-            )
+            qs.only("username", "score", "metadata", "created_at", "activity_type")
         )
         for r in rows:
             if r.username in users_with_bucket:
@@ -169,7 +165,14 @@ class RankingService:
 
         scores = cls._activity_scores(year=eff_year, month=eff_month, all_time=all_time)
         all_users = User.objects.only(
-            "username", "name", "role", "level", "profile", "streak_data", "email", "phone"
+            "username",
+            "name",
+            "role",
+            "level",
+            "profile",
+            "streak_data",
+            "email",
+            "phone",
         )
         user_map = {u.username: u for u in all_users}
 
@@ -181,10 +184,19 @@ class RankingService:
             if score > 0:
                 raw_avatar = user.avatar_url
                 # Permite fotos de perfil em base64 ou URLs válidas, descartando apenas se exceder 500KB para proteger o payload
-                if raw_avatar and isinstance(raw_avatar, str) and raw_avatar.startswith("data:image/") and len(raw_avatar) > 500_000:
+                if (
+                    raw_avatar
+                    and isinstance(raw_avatar, str)
+                    and raw_avatar.startswith("data:image/")
+                    and len(raw_avatar) > 500_000
+                ):
                     clean_avatar = DEFAULT_AVATAR_URL
                 else:
-                    clean_avatar = raw_avatar if (raw_avatar and str(raw_avatar).strip()) else DEFAULT_AVATAR_URL
+                    clean_avatar = (
+                        raw_avatar
+                        if (raw_avatar and str(raw_avatar).strip())
+                        else DEFAULT_AVATAR_URL
+                    )
 
                 students.append(
                     {
@@ -213,23 +225,23 @@ class RankingService:
         current_user: User,
         year: Optional[int] = None,
         month: Optional[int] = None,
-    ) -> list[RankingUserOut]:
+    ) -> list[dict]:
         students = cls._get_students(year=year, month=month)
         results = []
         for rank, u in enumerate(students[:50], start=1):
             results.append(
-                RankingUserOut(
-                    position=rank,
-                    username=u["username"],
-                    name=u["name"],
-                    total_xp=u["score"],
-                    level=u["level"],
-                    avatar_url=u["avatar_url"],
-                    streak_count=u["streak_count"],
-                    is_current_user=(
+                {
+                    "position": rank,
+                    "username": u["username"],
+                    "name": u["name"],
+                    "total_xp": u["score"],
+                    "level": u["level"],
+                    "avatar_url": u["avatar_url"],
+                    "streak_count": u["streak_count"],
+                    "is_current_user": (
                         u["username"] == getattr(current_user, "username", "")
                     ),
-                )
+                }
             )
         return results
 
@@ -329,19 +341,11 @@ class RankingService:
 
         students = cls._get_students(year=year, month=month)
         my_pos = next(
-            (
-                i + 1
-                for i, x in enumerate(students)
-                if x["username"] == username
-            ),
+            (i + 1 for i, x in enumerate(students) if x["username"] == username),
             0,
         )
         user_score = next(
-            (
-                x["score"]
-                for x in students
-                if x["username"] == username
-            ),
+            (x["score"] for x in students if x["username"] == username),
             0,
         )
 
@@ -350,7 +354,9 @@ class RankingService:
             xp_data = getattr(current_user, "xp_data", {})
             if not isinstance(xp_data, dict):
                 xp_data = {}
-            user_score = int(getattr(current_user, "total_xp", 0) or xp_data.get("xp", 0) or 0)
+            user_score = int(
+                getattr(current_user, "total_xp", 0) or xp_data.get("xp", 0) or 0
+            )
 
         if my_pos == 0 and current_user and user_score > 0:
             all_time_students = cls._get_students(all_time=True)

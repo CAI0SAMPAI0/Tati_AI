@@ -6,23 +6,44 @@ from typing import List, Optional
 from asgiref.sync import async_to_sync
 
 from shared.prompt_manager import PromptManager
-from ..schemas import PronunciationVerifyOut, WordResultOut
 
 logger = logging.getLogger(__name__)
 
 
 class SpeechService:
     PT_MARKERS = {
-        "tudo", "voce", "você", "nao", "não", "sim", "como", "esta", "está",
-        "muito", "obrigado", "oi", "ola", "olá", "beleza", "legal", "que",
-        "mais", "para", "com", "mas", "bem", "falar", "tipo", "né",
+        "tudo",
+        "voce",
+        "você",
+        "nao",
+        "não",
+        "sim",
+        "como",
+        "esta",
+        "está",
+        "muito",
+        "obrigado",
+        "oi",
+        "ola",
+        "olá",
+        "beleza",
+        "legal",
+        "que",
+        "mais",
+        "para",
+        "com",
+        "mas",
+        "bem",
+        "falar",
+        "tipo",
+        "né",
     }
 
     @classmethod
     def _calibrate_pronunciation_score(
         cls,
         raw_score: float,
-        words_out: List[WordResultOut],
+        words_out: List[dict],
         has_portuguese: bool,
     ) -> float:
         """
@@ -38,10 +59,10 @@ class SpeechService:
         if has_portuguese:
             return round(min(raw_score, 30.0), 1)
 
-        scores = [getattr(w, "score", 0.0) for w in words_out]
+        scores = [float(w.get("score", 0.0)) for w in words_out]
         avg_word = sum(scores) / len(scores)
         min_word = min(scores)
-        all_correct = all(getattr(w, "accuracy", "") == "correct" for w in words_out)
+        all_correct = all(w.get("accuracy", "") == "correct" for w in words_out)
         all_high = all(s >= 90.0 for s in scores)
         all_good = all(s >= 80.0 for s in scores)
 
@@ -51,7 +72,9 @@ class SpeechService:
 
         # 2. Caso excelente (ex: Tatiana: média >= 85% ou todas as palavras >= 80%):
         # A nota não pode ser deflacionada para a faixa amarela (< 85) e nem ficar abaixo da menor palavra/média
-        elif (avg_word >= 85.0 or all_good) and (raw_score < 85.0 or raw_score < min_word):
+        elif (avg_word >= 85.0 or all_good) and (
+            raw_score < 85.0 or raw_score < min_word
+        ):
             calibrated = max(raw_score, round(avg_word, 1))
 
         # 3. Deflação anômala: nota geral menor que a pior palavra quando todas >= 75%
@@ -77,7 +100,7 @@ class SpeechService:
         reference_text: Optional[str] = None,
         accent: str = "en-US",
         mode: Optional[str] = None,
-    ) -> PronunciationVerifyOut:
+    ) -> dict:
         import re
         from apps.chat.services.audio import AudioService
 
@@ -115,12 +138,12 @@ class SpeechService:
 
                 if gemini_res and isinstance(gemini_res, dict):
                     words_out = [
-                        WordResultOut(
-                            word=w.get("word", ""),
-                            score=float(w.get("score", 0.0)),
-                            accuracy=w.get("accuracy", "correct"),
-                            tip=w.get("tip"),
-                        )
+                        {
+                            "word": w.get("word", ""),
+                            "score": float(w.get("score", 0.0)),
+                            "accuracy": w.get("accuracy", "correct"),
+                            "tip": w.get("tip"),
+                        }
                         for w in gemini_res.get("words", [])
                     ]
                     score = float(gemini_res.get("score", 0.0))
@@ -128,15 +151,20 @@ class SpeechService:
                     # ⚖️ Proteção de proporcionalidade pedagógica no score:
                     if words_out:
                         has_portuguese = any(
-                            (w.tip and "português" in w.tip.lower()) or
-                            (re.sub(r"[^\w]", "", w.word.lower()) in cls.PT_MARKERS)
+                            (w.get("tip") and "português" in w["tip"].lower())
+                            or (
+                                re.sub(r"[^\w]", "", w.get("word", "").lower())
+                                in cls.PT_MARKERS
+                            )
                             for w in words_out
                         )
-                        calibrated_score = cls._calibrate_pronunciation_score(score, words_out, has_portuguese)
+                        calibrated_score = cls._calibrate_pronunciation_score(
+                            score, words_out, has_portuguese
+                        )
                         if calibrated_score != score:
                             logger.info(
                                 f"[SpeechService] Calibrating score from {score} to {calibrated_score} "
-                                f"(word avg: {sum(w.score for w in words_out) / len(words_out):.1f})"
+                                f"(word avg: {sum(w['score'] for w in words_out) / len(words_out):.1f})"
                             )
                             score = calibrated_score
 
@@ -144,19 +172,37 @@ class SpeechService:
                     feedback = gemini_res.get("feedback") or "Boa tentativa!"
 
                     # Remove alucinações sobre gravação incompleta ou áudio cortado quando a fala foi reconhecida
-                    if any(phrase in feedback.lower() for phrase in ["áudio cortou", "audio cortou", "gravação foi incompleta", "gravacao foi incompleta", "áudio incompleto", "audio incompleto"]):
+                    if any(
+                        phrase in feedback.lower()
+                        for phrase in [
+                            "áudio cortou",
+                            "audio cortou",
+                            "gravação foi incompleta",
+                            "gravacao foi incompleta",
+                            "áudio incompleto",
+                            "audio incompleto",
+                        ]
+                    ):
                         clean_fb = re.sub(
                             r"(?:Hello!\s*)?(?:Teacher Tati aqui\.\s*)?(?:O áudio cortou no final ou a gravação foi incompleta|O áudio cortou|A gravação foi incompleta),?\s*(?:mas\s*)?",
                             "",
                             feedback,
-                            flags=re.IGNORECASE
+                            flags=re.IGNORECASE,
                         ).strip()
                         if clean_fb:
                             feedback = clean_fb[0].upper() + clean_fb[1:]
                         else:
                             feedback = "Excelente pronúncia! Frase clara, natural e bem articulada."
 
-                    if score >= 85.0 and any(m in feedback.lower() for m in ["boa tentativa", "continue praticando o ritmo", "soou confusa", "bom esforço"]):
+                    if score >= 85.0 and any(
+                        m in feedback.lower()
+                        for m in [
+                            "boa tentativa",
+                            "continue praticando o ritmo",
+                            "soou confusa",
+                            "bom esforço",
+                        ]
+                    ):
                         feedback = "Excelente pronúncia! Muito clara, natural e bem articulada."
                     pedagogical_tip = gemini_res.get("pedagogical_tip") or ""
                     suggested_sentence = gemini_res.get("suggested_sentence") or ""
@@ -166,30 +212,33 @@ class SpeechService:
                     tts_text = target_phrase or suggested_sentence or transcription
                     if tts_text:
                         try:
-                            correct_audio = await AudioService.text_to_speech_async(tts_text, accent=accent)
+                            correct_audio = await AudioService.text_to_speech_async(
+                                tts_text, accent=accent
+                            )
                         except Exception as tts_err:
-                            logger.warning(f"Error generating correct audio TTS: {tts_err}")
+                            logger.warning(
+                                f"Error generating correct audio TTS: {tts_err}"
+                            )
 
-
-                    return PronunciationVerifyOut(
-                        score=score,
-                        transcription=transcription,
-                        words=words_out,
-                        feedback=feedback,
-                        pedagogical_tip=pedagogical_tip,
-                        suggested_sentence=suggested_sentence,
-                        correct_audio=correct_audio,
-                        target=target_phrase or suggested_sentence,
-                        recognized=transcription,
-                        is_correct=is_correct,
-                        metadata={
+                    return {
+                        "score": score,
+                        "transcription": transcription,
+                        "words": words_out,
+                        "feedback": feedback,
+                        "pedagogical_tip": pedagogical_tip,
+                        "suggested_sentence": suggested_sentence,
+                        "correct_audio": correct_audio,
+                        "target": target_phrase or suggested_sentence,
+                        "recognized": transcription,
+                        "is_correct": is_correct,
+                        "metadata": {
                             "accuracy_score": score,
                             "fluency_score": score,
                             "evaluator": "gemini-multimodal",
                             "free_speech": not bool(target_phrase),
                             "suggested_sentence": suggested_sentence,
                         },
-                    )
+                    }
             except Exception as e:
                 logger.warning(
                     f"[SpeechService] Erro no fluxo Gemini multimodal, usando fallback: {e}"
@@ -198,11 +247,18 @@ class SpeechService:
         # 🔄 2. Fallback resiliente (caso não haja áudio ou o Gemini esteja inacessível)
         if audio_b64 and not spoken_phrase:
             try:
-                spoken_phrase = await AudioService.transcribe_audio_async(
-                    audio_b64,
-                    prompt=f"English pronunciation practice of sentence: {target_phrase}" if target_phrase else "English speech verbatim transcription.",
-                    language="en",
-                ) or ""
+                spoken_phrase = (
+                    await AudioService.transcribe_audio_async(
+                        audio_b64,
+                        prompt=(
+                            f"English pronunciation practice of sentence: {target_phrase}"
+                            if target_phrase
+                            else "English speech verbatim transcription."
+                        ),
+                        language="en",
+                    )
+                    or ""
+                )
             except Exception as e:
                 logger.warning(f"Error transcribing pronunciation audio: {e}")
                 spoken_phrase = ""
@@ -229,11 +285,12 @@ class SpeechService:
 
             w_score = round(best_match * 100, 1)
             words_out.append(
-                WordResultOut(
-                    word=tw,
-                    score=w_score,
-                    accuracy="correct" if w_score >= 65.0 else "incorrect",
-                )
+                {
+                    "word": tw,
+                    "score": w_score,
+                    "accuracy": "correct" if w_score >= 65.0 else "incorrect",
+                    "tip": None,
+                }
             )
 
         # Detecção de marcadores em português e frases desconexas no fallback
@@ -258,7 +315,11 @@ class SpeechService:
                 score = 50.0
                 feedback = "Fala muito curta. Pratique frases completas em inglês para uma avaliação fonética mais detalhada."
             else:
-                avg_spoken = (sum(w.score for w in words_out) / len(words_out)) if words_out else 85.0
+                avg_spoken = (
+                    (sum(w["score"] for w in words_out) / len(words_out))
+                    if words_out
+                    else 85.0
+                )
                 score = round(avg_spoken, 1)
                 feedback = "Excelente fala livre! Vocabulário em inglês bem articulado."
         else:
@@ -267,21 +328,27 @@ class SpeechService:
 
         # ⚖️ Proteção e calibração pedagógica no fallback
         if words_out:
-            calibrated_score = cls._calibrate_pronunciation_score(score, words_out, has_pt_word)
+            calibrated_score = cls._calibrate_pronunciation_score(
+                score, words_out, has_pt_word
+            )
             if calibrated_score != score:
                 logger.info(
                     f"[SpeechService Fallback] Calibrating score from {score} to {calibrated_score} "
-                    f"(word avg: {sum(w.score for w in words_out) / len(words_out):.1f})"
+                    f"(word avg: {sum(w['score'] for w in words_out) / len(words_out):.1f})"
                 )
                 score = calibrated_score
 
         is_correct = score >= threshold
 
-        if not feedback or (score >= 90.0 and any(m in feedback.lower() for m in ["boa tentativa", "continue praticando", "soou confusa"])):
+        if not feedback or (
+            score >= 90.0
+            and any(
+                m in feedback.lower()
+                for m in ["boa tentativa", "continue praticando", "soou confusa"]
+            )
+        ):
             if score >= 85:
-                feedback = (
-                    "Excelente pronúncia! Muito clara, natural e bem articulada."
-                )
+                feedback = "Excelente pronúncia! Muito clara, natural e bem articulada."
             elif score >= 60:
                 feedback = "Boa tentativa! Continue praticando o ritmo e a pronúncia das palavras."
             else:
@@ -291,27 +358,29 @@ class SpeechService:
         tts_text = target_phrase or suggested_sentence or spoken_phrase
         if tts_text:
             try:
-                correct_audio = await AudioService.text_to_speech_async(tts_text, accent=accent)
+                correct_audio = await AudioService.text_to_speech_async(
+                    tts_text, accent=accent
+                )
             except Exception as e:
                 logger.warning(f"Error generating correct audio TTS: {e}")
 
-        return PronunciationVerifyOut(
-            score=score,
-            transcription=spoken_phrase,
-            words=words_out,
-            feedback=feedback,
-            pedagogical_tip=pedagogical_tip,
-            suggested_sentence=suggested_sentence,
-            correct_audio=correct_audio,
-            target=target_phrase or suggested_sentence,
-            recognized=spoken_phrase,
-            is_correct=is_correct,
-            metadata={
+        return {
+            "score": score,
+            "transcription": spoken_phrase,
+            "words": words_out,
+            "feedback": feedback,
+            "pedagogical_tip": pedagogical_tip,
+            "suggested_sentence": suggested_sentence,
+            "correct_audio": correct_audio,
+            "target": target_phrase or suggested_sentence,
+            "recognized": spoken_phrase,
+            "is_correct": is_correct,
+            "metadata": {
                 "accuracy_score": score,
                 "fluency_score": max(40.0, score),
                 "free_speech": not bool(target_phrase),
             },
-        )
+        }
 
     @classmethod
     def verify_pronunciation(
@@ -323,7 +392,7 @@ class SpeechService:
         reference_text: Optional[str] = None,
         accent: str = "en-US",
         mode: Optional[str] = None,
-    ) -> PronunciationVerifyOut:
+    ) -> dict:
         try:
             try:
                 loop = asyncio.get_running_loop()
@@ -332,6 +401,7 @@ class SpeechService:
 
             if loop and loop.is_running():
                 import concurrent.futures
+
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                     future = pool.submit(
                         lambda: asyncio.run(
@@ -358,19 +428,23 @@ class SpeechService:
                     mode=mode,
                 )
         except Exception as e:
-            logger.error(f"[SpeechService] Erro ao verificar pronúncia: {e}", exc_info=True)
-            target_str = (reference_text or target or "").strip()
-            return PronunciationVerifyOut(
-                score=0.0,
-                transcription=spoken or "",
-                words=[],
-                feedback="Could not evaluate pronunciation at this moment. Please try again.",
-                correct_audio="",
-                target=target_str,
-                recognized=spoken or "",
-                is_correct=False,
-                metadata={"accuracy_score": 0.0, "fluency_score": 0.0},
+            logger.error(
+                f"[SpeechService] Erro ao verificar pronúncia: {e}", exc_info=True
             )
+            target_str = (reference_text or target or "").strip()
+            return {
+                "score": 0.0,
+                "transcription": spoken or "",
+                "words": [],
+                "feedback": "Could not evaluate pronunciation at this moment. Please try again.",
+                "pedagogical_tip": "",
+                "suggested_sentence": "",
+                "correct_audio": "",
+                "target": target_str,
+                "recognized": spoken or "",
+                "is_correct": False,
+                "metadata": {"accuracy_score": 0.0, "fluency_score": 0.0},
+            }
 
     @classmethod
     async def _evaluate_with_gemini_async(
@@ -390,15 +464,18 @@ class SpeechService:
 
         clean_target = (target_phrase or "").strip()
         if mode == "write" and clean_target:
-            base_prompt = PromptManager.get_prompt("pronunciation_write", target_phrase=clean_target)
+            base_prompt = PromptManager.get_prompt(
+                "pronunciation_write", target_phrase=clean_target
+            )
         elif clean_target:
-            base_prompt = PromptManager.get_prompt("pronunciation_teacher", target_phrase=clean_target)
+            base_prompt = PromptManager.get_prompt(
+                "pronunciation_teacher", target_phrase=clean_target
+            )
         else:
             base_prompt = PromptManager.get_prompt("pronunciation_free_speech")
 
         if accent and accent != "en-US":
             base_prompt += f"\n\nObservação de sotaque preferido pelo aluno: {accent}. Adapte a tolerância fonética ao dialeto correspondente."
-
 
         # Prioriza modelo rápido com timeout curto (4.0s) para evitar atraso (fallback Whisper assume se falhar)
         primary_model = os.getenv("GEMINI_AUDIO_MODEL", "gemini-3.5-flash-lite")
@@ -407,6 +484,7 @@ class SpeechService:
         for model in models_to_try:
             try:
                 from google.genai import types
+
                 prompt = base_prompt
                 contents = [
                     types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
@@ -431,9 +509,18 @@ class SpeechService:
                         return parsed
             except Exception as e:
                 err_str = str(e).lower()
-                logger.warning(f"[SpeechService] Tentativa Gemini multimodal ({model}) falhou ({type(e).__name__}): {e}")
+                logger.warning(
+                    f"[SpeechService] Tentativa Gemini multimodal ({model}) falhou ({type(e).__name__}): {e}"
+                )
                 # Se for erro de quota (429/RESOURCE_EXHAUSTED) ou timeout, sai imediatamente para fallback Whisper
-                if "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or isinstance(e, asyncio.TimeoutError):
-                    logger.info("[SpeechService] Gemini indisponível/sem cota. Indo direto para Whisper.")
+                if (
+                    "429" in err_str
+                    or "quota" in err_str
+                    or "resource_exhausted" in err_str
+                    or isinstance(e, asyncio.TimeoutError)
+                ):
+                    logger.info(
+                        "[SpeechService] Gemini indisponível/sem cota. Indo direto para Whisper."
+                    )
                     break
         return None

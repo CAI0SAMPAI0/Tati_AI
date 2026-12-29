@@ -66,13 +66,20 @@ def upload_setup_video_to_cloudinary_task(
         try:
             from apps.notifications.realtime.websocket import notify_teacher
 
-            notify_teacher("dashboard_updated", {"section": "config", "action": "setup_video_updated"})
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "config", "action": "setup_video_updated"},
+            )
         except Exception:
             pass
-        logger.info(f"[SetupVideo CDN] Vídeo tutorial sincronizado no Cloudinary: {secure_url}")
+        logger.info(
+            f"[SetupVideo CDN] Vídeo tutorial sincronizado no Cloudinary: {secure_url}"
+        )
         return {"success": True, "video_url": secure_url}
     except Exception as exc:
-        logger.warning(f"[SetupVideo CDN] Falha ao sincronizar vídeo tutorial no Cloudinary: {exc}")
+        logger.warning(
+            f"[SetupVideo CDN] Falha ao sincronizar vídeo tutorial no Cloudinary: {exc}"
+        )
         return {"success": False, "error": str(exc)}
     finally:
         try:
@@ -103,7 +110,9 @@ def sync_google_drive_rag_task(
     try:
         from apps.dashboard.rag import RagMaterialsService
 
-        logger.info(f"[DriveRagSync Task] Iniciando sync streaming do Google Drive (max_files={max_files})...")
+        logger.info(
+            f"[DriveRagSync Task] Iniciando sync streaming do Google Drive (max_files={max_files})..."
+        )
         return RagMaterialsService.run_drive_sync(
             folder_url_or_id=folder_url_or_id,
             selected_folder_ids=selected_folder_ids,

@@ -23,7 +23,11 @@ class EmbeddingService:
 
     def __init__(self, model_name: Optional[str] = None):
         try:
-            default_model = getattr(settings, "EMBEDDING_MODEL", self.DEFAULT_MODEL) if settings.configured else self.DEFAULT_MODEL
+            default_model = (
+                getattr(settings, "EMBEDDING_MODEL", self.DEFAULT_MODEL)
+                if settings.configured
+                else self.DEFAULT_MODEL
+            )
         except Exception:
             default_model = os.getenv("EMBEDDING_MODEL", self.DEFAULT_MODEL)
 
@@ -60,19 +64,29 @@ class EmbeddingService:
 
         # 2. Tentativa via HuggingFace Inference Router (com circuit-breaker em caso de falha/timeout)
         hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_KEY")
-        if hf_token and not vector and time.monotonic() >= EmbeddingService._hf_cooldown_until:
+        if (
+            hf_token
+            and not vector
+            and time.monotonic() >= EmbeddingService._hf_cooldown_until
+        ):
             try:
                 import httpx
 
                 url = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
                 headers = {"Authorization": f"Bearer {hf_token}"}
                 with httpx.Client(timeout=4.0) as client:
-                    resp = client.post(url, headers=headers, json={"inputs": clean_text[:1000]})
+                    resp = client.post(
+                        url, headers=headers, json={"inputs": clean_text[:1000]}
+                    )
                     if resp.status_code == 200:
                         data = resp.json()
                         if isinstance(data, list) and len(data) > 0:
                             raw_v = data[0] if isinstance(data[0], list) else data
-                            if isinstance(raw_v, list) and raw_v and isinstance(raw_v[0], list):
+                            if (
+                                isinstance(raw_v, list)
+                                and raw_v
+                                and isinstance(raw_v[0], list)
+                            ):
                                 # Mean pooling caso o modelo devolva vetores por token
                                 token_count = len(raw_v)
                                 dim = len(raw_v[0])
@@ -90,11 +104,15 @@ class EmbeddingService:
                         )
             except Exception as e:
                 EmbeddingService._hf_cooldown_until = time.monotonic() + 300.0
-                logger.debug(f"[Embeddings] HF Router falhou ({e}); ativando fallback rápido por 5min.")
+                logger.debug(
+                    f"[Embeddings] HF Router falhou ({e}); ativando fallback rápido por 5min."
+                )
 
         # 3. Fallback algorítmico determinístico normalizado (Dense Hash Vector 384d)
         if not vector:
-            vector = self._generate_dense_hash_embedding(clean_text, dimension=self.TARGET_DIMENSION)
+            vector = self._generate_dense_hash_embedding(
+                clean_text, dimension=self.TARGET_DIMENSION
+            )
 
         # Salva no cache
         if vector:
@@ -116,7 +134,7 @@ class EmbeddingService:
         import re
 
         vector = [0.0] * dimension
-        tokens = re.findall(r'[a-zA-ZÀ-ÿ0-9]+', text.lower())
+        tokens = re.findall(r"[a-zA-ZÀ-ÿ0-9]+", text.lower())
         if not tokens:
             return vector
 
@@ -140,7 +158,6 @@ class EmbeddingService:
             vector = [x / norm for x in vector]
 
         return vector
-
 
     @staticmethod
     def cosine_similarity(v1: List[float], v2: List[float]) -> float:

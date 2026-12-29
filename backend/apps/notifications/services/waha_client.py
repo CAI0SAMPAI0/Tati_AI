@@ -88,20 +88,36 @@ class WahaService(WahaHttpClient):
         try:
             with cls.client(timeout=10.0) as client:
                 # 1. Verifica status atual da sessão no WAHA
-                status_res = client.get(f"{api_url}/api/sessions/{session_name}", headers=headers)
+                status_res = client.get(
+                    f"{api_url}/api/sessions/{session_name}", headers=headers
+                )
                 current_status = None
                 if status_res.status_code == 200:
                     current_status = status_res.json().get("status")
 
                 if current_status in ("WORKING", "CONNECTED"):
-                    return {"success": True, "session": session_name, "status": current_status}
+                    return {
+                        "success": True,
+                        "session": session_name,
+                        "status": current_status,
+                    }
 
                 # Se a sessão estava em FAILED, WAHA exige /restart para reiniciar o pareamento
                 if current_status == "FAILED":
-                    logger.info(f"[WAHA] Sessão {session_name} está em FAILED. Chamando /restart...")
-                    res_restart = client.post(f"{api_url}/api/sessions/{session_name}/restart", headers=headers)
+                    logger.info(
+                        f"[WAHA] Sessão {session_name} está em FAILED. Chamando /restart..."
+                    )
+                    res_restart = client.post(
+                        f"{api_url}/api/sessions/{session_name}/restart",
+                        headers=headers,
+                    )
                     if res_restart.status_code in (200, 201):
-                        return {"success": True, "session": session_name, "status": "STARTING", "data": res_restart.json()}
+                        return {
+                            "success": True,
+                            "session": session_name,
+                            "status": "STARTING",
+                            "data": res_restart.json(),
+                        }
 
                 # Tenta start normal
                 url = f"{api_url}/api/sessions/{session_name}/start"
@@ -109,10 +125,23 @@ class WahaService(WahaHttpClient):
                 if res.status_code in (200, 201):
                     res_json = res.json()
                     if res_json.get("status") == "FAILED":
-                        res_restart = client.post(f"{api_url}/api/sessions/{session_name}/restart", headers=headers)
+                        res_restart = client.post(
+                            f"{api_url}/api/sessions/{session_name}/restart",
+                            headers=headers,
+                        )
                         if res_restart.status_code in (200, 201):
-                            return {"success": True, "session": session_name, "status": "STARTING", "data": res_restart.json()}
-                    return {"success": True, "session": session_name, "status": res_json.get("status", "STARTING"), "data": res_json}
+                            return {
+                                "success": True,
+                                "session": session_name,
+                                "status": "STARTING",
+                                "data": res_restart.json(),
+                            }
+                    return {
+                        "success": True,
+                        "session": session_name,
+                        "status": res_json.get("status", "STARTING"),
+                        "data": res_json,
+                    }
 
                 # Tenta criar antes se não existir (404 / 422)
                 create_url = f"{api_url}/api/sessions"
@@ -125,9 +154,11 @@ class WahaService(WahaHttpClient):
                         "success": True,
                         "session": session_name,
                         "status": "STARTING",
-                        "data": res_start.json()
-                        if res_start.status_code in (200, 201)
-                        else {},
+                        "data": (
+                            res_start.json()
+                            if res_start.status_code in (200, 201)
+                            else {}
+                        ),
                     }
         except Exception as e:
             logger.warning(f"[WAHA] Error starting session {session_name}: {e}")
@@ -144,10 +175,19 @@ class WahaService(WahaHttpClient):
         headers = cls._get_headers()
         try:
             with cls.client(timeout=10.0) as client:
-                st_res = client.get(f"{api_url}/api/sessions/{session_name}", headers=headers)
-                if st_res.status_code == 200 and st_res.json().get("status") == "FAILED":
-                    client.post(f"{api_url}/api/sessions/{session_name}/logout", headers=headers)
-                    res_clean = client.post(f"{api_url}/api/sessions/{session_name}/start", headers=headers)
+                st_res = client.get(
+                    f"{api_url}/api/sessions/{session_name}", headers=headers
+                )
+                if (
+                    st_res.status_code == 200
+                    and st_res.json().get("status") == "FAILED"
+                ):
+                    client.post(
+                        f"{api_url}/api/sessions/{session_name}/logout", headers=headers
+                    )
+                    res_clean = client.post(
+                        f"{api_url}/api/sessions/{session_name}/start", headers=headers
+                    )
                     if res_clean.status_code in (200, 201):
                         return {
                             "success": True,
@@ -155,17 +195,30 @@ class WahaService(WahaHttpClient):
                             "status": res_clean.json().get("status", "SCAN_QR_CODE"),
                             "data": res_clean.json(),
                         }
-                res = client.post(f"{api_url}/api/sessions/{session_name}/restart", headers=headers)
+                res = client.post(
+                    f"{api_url}/api/sessions/{session_name}/restart", headers=headers
+                )
                 if res.status_code in (200, 201):
-                    return {"success": True, "session": session_name, "status": "STARTING", "data": res.json()}
+                    return {
+                        "success": True,
+                        "session": session_name,
+                        "status": "STARTING",
+                        "data": res.json(),
+                    }
                 # Fallback: stop -> start
-                client.post(f"{api_url}/api/sessions/{session_name}/stop", headers=headers)
-                res_start = client.post(f"{api_url}/api/sessions/{session_name}/start", headers=headers)
+                client.post(
+                    f"{api_url}/api/sessions/{session_name}/stop", headers=headers
+                )
+                res_start = client.post(
+                    f"{api_url}/api/sessions/{session_name}/start", headers=headers
+                )
                 return {
                     "success": True,
                     "session": session_name,
                     "status": "STARTING",
-                    "data": res_start.json() if res_start.status_code in (200, 201) else {},
+                    "data": (
+                        res_start.json() if res_start.status_code in (200, 201) else {}
+                    ),
                 }
         except Exception as e:
             logger.warning(f"[WAHA] Error restarting session {session_name}: {e}")
@@ -211,14 +264,21 @@ class WahaService(WahaHttpClient):
                         "Auto-restarting session to generate fresh QR..."
                     )
                     try:
-                        client.post(cls.build_url(f"/api/sessions/{session_name}/restart"), headers=headers)
+                        client.post(
+                            cls.build_url(f"/api/sessions/{session_name}/restart"),
+                            headers=headers,
+                        )
                     except Exception as re_err:
                         logger.warning(f"[WAHA] Auto-restart attempt warning: {re_err}")
                     for _ in range(5):
                         time.sleep(1.0)
                         try:
                             retry_res = client.get(url, headers=headers)
-                            if retry_res.status_code == 200 and retry_res.content and len(retry_res.content) > 100:
+                            if (
+                                retry_res.status_code == 200
+                                and retry_res.content
+                                and len(retry_res.content) > 100
+                            ):
                                 return retry_res.content
                         except Exception:
                             pass
@@ -238,7 +298,9 @@ class WahaService(WahaHttpClient):
         try:
             with cls.client(timeout=10.0) as client:
                 res = client.get(f"{api_url}/api/sessions", headers=cls._get_headers())
-                logger.info(f"[WAHA KeepAlive] Render WAHA ping response: {res.status_code}")
+                logger.info(
+                    f"[WAHA KeepAlive] Render WAHA ping response: {res.status_code}"
+                )
                 return res.status_code == 200
         except Exception as e:
             logger.debug(f"[WAHA KeepAlive] Falha no ping de keepalive: {e}")
@@ -251,7 +313,11 @@ class WahaService(WahaHttpClient):
         """
         preferred = cls._clean_session(preferred)
         sessions = cls.get_sessions()
-        working = [s.get("name") for s in sessions if s.get("status") in ("WORKING", "CONNECTED")]
+        working = [
+            s.get("name")
+            for s in sessions
+            if s.get("status") in ("WORKING", "CONNECTED")
+        ]
         if preferred in working:
             return preferred
         if working:
@@ -308,7 +374,9 @@ class WahaService(WahaHttpClient):
 
         target = next((s for s in sessions if s.get("name") == clean_name), None)
         if not target and sessions:
-            target = next((s for s in sessions if s.get("name") == "default"), sessions[0])
+            target = next(
+                (s for s in sessions if s.get("name") == "default"), sessions[0]
+            )
 
         if not target:
             return {
@@ -342,24 +410,37 @@ class WahaService(WahaHttpClient):
 
         # Tenta auto-recuperar sessão em FAILED / STOPPED com soft restart (sem perder credenciais)
         if status in ("FAILED", "STOPPED"):
-            logger.warning(f"[WAHA Health] Sessão '{resolved_name}' em {status}. Tentando /restart automático...")
+            logger.warning(
+                f"[WAHA Health] Sessão '{resolved_name}' em {status}. Tentando /restart automático..."
+            )
             try:
                 with cls.client(timeout=12.0) as client:
-                    client.post(f"{api_url}/api/sessions/{resolved_name}/restart", headers=headers)
+                    client.post(
+                        f"{api_url}/api/sessions/{resolved_name}/restart",
+                        headers=headers,
+                    )
                 if wait_seconds > 0:
                     time.sleep(wait_seconds)
                 with cls.client(timeout=8.0) as client:
-                    recheck = client.get(f"{api_url}/api/sessions/{resolved_name}", headers=headers)
+                    recheck = client.get(
+                        f"{api_url}/api/sessions/{resolved_name}", headers=headers
+                    )
                     if recheck.status_code == 200:
-                        new_status = str((recheck.json() or {}).get("status") or status).upper()
+                        new_status = str(
+                            (recheck.json() or {}).get("status") or status
+                        ).upper()
                     else:
                         new_status = status
             except Exception as exc:
-                logger.warning(f"[WAHA Health] Falha no auto-restart de '{resolved_name}': {exc}")
+                logger.warning(
+                    f"[WAHA Health] Falha no auto-restart de '{resolved_name}': {exc}"
+                )
                 new_status = status
 
             if new_status in ("WORKING", "CONNECTED", "STARTING"):
-                logger.info(f"[WAHA Health] Sessão '{resolved_name}' recuperada automaticamente ({new_status}).")
+                logger.info(
+                    f"[WAHA Health] Sessão '{resolved_name}' recuperada automaticamente ({new_status})."
+                )
                 return {
                     "ok": True,
                     "session": resolved_name,

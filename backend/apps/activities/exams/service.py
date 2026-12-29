@@ -38,7 +38,9 @@ class TrimestralExamService:
     _pregenerating_users = set()
 
     @classmethod
-    def pregenerate_exam_in_background(cls, username: str, level: str, count: int = 10) -> None:
+    def pregenerate_exam_in_background(
+        cls, username: str, level: str, count: int = 10
+    ) -> None:
         """
         Pré-gera o exame trimestral em segundo plano para que fique 100% pronto
         quando o aluno acessar a página de exames.
@@ -50,9 +52,13 @@ class TrimestralExamService:
         def _worker():
             try:
                 # Se já foi criado enquanto aguardava, encerra
-                if TrimestralExam.objects.filter(username=username, status__in=["ready", "in_progress"]).exists():
+                if TrimestralExam.objects.filter(
+                    username=username, status__in=["ready", "in_progress"]
+                ).exists():
                     return
-                logger.info(f"[TrimestralExamService] Iniciando pré-geração em segundo plano para {username} ({level})...")
+                logger.info(
+                    f"[TrimestralExamService] Iniciando pré-geração em segundo plano para {username} ({level})..."
+                )
                 questions = ExamGeneratorService.generate_trimestral_questions(
                     level=level,
                     num_questions=count,
@@ -67,13 +73,19 @@ class TrimestralExamService:
                     total_questions=len(questions),
                     started_at=django_timezone.now(),
                 )
-                logger.info(f"[TrimestralExamService] Exame pré-gerado em segundo plano com sucesso: {new_exam.id} para {username}.")
+                logger.info(
+                    f"[TrimestralExamService] Exame pré-gerado em segundo plano com sucesso: {new_exam.id} para {username}."
+                )
             except Exception as e:
-                logger.error(f"[TrimestralExamService] Falha na pré-geração em background para {username}: {e}", exc_info=True)
+                logger.error(
+                    f"[TrimestralExamService] Falha na pré-geração em background para {username}: {e}",
+                    exc_info=True,
+                )
             finally:
                 cls._pregenerating_users.discard(username)
                 try:
                     from django.db import connection
+
                     connection.close()
                 except Exception:
                     pass
@@ -121,10 +133,14 @@ class TrimestralExamService:
             }
 
         # 3. Verifica o último exame concluído
-        last_exam = TrimestralExam.objects.filter(
-            username=username,
-            status="completed",
-        ).order_by("-completed_at").first()
+        last_exam = (
+            TrimestralExam.objects.filter(
+                username=username,
+                status="completed",
+            )
+            .order_by("-completed_at")
+            .first()
+        )
 
         now = django_timezone.now()
 
@@ -147,7 +163,9 @@ class TrimestralExamService:
         delta_seconds = (next_available_date - now).total_seconds()
         days_remaining = max(0, int(delta_seconds // 86400))
 
-        last_feedback = last_exam.feedback if isinstance(last_exam.feedback, dict) else {}
+        last_feedback = (
+            last_exam.feedback if isinstance(last_exam.feedback, dict) else {}
+        )
         last_exam_evolution = {
             "score": last_exam.score,
             "level": last_exam.level,
@@ -192,9 +210,13 @@ class TrimestralExamService:
         e que as alternativas de múltipla escolha estejam devidamente distribuídas (não todas em A).
         """
         qs = exam.questions or []
-        has_writing = any(str(q.get("type", "")).lower().strip() == "writing" for q in qs)
-        has_speaking = any(str(q.get("type", "")).lower().strip() == "speaking" for q in qs)
-        
+        has_writing = any(
+            str(q.get("type", "")).lower().strip() == "writing" for q in qs
+        )
+        has_speaking = any(
+            str(q.get("type", "")).lower().strip() == "speaking" for q in qs
+        )
+
         # Se todas as questões de múltipla escolha estiverem presas no índice 0 (A),
         # embaralha uniformemente preservando probabilidade natural para a letra A.
         mc_questions = [
@@ -205,7 +227,9 @@ class TrimestralExamService:
             and len(q.get("options")) > 1
         ]
         options_fixed = False
-        if len(mc_questions) >= 3 and all(q["options"][0] == q.get("correct_answer") for q in mc_questions):
+        if len(mc_questions) >= 3 and all(
+            q["options"][0] == q.get("correct_answer") for q in mc_questions
+        ):
             for q in mc_questions:
                 shuffled = list(q["options"])
                 random.shuffle(shuffled)
@@ -215,7 +239,9 @@ class TrimestralExamService:
         if not has_writing or not has_speaking or options_fixed:
             if not has_writing or not has_speaking:
                 target_len = len(qs) if len(qs) >= 8 else 10
-                updated_qs = ExamGeneratorService._normalize_questions(qs, target_len, exam.level or "A1")
+                updated_qs = ExamGeneratorService._normalize_questions(
+                    qs, target_len, exam.level or "A1"
+                )
                 exam.questions = updated_qs
                 exam.total_questions = len(updated_qs)
             else:
@@ -238,7 +264,9 @@ class TrimestralExamService:
         level = getattr(user, "level", "A1") or "A1"
 
         if not is_user_authorized(username):
-            raise PermissionError("Exames trimestrais estão em fase de testes e restritos aos desenvolvedores.")
+            raise PermissionError(
+                "Exames trimestrais estão em fase de testes e restritos aos desenvolvedores."
+            )
 
         # Verifica se há exame pronto (pré-gerado pela IA em background)
         ready_exam = TrimestralExam.objects.filter(
@@ -260,16 +288,23 @@ class TrimestralExamService:
             for idx_q, rq in enumerate(r_qs):
                 if rq.get("approval_status") == "rejected":
                     try:
-                        note = rq.get("admin_notes") or "Create a clearer, well-calibrated alternative question for this level."
-                        r_qs[idx_q] = ExamGeneratorService.improve_single_question_with_ai(
-                            level=ready_exam.level or level,
-                            question_obj=rq,
-                            suggestion=note,
-                            username=username,
+                        note = (
+                            rq.get("admin_notes")
+                            or "Create a clearer, well-calibrated alternative question for this level."
+                        )
+                        r_qs[idx_q] = (
+                            ExamGeneratorService.improve_single_question_with_ai(
+                                level=ready_exam.level or level,
+                                question_obj=rq,
+                                suggestion=note,
+                                username=username,
+                            )
                         )
                         replaced_any = True
                     except Exception as rep_err:
-                        logger.warning(f"[TrimestralExamService] Falha ao substituir questão rejeitada {rq.get('id')}: {rep_err}")
+                        logger.warning(
+                            f"[TrimestralExamService] Falha ao substituir questão rejeitada {rq.get('id')}: {rep_err}"
+                        )
             if replaced_any:
                 ready_exam.questions = r_qs
                 ready_exam.save(update_fields=["questions"])
@@ -279,7 +314,9 @@ class TrimestralExamService:
             ready_exam.started_at = django_timezone.now()
             ready_exam.save(update_fields=["status", "started_at"])
             invalidate_exam_caches(username)
-            logger.info(f"[TrimestralExamService] Exame pré-gerado {ready_exam.id} ativado para {username}.")
+            logger.info(
+                f"[TrimestralExamService] Exame pré-gerado {ready_exam.id} ativado para {username}."
+            )
             return cls._format_exam_start_payload(ready_exam)
 
         # Verifica se já existe um exame em andamento
@@ -331,7 +368,9 @@ class TrimestralExamService:
         )
 
         invalidate_exam_caches(username)
-        logger.info(f"[TrimestralExamService] Novo exame {new_exam.id} iniciado para {username} ({level}).")
+        logger.info(
+            f"[TrimestralExamService] Novo exame {new_exam.id} iniciado para {username} ({level})."
+        )
         return cls._format_exam_start_payload(new_exam)
 
     @classmethod
@@ -359,7 +398,6 @@ class TrimestralExamService:
 
         active_exam = cls._ensure_exam_has_writing(active_exam)
         return cls._format_exam_start_payload(active_exam)
-
 
     @classmethod
     def submit_exam(
@@ -434,7 +472,12 @@ class TrimestralExamService:
 
         prof = getattr(user, "profile", {}) if hasattr(user, "profile") else {}
         if isinstance(prof, dict):
-            user_accent = prof.get("preferred_accent") or prof.get("accent") or getattr(user, "preferred_accent", None) or "en-US"
+            user_accent = (
+                prof.get("preferred_accent")
+                or prof.get("accent")
+                or getattr(user, "preferred_accent", None)
+                or "en-US"
+            )
         else:
             user_accent = getattr(user, "preferred_accent", None) or "en-US"
         questions = exam.questions or []
@@ -458,11 +501,17 @@ class TrimestralExamService:
             audio_val = audio_map.get(q_id, "")
 
             # Fallback caso o áudio em base64 tenha vindo no campo answer
-            if not audio_val and student_val and ("data:audio" in student_val or len(student_val) > 200):
+            if (
+                not audio_val
+                and student_val
+                and ("data:audio" in student_val or len(student_val) > 200)
+            ):
                 audio_val = student_val
 
-            is_speaking = ("speak" in q_type or "oral" in q_type or "speech" in q_type)
-            is_writing = ("writ" in q_type or "essay" in q_type or "composition" in q_type)
+            is_speaking = "speak" in q_type or "oral" in q_type or "speech" in q_type
+            is_writing = (
+                "writ" in q_type or "essay" in q_type or "composition" in q_type
+            )
 
             if is_speaking:
                 # Avaliação de fala com Gemini multimodal
@@ -479,29 +528,39 @@ class TrimestralExamService:
                 earned_points += item_points
 
                 if transcription:
-                    student_display = f'Spoken: "{transcription}" (Score: {score_pct}/100)'
+                    student_display = (
+                        f'Spoken: "{transcription}" (Score: {score_pct}/100)'
+                    )
                 elif audio_val and len(audio_val) > 50:
-                    student_display = f"Audio response recorded (Score: {score_pct}/100)"
+                    student_display = (
+                        f"Audio response recorded (Score: {score_pct}/100)"
+                    )
                 else:
                     student_display = "No audio recorded"
 
                 explanation_display = speaking_eval.get("feedback") or explanation
 
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": "speaking",
-                    "student_answer": student_display,
-                    "correct_answer": "Spoken English response answering the prompt",
-                    "is_correct": is_correct,
-                    "points_earned": item_points,
-                    "explanation": explanation_display,
-                    "improvements": speaking_eval.get("improvements", []),
-                })
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": "speaking",
+                        "student_answer": student_display,
+                        "correct_answer": "Spoken English response answering the prompt",
+                        "is_correct": is_correct,
+                        "points_earned": item_points,
+                        "explanation": explanation_display,
+                        "improvements": speaking_eval.get("improvements", []),
+                    }
+                )
             elif is_writing:
                 specs_lvl = get_cefr_level_specs(exam.level or "A1")
-                min_w = int(q.get("min_words") or specs_lvl.get("writing_min_words", 25))
-                max_w = int(q.get("max_words") or specs_lvl.get("writing_max_words", 60))
+                min_w = int(
+                    q.get("min_words") or specs_lvl.get("writing_min_words", 25)
+                )
+                max_w = int(
+                    q.get("max_words") or specs_lvl.get("writing_max_words", 60)
+                )
                 writing_eval = evaluate_writing_with_ai(
                     student_text=student_val,
                     question_prompt=q_text,
@@ -516,26 +575,33 @@ class TrimestralExamService:
                 earned_points += item_points
 
                 student_display = (
-                    f'{student_val} (Score: {pts10}/10)'
+                    f"{student_val} (Score: {pts10}/10)"
                     if student_val
                     else "(not answered)"
                 )
-                improved_ver = writing_eval.get("improved_version") or "Original paragraph in English meeting CEFR criteria"
+                improved_ver = (
+                    writing_eval.get("improved_version")
+                    or "Original paragraph in English meeting CEFR criteria"
+                )
                 explanation_display = writing_eval.get("feedback") or explanation
 
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": "writing",
-                    "student_answer": student_display,
-                    "correct_answer": improved_ver,
-                    "is_correct": is_correct,
-                    "points_earned": item_points,
-                    "explanation": explanation_display,
-                    "improvements": writing_eval.get("improvements", []),
-                })
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": "writing",
+                        "student_answer": student_display,
+                        "correct_answer": improved_ver,
+                        "is_correct": is_correct,
+                        "points_earned": item_points,
+                        "explanation": explanation_display,
+                        "improvements": writing_eval.get("improvements", []),
+                    }
+                )
             else:
-                is_correct = (student_val.lower() == correct_val.lower()) and bool(student_val)
+                is_correct = (student_val.lower() == correct_val.lower()) and bool(
+                    student_val
+                )
                 if q_type == "reading":
                     reading_total += 1
                     if is_correct:
@@ -544,21 +610,25 @@ class TrimestralExamService:
                 item_points = points if is_correct else 0
                 earned_points += item_points
 
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": q_type,
-                    "student_answer": student_val or "(not answered)",
-                    "correct_answer": correct_val,
-                    "is_correct": is_correct,
-                    "points_earned": item_points,
-                    "explanation": explanation,
-                })
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": q_type,
+                        "student_answer": student_val or "(not answered)",
+                        "correct_answer": correct_val,
+                        "is_correct": is_correct,
+                        "points_earned": item_points,
+                        "explanation": explanation,
+                    }
+                )
 
         # Score geral de 0 a 100 (avaliação menos agressiva para A1, A2 e B1)
         current_level = exam.level.upper() if exam.level else "A1"
         pass_threshold = 60 if current_level in ("A1", "A2", "B1") else 70
-        score = int(round((earned_points / total_points) * 100)) if total_points > 0 else 0
+        score = (
+            int(round((earned_points / total_points) * 100)) if total_points > 0 else 0
+        )
         passed = score >= pass_threshold
 
         # Progressão de Nível CEFR
@@ -595,16 +665,20 @@ class TrimestralExamService:
         xp_earned = max(0, score)
         try:
             if xp_earned > 0:
-                XPService.award_xp(user, xp_earned, f"Quarterly CEFR Exam {current_level}")
+                XPService.award_xp(
+                    user, xp_earned, f"Quarterly CEFR Exam {current_level}"
+                )
             StreakService.record_activity(user)
         except Exception as e:
             logger.warning(f"[TrimestralExamService] Erro ao creditar XP: {e}")
 
         # Computa métricas de evolução (Can-Do statements do CEFR e habilidades dominadas)
         corrections_map = {c["question_id"]: c["is_correct"] for c in corrections}
-        evolution = cls._compute_evolution_skills(questions, corrections_map, current_level)
+        evolution = cls._compute_evolution_skills(
+            questions, corrections_map, current_level
+        )
         for c in corrections:
-            for tip in (c.get("improvements") or []):
+            for tip in c.get("improvements") or []:
                 if tip and tip not in evolution["points_to_improve"]:
                     evolution["points_to_improve"].append(tip)
 
@@ -634,7 +708,9 @@ class TrimestralExamService:
                 "skills_breakdown": evolution["skills_breakdown"],
                 "points_to_improve": evolution["points_to_improve"],
                 "corrections": corrections,
-                "speaking_audio_map": {k: v for k, v in audio_map.items() if v and len(v) < 2_500_000},
+                "speaking_audio_map": {
+                    k: v for k, v in audio_map.items() if v and len(v) < 2_500_000
+                },
                 "review_meta": prev_fb.get("review_meta", {}),
             }
             exam_locked.completed_at = now
@@ -659,7 +735,9 @@ class TrimestralExamService:
                 },
             )
         except Exception as e:
-            logger.warning(f"[TrimestralExamService] Erro ao salvar ActivitySubmission: {e}")
+            logger.warning(
+                f"[TrimestralExamService] Erro ao salvar ActivitySubmission: {e}"
+            )
 
         logger.info(
             f"[TrimestralExamService] Exame {exam.id} submetido por {username}: Score={score}%, Passed={passed}."
@@ -672,7 +750,11 @@ class TrimestralExamService:
 
         # Broadcast live WebSocket updates to teachers, student, and leaderboard
         try:
-            from apps.notifications.realtime.websocket import notify_all_users, notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_all_users,
+                notify_teacher,
+                notify_user,
+            )
 
             exam_ws_data = {
                 "student_username": username,
@@ -683,14 +765,39 @@ class TrimestralExamService:
                 "level": current_level,
             }
             notify_teacher("exam_updated", exam_ws_data)
-            notify_teacher("dashboard_updated", {"section": "exams", "action": "submitted", "student_username": username})
-            notify_teacher("dashboard_updated", {"section": "reports", "action": "exam_submitted", "student_username": username})
-            notify_teacher("learning_trail_updated", {"student_username": username, "action": "exam_submitted"})
+            notify_teacher(
+                "dashboard_updated",
+                {
+                    "section": "exams",
+                    "action": "submitted",
+                    "student_username": username,
+                },
+            )
+            notify_teacher(
+                "dashboard_updated",
+                {
+                    "section": "reports",
+                    "action": "exam_submitted",
+                    "student_username": username,
+                },
+            )
+            notify_teacher(
+                "learning_trail_updated",
+                {"student_username": username, "action": "exam_submitted"},
+            )
             notify_user(username, "exam_updated", exam_ws_data)
-            notify_user(username, "user_stats_updated", {"username": username, "xp_earned": xp_earned})
-            notify_all_users("competition_updated", {"username": username, "xp_earned": xp_earned})
+            notify_user(
+                username,
+                "user_stats_updated",
+                {"username": username, "xp_earned": xp_earned},
+            )
+            notify_all_users(
+                "competition_updated", {"username": username, "xp_earned": xp_earned}
+            )
         except Exception as ws_err:
-            logger.debug(f"[TrimestralExamService] Warning broadcasting exam submit WS: {ws_err}")
+            logger.debug(
+                f"[TrimestralExamService] Warning broadcasting exam submit WS: {ws_err}"
+            )
 
         return {
             "exam_id": str(exam.id),
@@ -719,14 +826,26 @@ class TrimestralExamService:
             "grammar": {"correct": 0, "total": 0, "label": "Applied Grammar"},
             "vocabulary": {"correct": 0, "total": 0, "label": "Vocabulary & Usage"},
             "listening": {"correct": 0, "total": 0, "label": "Listening Comprehension"},
-            "writing": {"correct": 0, "total": 0, "label": "Written Expression & Composition"},
-            "speaking": {"correct": 0, "total": 0, "label": "Oral Expression & Speaking"},
+            "writing": {
+                "correct": 0,
+                "total": 0,
+                "label": "Written Expression & Composition",
+            },
+            "speaking": {
+                "correct": 0,
+                "total": 0,
+                "label": "Oral Expression & Speaking",
+            },
         }
 
         for q in questions:
             q_type = q.get("type", "reading").lower()
             if q_type not in skills:
-                skills[q_type] = {"correct": 0, "total": 0, "label": q_type.capitalize()}
+                skills[q_type] = {
+                    "correct": 0,
+                    "total": 0,
+                    "label": q_type.capitalize(),
+                }
             skills[q_type]["total"] += 1
 
             q_id = q.get("id")
@@ -748,38 +867,66 @@ class TrimestralExamService:
                 }
                 if s_key == "reading":
                     if pct >= 70:
-                        can_do_statements.append("Understands main ideas and specific details in clear everyday English texts.")
-                        can_do_statements.append("Identifies key factual information accurately in multiple-choice questions.")
+                        can_do_statements.append(
+                            "Understands main ideas and specific details in clear everyday English texts."
+                        )
+                        can_do_statements.append(
+                            "Identifies key factual information accurately in multiple-choice questions."
+                        )
                     else:
-                        points_to_improve.append("Reading comprehension and attention to specific details in short passages.")
+                        points_to_improve.append(
+                            "Reading comprehension and attention to specific details in short passages."
+                        )
                 elif s_key == "grammar":
                     if pct >= 70:
-                        can_do_statements.append("Accurately applies core tenses and essential sentence structures for the level.")
+                        can_do_statements.append(
+                            "Accurately applies core tenses and essential sentence structures for the level."
+                        )
                     else:
-                        points_to_improve.append("Review of verb conjugations and essential sentence structures.")
+                        points_to_improve.append(
+                            "Review of verb conjugations and essential sentence structures."
+                        )
                 elif s_key == "vocabulary":
                     if pct >= 70:
-                        can_do_statements.append("Demonstrates practical command of high-frequency words and level-appropriate collocations.")
+                        can_do_statements.append(
+                            "Demonstrates practical command of high-frequency words and level-appropriate collocations."
+                        )
                     else:
-                        points_to_improve.append("Vocabulary expansion and collocation practice in Vocabulary exercises.")
+                        points_to_improve.append(
+                            "Vocabulary expansion and collocation practice in Vocabulary exercises."
+                        )
                 elif s_key == "listening":
                     if pct >= 70:
-                        can_do_statements.append("Comprehends spoken dialogues, announcements, and everyday oral instructions.")
+                        can_do_statements.append(
+                            "Comprehends spoken dialogues, announcements, and everyday oral instructions."
+                        )
                     else:
-                        points_to_improve.append("Active listening practice with spoken dialogues and Listening exercises.")
+                        points_to_improve.append(
+                            "Active listening practice with spoken dialogues and Listening exercises."
+                        )
                 elif s_key == "writing":
                     if pct >= 70:
-                        can_do_statements.append("Produces coherent, well-structured written paragraphs with level-appropriate grammar and vocabulary.")
+                        can_do_statements.append(
+                            "Produces coherent, well-structured written paragraphs with level-appropriate grammar and vocabulary."
+                        )
                     else:
-                        points_to_improve.append("Written paragraph composition, verb agreement, and sentence construction.")
+                        points_to_improve.append(
+                            "Written paragraph composition, verb agreement, and sentence construction."
+                        )
                 elif s_key == "speaking":
                     if pct >= 70:
-                        can_do_statements.append("Expresses thoughts orally with clarity, relevant vocabulary, and natural delivery.")
+                        can_do_statements.append(
+                            "Expresses thoughts orally with clarity, relevant vocabulary, and natural delivery."
+                        )
                     else:
-                        points_to_improve.append("Spoken fluency and pronunciation practice in Pronunciation Practice.")
+                        points_to_improve.append(
+                            "Spoken fluency and pronunciation practice in Pronunciation Practice."
+                        )
 
         if not can_do_statements:
-            can_do_statements.append(f"Actively completed the quarterly evaluation for level {level}.")
+            can_do_statements.append(
+                f"Actively completed the quarterly evaluation for level {level}."
+            )
 
         return {
             "skills_breakdown": skills_breakdown,
@@ -810,50 +957,64 @@ class TrimestralExamService:
             points = int(q.get("points", 10))
 
             student_val = answers_map.get(q_id, "")
-            is_speaking = ("speak" in q_type or "oral" in q_type or "speech" in q_type)
-            is_writing = ("writ" in q_type or "essay" in q_type or "composition" in q_type)
+            is_speaking = "speak" in q_type or "oral" in q_type or "speech" in q_type
+            is_writing = (
+                "writ" in q_type or "essay" in q_type or "composition" in q_type
+            )
 
             if is_speaking:
                 has_audio = bool(student_val and len(student_val) > 20)
                 student_display = (
                     f'Recorded: "{student_val}"'
                     if (student_val and not student_val.startswith("data:"))
-                    else ("Audio response recorded" if has_audio else "No audio recorded")
+                    else (
+                        "Audio response recorded" if has_audio else "No audio recorded"
+                    )
                 )
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": "speaking",
-                    "student_answer": student_display,
-                    "correct_answer": "Spoken English response answering the prompt",
-                    "is_correct": bool(student_val),
-                    "points_earned": points if student_val else 0,
-                    "explanation": explanation or "Evaluated on CEFR spoken communicative competence.",
-                })
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": "speaking",
+                        "student_answer": student_display,
+                        "correct_answer": "Spoken English response answering the prompt",
+                        "is_correct": bool(student_val),
+                        "points_earned": points if student_val else 0,
+                        "explanation": explanation
+                        or "Evaluated on CEFR spoken communicative competence.",
+                    }
+                )
             elif is_writing:
                 has_text = bool(student_val and len(student_val.strip().split()) >= 3)
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": "writing",
-                    "student_answer": student_val or "(not answered)",
-                    "correct_answer": "Original written paragraph in English",
-                    "is_correct": has_text,
-                    "points_earned": points if has_text else 0,
-                    "explanation": explanation or "Evaluated on grammar, sentence construction, vocabulary, coherence, and task completion (punctuation excluded).",
-                })
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": "writing",
+                        "student_answer": student_val or "(not answered)",
+                        "correct_answer": "Original written paragraph in English",
+                        "is_correct": has_text,
+                        "points_earned": points if has_text else 0,
+                        "explanation": explanation
+                        or "Evaluated on grammar, sentence construction, vocabulary, coherence, and task completion (punctuation excluded).",
+                    }
+                )
             else:
-                is_correct = (student_val.lower() == correct_val.lower()) and bool(student_val)
-                corrections.append({
-                    "question_id": q_id,
-                    "question": q_text,
-                    "type": q_type,
-                    "student_answer": student_val or "(not answered)",
-                    "correct_answer": correct_val,
-                    "is_correct": is_correct,
-                    "points_earned": points if is_correct else 0,
-                    "explanation": explanation,
-                })
+                is_correct = (student_val.lower() == correct_val.lower()) and bool(
+                    student_val
+                )
+                corrections.append(
+                    {
+                        "question_id": q_id,
+                        "question": q_text,
+                        "type": q_type,
+                        "student_answer": student_val or "(not answered)",
+                        "correct_answer": correct_val,
+                        "is_correct": is_correct,
+                        "points_earned": points if is_correct else 0,
+                        "explanation": explanation,
+                    }
+                )
         return corrections
 
     @classmethod
@@ -872,7 +1033,11 @@ class TrimestralExamService:
         for e in exams:
             fb = e.feedback if isinstance(e.feedback, dict) else {}
             raw_corrections = fb.get("corrections") or cls._reconstruct_corrections(e)
-            t_comments = fb.get("teacher_question_comments") if isinstance(fb.get("teacher_question_comments"), dict) else {}
+            t_comments = (
+                fb.get("teacher_question_comments")
+                if isinstance(fb.get("teacher_question_comments"), dict)
+                else {}
+            )
             enriched_corrections = []
             for idx, c in enumerate(raw_corrections or [], start=1):
                 c_dict = dict(c) if isinstance(c, dict) else {}
@@ -880,35 +1045,41 @@ class TrimestralExamService:
                 c_dict["teacher_comment"] = str(t_comments.get(qid) or "")
                 enriched_corrections.append(c_dict)
             summary_text = fb.get("summary", "")
-            history.append({
-                "id": str(e.id),
-                "exam_id": str(e.id),
-                "level": e.level,
-                "score": e.score,
-                "passed": e.passed,
-                "xp_earned": fb.get("xp_earned", e.score),
-                "completed_at": e.completed_at,
-                "total_questions": e.total_questions,
-                "ai_score": fb.get("ai_score") if fb.get("ai_score") is not None else e.score,
-                "teacher_score": fb.get("teacher_score"),
-                "teacher_feedback": fb.get("teacher_feedback") or "",
-                "teacher_question_comments": t_comments,
-                "teacher_graded_at": fb.get("teacher_graded_at"),
-                "teacher_graded_by": fb.get("teacher_graded_by"),
-                "is_teacher_graded": (
-                    fb.get("teacher_score") is not None
-                    or bool(fb.get("teacher_feedback"))
-                    or bool(t_comments)
-                ),
-                "feedback": summary_text,
-                "summary_feedback": summary_text,
-                "can_do_statements": fb.get("can_do_statements", []),
-                "skills_breakdown": fb.get("skills_breakdown", {}),
-                "points_to_improve": fb.get("points_to_improve", []),
-                "corrections": enriched_corrections,
-                "questions": e.questions or [],
-                "answers": e.answers or {},
-            })
+            history.append(
+                {
+                    "id": str(e.id),
+                    "exam_id": str(e.id),
+                    "level": e.level,
+                    "score": e.score,
+                    "passed": e.passed,
+                    "xp_earned": fb.get("xp_earned", e.score),
+                    "completed_at": e.completed_at,
+                    "total_questions": e.total_questions,
+                    "ai_score": (
+                        fb.get("ai_score")
+                        if fb.get("ai_score") is not None
+                        else e.score
+                    ),
+                    "teacher_score": fb.get("teacher_score"),
+                    "teacher_feedback": fb.get("teacher_feedback") or "",
+                    "teacher_question_comments": t_comments,
+                    "teacher_graded_at": fb.get("teacher_graded_at"),
+                    "teacher_graded_by": fb.get("teacher_graded_by"),
+                    "is_teacher_graded": (
+                        fb.get("teacher_score") is not None
+                        or bool(fb.get("teacher_feedback"))
+                        or bool(t_comments)
+                    ),
+                    "feedback": summary_text,
+                    "summary_feedback": summary_text,
+                    "can_do_statements": fb.get("can_do_statements", []),
+                    "skills_breakdown": fb.get("skills_breakdown", {}),
+                    "points_to_improve": fb.get("points_to_improve", []),
+                    "corrections": enriched_corrections,
+                    "questions": e.questions or [],
+                    "answers": e.answers or {},
+                }
+            )
         return history
 
     @classmethod
@@ -929,7 +1100,11 @@ class TrimestralExamService:
 
         fb = exam.feedback if isinstance(exam.feedback, dict) else {}
         raw_corrections = fb.get("corrections") or cls._reconstruct_corrections(exam)
-        t_comments = fb.get("teacher_question_comments") if isinstance(fb.get("teacher_question_comments"), dict) else {}
+        t_comments = (
+            fb.get("teacher_question_comments")
+            if isinstance(fb.get("teacher_question_comments"), dict)
+            else {}
+        )
         enriched_corrections = []
         for idx, c in enumerate(raw_corrections or [], start=1):
             c_dict = dict(c) if isinstance(c, dict) else {}
@@ -946,7 +1121,9 @@ class TrimestralExamService:
             "xp_earned": fb.get("xp_earned", exam.score),
             "completed_at": exam.completed_at,
             "total_questions": exam.total_questions,
-            "ai_score": fb.get("ai_score") if fb.get("ai_score") is not None else exam.score,
+            "ai_score": (
+                fb.get("ai_score") if fb.get("ai_score") is not None else exam.score
+            ),
             "teacher_score": fb.get("teacher_score"),
             "teacher_feedback": fb.get("teacher_feedback") or "",
             "teacher_question_comments": t_comments,
@@ -972,7 +1149,7 @@ class TrimestralExamService:
         """Remove gabaritos e explicações antes de enviar ao frontend. Imagens removidas."""
         specs = get_cefr_level_specs(exam.level)
         masked_questions = []
-        for q in (exam.questions or []):
+        for q in exam.questions or []:
             q_type = str(q.get("type", "reading"))
             min_sec = q.get("min_seconds")
             max_sec = q.get("max_seconds")
@@ -986,21 +1163,27 @@ class TrimestralExamService:
                 min_w = specs.get("writing_min_words", 25)
                 max_w = specs.get("writing_max_words", 45)
 
-            masked_questions.append({
-                "id": str(q.get("id")),
-                "type": q_type,
-                "question": str(q.get("question", "")),
-                "points": int(q.get("points", 10)),
-                "options": q.get("options", []) if q_type not in ("speaking", "writing") else [],
-                "audio_url": q.get("audio_url"),
-                "audio_text": q.get("audio_text"),
-                "reading_text": q.get("reading_text"),
-                "image_url": None,  # Imagens removidas
-                "min_seconds": min_sec,
-                "max_seconds": max_sec,
-                "min_words": min_w,
-                "max_words": max_w,
-            })
+            masked_questions.append(
+                {
+                    "id": str(q.get("id")),
+                    "type": q_type,
+                    "question": str(q.get("question", "")),
+                    "points": int(q.get("points", 10)),
+                    "options": (
+                        q.get("options", [])
+                        if q_type not in ("speaking", "writing")
+                        else []
+                    ),
+                    "audio_url": q.get("audio_url"),
+                    "audio_text": q.get("audio_text"),
+                    "reading_text": q.get("reading_text"),
+                    "image_url": None,  # Imagens removidas
+                    "min_seconds": min_sec,
+                    "max_seconds": max_sec,
+                    "min_words": min_w,
+                    "max_words": max_w,
+                }
+            )
 
         return {
             "exam_id": str(exam.id),
@@ -1010,7 +1193,6 @@ class TrimestralExamService:
             "questions": masked_questions,
         }
 
-
     @classmethod
     def reset_user_exams(cls, user: User) -> None:
         """Exclui os exames do usuário para possibilitar testes contínuos de desenvolvimento."""
@@ -1018,5 +1200,9 @@ class TrimestralExamService:
         if not is_user_authorized(username):
             return
         TrimestralExam.objects.filter(username=username).delete()
-        ActivitySubmission.objects.filter(username=username, activity_type="trimestral_exam").delete()
-        logger.info(f"[TrimestralExamService] Exames de {username} resetados para teste.")
+        ActivitySubmission.objects.filter(
+            username=username, activity_type="trimestral_exam"
+        ).delete()
+        logger.info(
+            f"[TrimestralExamService] Exames de {username} resetados para teste."
+        )

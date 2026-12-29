@@ -1,14 +1,3 @@
-"""
-Gerador e leitor de documentos PDF / Word no estilo limpo do `Grammar Activities.pdf`
-para o Taty's Agent criar/editar materiais unificados e enviar diretamente no WhatsApp.
-
-Usa ReportLab (já instalado no backend) para criar PDFs A4 limpos com:
-- Título centralizado em negrito (ex.: "Activities – Grammar, Reading, Listening & Vocabulary")
-- Títulos de nível/seção em negrito (ex.: "Nível A1", "Nível A2", "Nível B1", ...)
-- Subtítulos de categoria em negrito (ex.: "Grammar", "Reading", "Listening", "Vocabulary")
-- Tópicos com bullet (`• Item`) e quebra de página automática elegante.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -28,7 +17,9 @@ logger = logging.getLogger(__name__)
 
 
 def _uploads_dir() -> Path:
-    media_root = Path(str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")).resolve()
+    media_root = Path(
+        str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
+    ).resolve()
     out = (media_root / "agent_uploads").resolve()
     out.mkdir(parents=True, exist_ok=True)
     return out
@@ -41,7 +32,11 @@ def read_uploaded_file_text(file_path: str, max_chars: int = 30000) -> Dict[str,
         return {"ok": False, "error": "Informe 'file_path'."}
     base = _uploads_dir()
     candidate = Path(raw)
-    candidate = (base / candidate.name).resolve() if not candidate.is_absolute() else candidate.resolve()
+    candidate = (
+        (base / candidate.name).resolve()
+        if not candidate.is_absolute()
+        else candidate.resolve()
+    )
     try:
         candidate.relative_to(base)
     except ValueError:
@@ -121,7 +116,12 @@ def generate_pdf_document(
     - OU `markdown_content`: texto livre em Markdown / tópicos (`*Nível A1*`, `## Reading`, `* item`).
     """
     clean_title = (title or "Activities – Taty's English Class").strip()[:180]
-    safe_base = re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(filename or "Activities.pdf").stem).strip("._ ") or "Activities"
+    safe_base = (
+        re.sub(
+            r"[^A-Za-z0-9._ -]+", "_", Path(filename or "Activities.pdf").stem
+        ).strip("._ ")
+        or "Activities"
+    )
     display_name = f"{safe_base}.pdf"
     stored_name = f"pdf_{uuid.uuid4().hex[:10]}_{display_name[:60]}"
     out_path = _uploads_dir() / stored_name
@@ -180,23 +180,27 @@ def generate_pdf_document(
         for sec in sections:
             if not isinstance(sec, dict):
                 continue
-            heading = str(sec.get("heading") or sec.get("title") or sec.get("level") or "").strip()
+            heading = str(
+                sec.get("heading") or sec.get("title") or sec.get("level") or ""
+            ).strip()
             if heading:
                 story.append(Paragraph(_safe_para_text(heading), level_style))
-            for item in (sec.get("items") or []):
+            for item in sec.get("items") or []:
                 txt = str(item or "").strip().lstrip("•*- ").strip()
                 if txt:
                     story.append(Paragraph(f"•  {_safe_para_text(txt)}", bullet_style))
-            for sub in (sec.get("subsections") or []):
+            for sub in sec.get("subsections") or []:
                 if not isinstance(sub, dict):
                     continue
                 sub_title = str(sub.get("title") or sub.get("category") or "").strip()
                 if sub_title:
                     story.append(Paragraph(_safe_para_text(sub_title), sub_style))
-                for item in (sub.get("items") or []):
+                for item in sub.get("items") or []:
                     txt = str(item or "").strip().lstrip("•*- ").strip()
                     if txt:
-                        story.append(Paragraph(f"•  {_safe_para_text(txt)}", bullet_style))
+                        story.append(
+                            Paragraph(f"•  {_safe_para_text(txt)}", bullet_style)
+                        )
     elif (markdown_content or "").strip():
         for raw_line in markdown_content.splitlines():
             line = raw_line.strip()
@@ -204,21 +208,41 @@ def generate_pdf_document(
                 story.append(Spacer(1, 4))
                 continue
             if line.startswith("### "):
-                story.append(Paragraph(_safe_para_text(line[4:].strip("* ")), sub_style))
+                story.append(
+                    Paragraph(_safe_para_text(line[4:].strip("* ")), sub_style)
+                )
             elif line.startswith("## ") or line.startswith("# "):
-                story.append(Paragraph(_safe_para_text(line.lstrip("# ").strip("* ")), level_style))
+                story.append(
+                    Paragraph(
+                        _safe_para_text(line.lstrip("# ").strip("* ")), level_style
+                    )
+                )
             elif re.match(r"^\*{1,2}[^*]+\*{1,2}:?$", line):
                 # Linha estilo *Nível A1* ou **Grammar**
                 heading_clean = line.strip("* :")
-                is_lvl = bool(re.search(r"\b(n[ií]vel|level|a1|a2|b1|b2|c1|c2)\b", heading_clean, re.IGNORECASE))
-                story.append(Paragraph(_safe_para_text(heading_clean), level_style if is_lvl else sub_style))
+                is_lvl = bool(
+                    re.search(
+                        r"\b(n[ií]vel|level|a1|a2|b1|b2|c1|c2)\b",
+                        heading_clean,
+                        re.IGNORECASE,
+                    )
+                )
+                story.append(
+                    Paragraph(
+                        _safe_para_text(heading_clean),
+                        level_style if is_lvl else sub_style,
+                    )
+                )
             elif re.match(r"^[•*\-]\s+", line):
                 item_txt = re.sub(r"^[•*\-]\s+", "", line).strip()
                 story.append(Paragraph(f"•  {_safe_para_text(item_txt)}", bullet_style))
             else:
                 story.append(Paragraph(_safe_para_text(line), body_style))
     else:
-        return {"ok": False, "error": "Informe 'sections' ou 'markdown_content' para gerar o PDF."}
+        return {
+            "ok": False,
+            "error": "Informe 'sections' ou 'markdown_content' para gerar o PDF.",
+        }
 
     doc = SimpleDocTemplate(
         str(out_path),
@@ -276,7 +300,12 @@ def build_activities_catalog_pdf_and_text(
     """
     import json
 
-    data_file = Path(__file__).resolve().parents[2] / "activities" / "data" / "te_english_data.json"
+    data_file = (
+        Path(__file__).resolve().parents[2]
+        / "activities"
+        / "data"
+        / "te_english_data.json"
+    )
     if not data_file.is_file():
         return {"ok": False, "error": f"Catálogo não encontrado em {data_file}."}
 
@@ -289,15 +318,22 @@ def build_activities_catalog_pdf_and_text(
     if not req_cats:
         req_cats = ["grammar", "reading", "listening", "vocabulary"]
 
-    req_levels_upper = {str(lv).strip().upper() for lv in (levels or []) if str(lv).strip()}
+    req_levels_upper = {
+        str(lv).strip().upper() for lv in (levels or []) if str(lv).strip()
+    }
 
     sections: List[Dict[str, Any]] = []
     wa_lines: List[str] = [f"*{title}*", ""]
     total_items = 0
 
     for lvl_key, lvl_label in _CATALOG_LEVEL_ORDER:
-        if req_levels_upper and lvl_key.upper() not in req_levels_upper and not (
-            lvl_key == "C1" and ("C2" in req_levels_upper or "C1 E C2" in req_levels_upper)
+        if (
+            req_levels_upper
+            and lvl_key.upper() not in req_levels_upper
+            and not (
+                lvl_key == "C1"
+                and ("C2" in req_levels_upper or "C1 E C2" in req_levels_upper)
+            )
         ):
             continue
 
@@ -310,7 +346,11 @@ def build_activities_catalog_pdf_and_text(
             seen: set[str] = set()
             clean_titles: List[str] = []
             for entry in raw_items:
-                t = str((entry or {}).get("title") or "").strip() if isinstance(entry, dict) else str(entry or "").strip()
+                t = (
+                    str((entry or {}).get("title") or "").strip()
+                    if isinstance(entry, dict)
+                    else str(entry or "").strip()
+                )
                 if t and t.lower() not in seen:
                     seen.add(t.lower())
                     clean_titles.append(t)
@@ -331,7 +371,10 @@ def build_activities_catalog_pdf_and_text(
             wa_lines.extend(lvl_wa_lines)
 
     if not sections:
-        return {"ok": False, "error": "Nenhuma atividade encontrada para os níveis/categorias informados."}
+        return {
+            "ok": False,
+            "error": "Nenhuma atividade encontrada para os níveis/categorias informados.",
+        }
 
     pdf_res = generate_pdf_document(
         title=title,

@@ -1,8 +1,10 @@
 import logging
 import urllib.parse
-from django.utils import timezone
+
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
-from apps.authentication.security import decode_token
+from django.utils import timezone
+
+from apps.authentication.security import _is_token_version_valid, decode_token
 from apps.notifications.realtime.presence import PresenceService
 from apps.notifications.realtime.websocket import (
     ALL_USERS_GROUP,
@@ -49,12 +51,13 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
 
         payload = decode_token(token) if token else None
 
-        if not payload or not payload.get("sub"):
+        # Rejeita token inválido, ausente ou refresh token
+        if not payload or not payload.get("sub") or payload.get("type") == "refresh":
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
 
-        # tokens de escopo restrito não podem se conectar a este WebSocket
+        # Tokens de escopo restrito não podem conectar ao canal de notificações
         if payload.get("token_type") == "hub_page_view":
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4003)
@@ -63,7 +66,8 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         self.username = payload["sub"]
         self.user = await aget_user_auth_by_username(self.username)
 
-        if not self.user:
+        # Valida existência do usuário e token_version (revogação pós-logout / troca de senha)
+        if not self.user or not _is_token_version_valid(self.user, payload):
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
@@ -82,7 +86,14 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             or getattr(self.user, "is_staff", False)
             or getattr(self.user, "is_programmer", False)
             or str(getattr(self.user, "role", "") or "").lower()
-            in ("admin", "teacher", "professor", "professora", "programador", "programmer")
+            in (
+                "admin",
+                "teacher",
+                "professor",
+                "professora",
+                "programador",
+                "programmer",
+            )
         )
 
         if self.is_teacher:
@@ -98,7 +109,6 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             self._joined_groups,
         )
 
-        # Register online presence and notify teacher dashboard in real time
         try:
             await PresenceService.amark_online(self.channel_name, self.username)
             if self.is_teacher:
@@ -106,13 +116,13 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 await self.send_json(
                     {
                         "type": "presence_sync",
-                        "data": {
-                            "online_users": list(online_users),
-                        },
+                        "data": {"online_users": list(online_users)},
                     }
                 )
         except Exception as exc:
-            logger.warning("[NotificationsWS] Presence sync warning for %s: %s", self.username, exc)
+            logger.warning(
+                "[NotificationsWS] Presence sync warning for %s: %s", self.username, exc
+            )
 
     async def disconnect(self, close_code):
         if hasattr(self, "username") and getattr(self, "user", None):
@@ -125,7 +135,6 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 pass
 
     async def receive_json(self, content, **kwargs):
-        """Recebe heartbeats leves, pings e pedidos de sincronização de presença sem bater no banco relacional."""
         msg_type = content.get("type")
         if msg_type in ("heartbeat", "ping"):
             if hasattr(self, "username"):
@@ -142,9 +151,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 await self.send_json(
                     {
                         "type": "presence_sync",
-                        "data": {
-                            "online_users": list(online_users),
-                        },
+                        "data": {"online_users": list(online_users)},
                     }
                 )
 

@@ -1,6 +1,5 @@
 from django.db import migrations
 
-
 PERFORMANCE_INDEXES = [
     (
         "messages",

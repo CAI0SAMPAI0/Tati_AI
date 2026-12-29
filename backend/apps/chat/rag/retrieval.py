@@ -42,7 +42,9 @@ class RAGRetriever:
         if use_cache:
             cached_data = self.cache.get_retrieval(clean_query, top_k=top_k)
             if cached_data and isinstance(cached_data, list):
-                logger.debug(f"[RAGRetriever] Cache HIT para retrieval da query: '{clean_query[:40]}...'")
+                logger.debug(
+                    f"[RAGRetriever] Cache HIT para retrieval da query: '{clean_query[:40]}...'"
+                )
                 results: List[RetrievalResult] = []
                 for item in cached_data:
                     chunk = DocumentChunk.from_dict(item.get("chunk", {}))
@@ -50,7 +52,9 @@ class RAGRetriever:
                         RetrievalResult(
                             chunk=chunk,
                             score=item.get("score", 1.0),
-                            citation=item.get("citation", f"conforme nos materiais em '{chunk.title}'"),
+                            citation=item.get(
+                                "citation", f"conforme nos materiais em '{chunk.title}'"
+                            ),
                         )
                     )
                 return results
@@ -67,7 +71,9 @@ class RAGRetriever:
         results: List[RetrievalResult] = []
         for chunk, score in raw_results:
             page_info = f" (pág. {chunk.page})" if chunk.page else ""
-            citation = f"conforme nos materiais da Teacher Tati em '{chunk.title}'{page_info}"
+            citation = (
+                f"conforme nos materiais da Teacher Tati em '{chunk.title}'{page_info}"
+            )
             results.append(
                 RetrievalResult(
                     chunk=chunk,
@@ -100,16 +106,22 @@ class RAGRetriever:
 
         for i, res in enumerate(results, start=1):
             page_str = f" | Página: {res.chunk.page}" if res.chunk.page else ""
-            lines.append(f"[{i}] Fonte: \"{res.chunk.title}\"{page_str} (Tipo: {res.chunk.doc_type.upper()})")
-            lines.append(f"Citação recomendada: \"{res.citation}\"")
-            lines.append(f"Conteúdo:\n\"\"\"\n{res.chunk.text}\n\"\"\"\n")
+            lines.append(
+                f'[{i}] Fonte: "{res.chunk.title}"{page_str} (Tipo: {res.chunk.doc_type.upper()})'
+            )
+            lines.append(f'Citação recomendada: "{res.citation}"')
+            lines.append(f'Conteúdo:\n"""\n{res.chunk.text}\n"""\n')
 
         lines.append("Instrução de Citação:")
-        lines.append("- Sempre que basear uma resposta em um dos trechos acima, mencione a referência de forma natural, por exemplo: 'Como vemos nos meus materiais em...' ou 'Conforme o material de...'")
+        lines.append(
+            "- Sempre que basear uma resposta em um dos trechos acima, mencione a referência de forma natural, por exemplo: 'Como vemos nos meus materiais em...' ou 'Conforme o material de...'"
+        )
 
         return "\n".join(lines)
 
-    def has_high_confidence(self, results: List[RetrievalResult], min_score: float = 0.45) -> bool:
+    def has_high_confidence(
+        self, results: List[RetrievalResult], min_score: float = 0.45
+    ) -> bool:
         """Verifica se o resultado de maior relevância atinge o patamar de alta confiança."""
         if not results:
             return False

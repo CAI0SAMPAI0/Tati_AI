@@ -5,10 +5,9 @@ from datetime import datetime
 from typing import Any, Optional
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from ..models import PremiumContent
-from ..schemas import HubMaterialOut
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -16,14 +15,21 @@ logger = logging.getLogger(__name__)
 
 class HubService:
     @staticmethod
-    def list_materials(
-        user: Optional[User], category: str = None
-    ) -> list[HubMaterialOut]:
-        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+    def list_materials(user: Optional[User], category: str = None) -> list[dict]:
+        from shared.cache import (
+            get_cache_version,
+            make_cache_segment,
+            sync_cache_get,
+            sync_cache_set,
+        )
 
         ver = get_cache_version("public_hub_materials_ver")
-        uname_seg = make_cache_segment(getattr(user, "username", None) if isinstance(user, User) else None, "anon")
-        role_seg = make_cache_segment(getattr(user, "role", None) if isinstance(user, User) else None, "guest")
+        uname_seg = make_cache_segment(
+            getattr(user, "username", None) if isinstance(user, User) else None, "anon"
+        )
+        role_seg = make_cache_segment(
+            getattr(user, "role", None) if isinstance(user, User) else None, "guest"
+        )
         cat_seg = make_cache_segment(category, "all")
         cache_key = f"public_hub_v{ver}_{role_seg}_{uname_seg}_{cat_seg}"
         cached = sync_cache_get(cache_key)
@@ -80,9 +86,10 @@ class HubService:
                     )
 
         base_url = (
-            getattr(settings, "API_URL", "")
-            or os.getenv("API_URL", "")
-        ).strip().rstrip("/")
+            (getattr(settings, "API_URL", "") or os.getenv("API_URL", ""))
+            .strip()
+            .rstrip("/")
+        )
 
         results = []
         for m in qs:
@@ -165,7 +172,9 @@ class HubService:
                     logger.warning(f"[Hub] Erro ao validar acesso: {e}")
         else:
             effective_price = float(
-                item.price_buyers if item.price_buyers is not None else (item.price or 0.0)
+                item.price_buyers
+                if item.price_buyers is not None
+                else (item.price or 0.0)
             )
             if effective_price == 0.0:
                 has_access = True
@@ -174,9 +183,17 @@ class HubService:
             role = str(getattr(user, "role", "") or "").lower()
             is_student_role = role in ("student", "aluno")
             effective_price = float(
-                (item.price_students if item.price_students is not None else (item.price or 0.0))
+                (
+                    item.price_students
+                    if item.price_students is not None
+                    else (item.price or 0.0)
+                )
                 if is_student_role
-                else (item.price_buyers if item.price_buyers is not None else (item.price or 0.0))
+                else (
+                    item.price_buyers
+                    if item.price_buyers is not None
+                    else (item.price or 0.0)
+                )
             )
             if effective_price == 0.0:
                 has_access = True
@@ -231,12 +248,18 @@ class HubService:
 
         # Auto-sync sob demanda: se o material é seguro ou possui content_source e não há páginas geradas / salvas em disco
         has_remote_pages = bool(
-            secure_pages and any(isinstance(p, str) and p.startswith("http") for p in secure_pages)
+            secure_pages
+            and any(isinstance(p, str) and p.startswith("http") for p in secure_pages)
         )
-        needs_source_sync = (not secure_pages) or (not has_remote_pages and not local_has_pages)
-        if needs_source_sync and (item.content_source or getattr(item, "is_secure", False)):
+        needs_source_sync = (not secure_pages) or (
+            not has_remote_pages and not local_has_pages
+        )
+        if needs_source_sync and (
+            item.content_source or getattr(item, "is_secure", False)
+        ):
             try:
                 from apps.activities.tasks import sync_material_pages, is_sync_running
+
                 if not is_sync_running(content_id):
                     logger.info(
                         f"[Hub] Auto-sincronizando sob demanda o material '{item.title}' ({content_id})..."
@@ -269,12 +292,14 @@ class HubService:
 
         if secure_pages:
             base_url = (
-                getattr(settings, "API_URL", "")
-                or os.getenv("API_URL", "")
-            ).strip().rstrip("/")
+                (getattr(settings, "API_URL", "") or os.getenv("API_URL", ""))
+                .strip()
+                .rstrip("/")
+            )
             token_param = ""
             if user:
                 from apps.authentication.security import create_hub_page_token
+
                 user_email = getattr(user, "email", "") or getattr(user, "username", "")
                 page_token = create_hub_page_token(
                     username=user.username,
@@ -299,7 +324,10 @@ class HubService:
             }
 
         # Se ainda está processando conversão de páginas em background
-        if getattr(item, "is_secure", False) and getattr(item, "processing_status", "") == "processing":
+        if (
+            getattr(item, "is_secure", False)
+            and getattr(item, "processing_status", "") == "processing"
+        ):
             return {
                 "type": "secure_images",
                 "pages": [],
@@ -387,14 +415,12 @@ class HubService:
         import uuid
 
         if billing_type == "PIX":
-            from apps.payments.schemas import CreatePixInput
-
-            pix_in = CreatePixInput(
-                amount=price,
-                description=f"Material Hub: {item.title}",
-                target_id=str(item.id),
-                target_type="hub",
-            )
+            pix_in = {
+                "amount": price,
+                "description": f"Material Hub: {item.title}",
+                "target_id": str(item.id),
+                "target_type": "hub",
+            }
             pix_res = MercadoPagoService.create_pix_payment(target_user, pix_in)
 
             from apps.payments.models import Order
@@ -405,14 +431,16 @@ class HubService:
                 total_amount=price,
                 status="pending",
                 payment_method="PIX",
-                asaas_id=str(pix_res.payment_id),
+                asaas_id=str(pix_res["payment_id"]),
             )
             order_id = order_obj.id
             try:
+                from datetime import timezone as _tz
+
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "INSERT INTO order_items (id, order_id, content_id, price, created_at) VALUES (%s, %s, %s, %s, %s)",
-                        [uuid.uuid4(), order_id, item.id, price, datetime.now(timezone.utc)],
+                        [uuid.uuid4(), order_id, item.id, price, datetime.now(_tz.utc)],
                     )
             except Exception as item_err:
                 logger.debug(f"[Hub] order_items insert skipped: {item_err}")
@@ -425,7 +453,7 @@ class HubService:
                 from apps.authentication.services import AuthService
 
                 token_res = AuthService.build_token_response(target_user)
-                access_token_val = token_res.access_token
+                access_token_val = token_res["access_token"]
                 user_data = {
                     "id": str(target_user.id),
                     "username": target_user.username,
@@ -437,13 +465,18 @@ class HubService:
 
             return {
                 "orderId": str(order_id),
-                "paymentId": str(pix_res.payment_id),
-                "invoiceUrl": pix_res.ticket_url,
+                "paymentId": str(pix_res["payment_id"]),
+                "invoiceUrl": pix_res.get("ticket_url"),
                 "pix": {
-                    "qrCode": pix_res.qr_code_base64 or pix_res.qr_code,
-                    "copyPaste": pix_res.qr_code,
+                    "qrCode": pix_res.get("qr_code_base64")
+                    or pix_res.get("qr_code", ""),
+                    "copyPaste": pix_res.get("qr_code", ""),
                 },
-                "username": target_user.username if (is_authenticated_caller or created_new_guest) else None,
+                "username": (
+                    target_user.username
+                    if (is_authenticated_caller or created_new_guest)
+                    else None
+                ),
                 "password": None,
                 "token": access_token_val,
                 "access_token": access_token_val,
@@ -451,14 +484,12 @@ class HubService:
                 "requires_login": not (is_authenticated_caller or created_new_guest),
             }
         else:
-            from apps.payments.schemas import CreatePreferenceInput
-
-            pref_in = CreatePreferenceInput(
-                amount=price,
-                title=f"Material Hub: {item.title}",
-                target_id=str(item.id),
-                target_type="hub",
-            )
+            pref_in = {
+                "amount": price,
+                "title": f"Material Hub: {item.title}",
+                "target_id": str(item.id),
+                "target_type": "hub",
+            }
             pref_res = MercadoPagoService.create_preference(target_user, pref_in)
 
             order_id = uuid.uuid4()
@@ -473,7 +504,7 @@ class HubService:
                         price,
                         "pending",
                         "DEBIT_CARD",
-                        pref_res.preference_id,
+                        pref_res["preference_id"],
                     ],
                 )
                 cursor.execute(
@@ -487,7 +518,7 @@ class HubService:
                 from apps.authentication.services import AuthService
 
                 token_res = AuthService.build_token_response(target_user)
-                access_token_val = token_res.access_token
+                access_token_val = token_res["access_token"]
                 user_data = {
                     "id": str(target_user.id),
                     "username": target_user.username,
@@ -499,10 +530,15 @@ class HubService:
 
             return {
                 "orderId": str(order_id),
-                "paymentId": str(pref_res.preference_id),
-                "invoiceUrl": pref_res.init_point or pref_res.sandbox_init_point,
+                "paymentId": str(pref_res["preference_id"]),
+                "invoiceUrl": pref_res.get("init_point")
+                or pref_res.get("sandbox_init_point"),
                 "pix": None,
-                "username": target_user.username if (is_authenticated_caller or created_new_guest) else None,
+                "username": (
+                    target_user.username
+                    if (is_authenticated_caller or created_new_guest)
+                    else None
+                ),
                 "password": None,
                 "token": access_token_val,
                 "access_token": access_token_val,
@@ -526,14 +562,20 @@ class HubService:
             raise HttpError(404, "Pedido não encontrado.")
 
         order_username, order_status = order_row[0], order_row[1]
-        is_owner = bool(user and hasattr(user, "username") and user.username == order_username)
-        is_staff = getattr(user, "is_teacher", False) or getattr(user, "is_staff", False)
+        is_owner = bool(
+            user and hasattr(user, "username") and user.username == order_username
+        )
+        is_staff = getattr(user, "is_teacher", False) or getattr(
+            user, "is_staff", False
+        )
 
         if not is_owner and not is_staff:
             raise HttpError(403, "Acesso não autorizado para cancelar este pedido.")
 
         if order_status == "confirmed":
-            raise HttpError(400, "Não é possível cancelar um pedido já aprovado e confirmado.")
+            raise HttpError(
+                400, "Não é possível cancelar um pedido já aprovado e confirmado."
+            )
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -548,7 +590,7 @@ class HubService:
         import uuid
 
         status_res = MercadoPagoService.get_payment_status(payment_id)
-        if status_res.is_approved:
+        if status_res["is_approved"]:
             from django.db import connection
 
             with connection.cursor() as cursor:
@@ -573,8 +615,10 @@ class HubService:
                             [uuid.uuid4(), uname, cid, "confirmed", payment_id],
                         )
         return {
-            "status": "confirmed" if status_res.is_approved else status_res.status,
-            "is_approved": status_res.is_approved,
+            "status": (
+                "confirmed" if status_res["is_approved"] else status_res["status"]
+            ),
+            "is_approved": status_res["is_approved"],
             "paymentId": payment_id,
         }
 
@@ -586,7 +630,9 @@ class HubService:
             from apps.payments.models import Order
             from django.db import connection
 
-            orders = Order.objects.filter(username=user.username).order_by("-created_at")
+            orders = Order.objects.filter(username=user.username).order_by(
+                "-created_at"
+            )
             if not orders.exists():
                 return []
 
@@ -601,23 +647,31 @@ class HubService:
                 )
                 for o_id, c_id, price in cursor.fetchall():
                     title = content_titles.get(c_id, "Digital Material")
-                    items_by_order[str(o_id)].append({
-                        "content_id": str(c_id),
-                        "price": float(price or 0.0),
-                        "title": title,
-                    })
+                    items_by_order[str(o_id)].append(
+                        {
+                            "content_id": str(c_id),
+                            "price": float(price or 0.0),
+                            "title": title,
+                        }
+                    )
 
             res = []
             for o in orders:
-                res.append({
-                    "id": str(o.id),
-                    "status": o.status,
-                    "total_amount": float(o.total_amount or 0.0),
-                    "payment_method": o.payment_method or "pix",
-                    "created_at": o.created_at.isoformat() if o.created_at else None,
-                    "items": items_by_order.get(str(o.id), []),
-                })
+                res.append(
+                    {
+                        "id": str(o.id),
+                        "status": o.status,
+                        "total_amount": float(o.total_amount or 0.0),
+                        "payment_method": o.payment_method or "pix",
+                        "created_at": (
+                            o.created_at.isoformat() if o.created_at else None
+                        ),
+                        "items": items_by_order.get(str(o.id), []),
+                    }
+                )
             return res
         except Exception as e:
-            logger.warning(f"[Hub] Erro ao buscar pedidos do usuário {getattr(user, 'username', '')}: {e}")
+            logger.warning(
+                f"[Hub] Erro ao buscar pedidos do usuário {getattr(user, 'username', '')}: {e}"
+            )
             return []

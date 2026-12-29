@@ -1,15 +1,3 @@
-"""
-Tasks periódicas do Celery Beat para o domínio de notificações.
-
-Fonte única de verdade de disparo:
-- Em produção com Celery Beat ativo (`CELERY_BEAT_SCHEDULE` em `app/settings/base.py`),
-  estas tasks são o agendador principal e delegam para `NotificationSchedulerService.run_*_job(...)`,
-  que aplica checagem idempotente no banco antes de disparar.
-- Quando `ENABLE_NOTIFICATION_SCHEDULER=true` (runner legado em thread em `scheduler.py`),
-  o `BackgroundNotificationRunner` chama os MESMOS métodos `run_*_job(...)` protegidos por
-  cache atômico + advisory lock do PostgreSQL, evitando duplicação de lógica ou disparos duplicados.
-"""
-
 import logging
 
 from celery import shared_task
@@ -94,7 +82,9 @@ def close_monthly_competition_task():
 
 
 WAHA_DOWN_ALERT_CACHE_KEY = "waha_down_alert_sent_v1"
-WAHA_DOWN_ALERT_TTL_SECONDS = 6 * 3600  # Máximo 1 alerta a cada 6 horas enquanto estiver fora
+WAHA_DOWN_ALERT_TTL_SECONDS = (
+    6 * 3600
+)  # Máximo 1 alerta a cada 6 horas enquanto estiver fora
 
 
 @shared_task(name="apps.notifications.tasks.check_waha_health_task")
@@ -146,7 +136,9 @@ def check_waha_health_task(session_name: str = "professor", wait_seconds: float 
         )
 
     recipients = list(
-        User.objects.filter(role__in=["teacher", "professor", "programador", "programmer", "admin"])
+        User.objects.filter(
+            role__in=["teacher", "professor", "programador", "programmer", "admin"]
+        )
         .values_list("username", flat=True)
         .distinct()
     )
@@ -167,9 +159,15 @@ def check_waha_health_task(session_name: str = "professor", wait_seconds: float 
             logger.warning(f"[WAHA Health] Falha ao notificar '{uname}': {exc}")
 
     if notified_users:
-        sync_cache_set(WAHA_DOWN_ALERT_CACHE_KEY, status, ttl=WAHA_DOWN_ALERT_TTL_SECONDS)
+        sync_cache_set(
+            WAHA_DOWN_ALERT_CACHE_KEY, status, ttl=WAHA_DOWN_ALERT_TTL_SECONDS
+        )
 
-    return {**result, "notified": bool(notified_users), "notified_users": notified_users}
+    return {
+        **result,
+        "notified": bool(notified_users),
+        "notified_users": notified_users,
+    }
 
 
 @shared_task(name="apps.notifications.tasks.run_whatsapp_monthly_schedules_task")
@@ -184,5 +182,7 @@ def run_whatsapp_monthly_schedules_task():
     try:
         return WhatsAppAgentService.run_due_monthly_schedules()
     except Exception as exc:
-        logger.error("[Celery Task] Erro ao executar agendamentos mensais de WhatsApp: %s", exc)
+        logger.error(
+            "[Celery Task] Erro ao executar agendamentos mensais de WhatsApp: %s", exc
+        )
         return {"error": str(exc)}

@@ -1,8 +1,3 @@
-"""
-Configurações dinâmicas e centralizadas do backend (zero URLs, e-mails ou usuários hardcoded).
-Lê exclusivamente de Django `settings` e variáveis de ambiente.
-"""
-
 from __future__ import annotations
 
 import os
@@ -12,7 +7,15 @@ from urllib.parse import urlparse
 from django.conf import settings
 
 STAFF_ROLES: frozenset[str] = frozenset(
-    {"programador", "programmer", "professor", "professora", "teacher", "admin", "staff"}
+    {
+        "programador",
+        "programmer",
+        "professor",
+        "professora",
+        "teacher",
+        "admin",
+        "staff",
+    }
 )
 PROGRAMMER_ROLES: frozenset[str] = frozenset({"programador", "programmer"})
 TEACHER_ROLES: frozenset[str] = frozenset({"professor", "professora", "teacher"})
@@ -52,10 +55,10 @@ def get_frontend_url(path: str = "") -> str:
     concatenada opcionalmente com um path relativo seguro.
     """
     base = (
-        getattr(settings, "FRONTEND_URL", "")
-        or os.getenv("FRONTEND_URL", "")
-        or ""
-    ).strip().rstrip("/")
+        (getattr(settings, "FRONTEND_URL", "") or os.getenv("FRONTEND_URL", "") or "")
+        .strip()
+        .rstrip("/")
+    )
     if not base:
         origins = get_allowed_frontend_origins()
         base = origins[0] if origins else ""
@@ -75,17 +78,23 @@ def get_frontend_host() -> str:
     base = get_frontend_url()
     if not base:
         return ""
-    parsed = urlparse(base if base.startswith(("http://", "https://")) else f"https://{base}")
+    parsed = urlparse(
+        base if base.startswith(("http://", "https://")) else f"https://{base}"
+    )
     return parsed.netloc or ""
 
 
 def get_hub_url(path: str = "") -> str:
     """Retorna a URL do frontend do Hub (HUB_FRONTEND_URL), com fallback para FRONTEND_URL."""
     base = (
-        getattr(settings, "HUB_FRONTEND_URL", "")
-        or os.getenv("HUB_FRONTEND_URL", "")
-        or ""
-    ).strip().rstrip("/")
+        (
+            getattr(settings, "HUB_FRONTEND_URL", "")
+            or os.getenv("HUB_FRONTEND_URL", "")
+            or ""
+        )
+        .strip()
+        .rstrip("/")
+    )
     if not base:
         return get_frontend_url(path)
     if not path:
@@ -106,7 +115,9 @@ def get_allowed_frontend_origins() -> list[str]:
         if val:
             candidates.append(str(val))
 
-    candidates.extend(parse_csv_setting("ALLOWED_FRONTEND_ORIGINS", "ALLOWED_FRONTEND_ORIGINS"))
+    candidates.extend(
+        parse_csv_setting("ALLOWED_FRONTEND_ORIGINS", "ALLOWED_FRONTEND_ORIGINS")
+    )
     candidates.extend(parse_csv_setting("CORS_ALLOWED_ORIGINS", "CORS_ALLOWED_ORIGINS"))
 
     for cand in candidates:
@@ -167,7 +178,11 @@ def is_staff_user(user) -> bool:
     role = str(getattr(user, "role", "") or "").strip().lower()
     if role in STAFF_ROLES:
         return True
-    if getattr(user, "is_superuser", False) or getattr(user, "is_teacher", False) or getattr(user, "is_programmer", False):
+    if (
+        getattr(user, "is_superuser", False)
+        or getattr(user, "is_teacher", False)
+        or getattr(user, "is_programmer", False)
+    ):
         return True
     return False
 
@@ -178,7 +193,10 @@ def is_programmer_user(user) -> bool:
     role = str(getattr(user, "role", "") or "").strip().lower()
     if role in PROGRAMMER_ROLES:
         return True
-    configured = {u.lower() for u in parse_csv_setting("PROGRAMMER_USERNAMES", "PROGRAMMER_USERNAMES")}
+    configured = {
+        u.lower()
+        for u in parse_csv_setting("PROGRAMMER_USERNAMES", "PROGRAMMER_USERNAMES")
+    }
     uname = str(getattr(user, "username", "") or "").strip().lower()
     return bool(configured and uname in configured)
 
@@ -189,7 +207,10 @@ def is_plans_beta_user(user) -> bool:
         return False
     if is_programmer_user(user):
         return True
-    configured = {u.lower() for u in parse_csv_setting("PLANS_BETA_USERNAMES", "PLANS_BETA_USERNAMES")}
+    configured = {
+        u.lower()
+        for u in parse_csv_setting("PLANS_BETA_USERNAMES", "PLANS_BETA_USERNAMES")
+    }
     uname = str(getattr(user, "username", "") or "").strip().lower()
     return bool(configured and uname in configured)
 

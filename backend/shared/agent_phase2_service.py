@@ -1,14 +1,3 @@
-"""
-Taty's Agent — Fase 2:
-1. Inbox de Aprovações ("Inbox da Tati") persistida em PostgreSQL (`AgentApprovalItem`)
-2. Objetivos Estruturados & Metas Semanais do aluno (`StudentGoalsService`)
-3. Modo Co-criação de Learning Trails em rascunho (`TrailCoCreationService`)
-4. Fluxo "Pós-aula em 30 segundos" (`PostClassWorkflowService`)
-5. Briefing Pré-aula de 1 minuto (`PreClassBriefingService`)
-6. Conexão Google Calendar via iCal (.ics) somente leitura (`GoogleCalendarIcsService`)
-7. Manual estruturado de conexões para a Tatiana (`build_connections_manual`)
-"""
-
 from __future__ import annotations
 
 import logging
@@ -34,7 +23,9 @@ def _resolve_owner_profile(user) -> str:
         return HermesAgentService._resolve_profile_name(user)
     except Exception:
         role = str(getattr(user, "role", "") or "").lower().strip()
-        if role in ("programador", "programmer", "admin") or bool(getattr(user, "is_programmer", False)):
+        if role in ("programador", "programmer", "admin") or bool(
+            getattr(user, "is_programmer", False)
+        ):
             return "programador"
         return "tatiana"
 
@@ -55,7 +46,9 @@ def _find_student(identifier: str):
     return user
 
 
-def _notify_staff_realtime(user, action: str, extra: Optional[Dict[str, Any]] = None) -> None:
+def _notify_staff_realtime(
+    user, action: str, extra: Optional[Dict[str, Any]] = None
+) -> None:
     try:
         from apps.notifications.realtime.websocket import notify_user
 
@@ -65,11 +58,6 @@ def _notify_staff_realtime(user, action: str, extra: Optional[Dict[str, Any]] = 
         notify_user(getattr(user, "username", ""), "dashboard_updated", payload)
     except Exception:
         pass
-
-
-# ==============================================================================
-# 1. INBOX DE APROVAÇÕES ("Inbox da Tati")
-# ==============================================================================
 
 
 class AgentApprovalInboxService:
@@ -86,7 +74,9 @@ class AgentApprovalInboxService:
             "title": item.title,
             "summary": item.summary or "",
             "payload": item.payload if isinstance(item.payload, dict) else {},
-            "result_info": item.result_info if isinstance(item.result_info, dict) else {},
+            "result_info": (
+                item.result_info if isinstance(item.result_info, dict) else {}
+            ),
             "dashboard_url": item.dashboard_url or "",
             "created_by_source": item.created_by_source or "agent_chat",
             "reviewed_by": item.reviewed_by or "",
@@ -108,10 +98,18 @@ class AgentApprovalInboxService:
         dashboard_url: str = "",
         created_by_source: str = "agent_chat",
     ) -> Dict[str, Any]:
-        from apps.dashboard.models import AgentApprovalItem, AgentApprovalItemType, AgentApprovalStatus
+        from apps.dashboard.models import (
+            AgentApprovalItem,
+            AgentApprovalItemType,
+            AgentApprovalStatus,
+        )
 
         valid_types = {c[0] for c in AgentApprovalItemType.choices}
-        norm_type = item_type if item_type in valid_types else AgentApprovalItemType.LEARNING_TRAIL
+        norm_type = (
+            item_type
+            if item_type in valid_types
+            else AgentApprovalItemType.LEARNING_TRAIL
+        )
         owner_profile = _resolve_owner_profile(staff_user)
 
         item = AgentApprovalItem.objects.create(
@@ -125,7 +123,11 @@ class AgentApprovalInboxService:
             dashboard_url=(dashboard_url or "").strip()[:500],
             created_by_source=(created_by_source or "agent_chat").strip()[:64],
         )
-        _notify_staff_realtime(staff_user, "approval_queued", {"item_id": str(item.id), "item_type": norm_type})
+        _notify_staff_realtime(
+            staff_user,
+            "approval_queued",
+            {"item_id": str(item.id), "item_type": norm_type},
+        )
         return {"ok": True, "item": cls.serialize(item)}
 
     @classmethod
@@ -174,7 +176,9 @@ class AgentApprovalInboxService:
         from apps.dashboard.models import AgentApprovalItem
 
         owner_profile = _resolve_owner_profile(staff_user)
-        item = AgentApprovalItem.objects.filter(id=item_id, owner_profile=owner_profile).first()
+        item = AgentApprovalItem.objects.filter(
+            id=item_id, owner_profile=owner_profile
+        ).first()
         if not item:
             raise LookupError("Item de aprovação não encontrado.")
 
@@ -191,7 +195,9 @@ class AgentApprovalInboxService:
             item.payload = merged
             fields.append("payload")
         item.save(update_fields=fields)
-        _notify_staff_realtime(staff_user, "approval_updated", {"item_id": str(item.id)})
+        _notify_staff_realtime(
+            staff_user, "approval_updated", {"item_id": str(item.id)}
+        )
         return {"ok": True, "item": cls.serialize(item)}
 
     @classmethod
@@ -199,7 +205,9 @@ class AgentApprovalInboxService:
         from apps.dashboard.models import AgentApprovalItem, AgentApprovalStatus
 
         owner_profile = _resolve_owner_profile(staff_user)
-        item = AgentApprovalItem.objects.filter(id=item_id, owner_profile=owner_profile).first()
+        item = AgentApprovalItem.objects.filter(
+            id=item_id, owner_profile=owner_profile
+        ).first()
         if not item:
             raise LookupError("Item de aprovação não encontrado.")
 
@@ -210,8 +218,18 @@ class AgentApprovalInboxService:
         if reason:
             result_info["rejection_reason"] = reason.strip()
         item.result_info = result_info
-        item.save(update_fields=["status", "reviewed_by", "reviewed_at", "result_info", "updated_at"])
-        _notify_staff_realtime(staff_user, "approval_rejected", {"item_id": str(item.id)})
+        item.save(
+            update_fields=[
+                "status",
+                "reviewed_by",
+                "reviewed_at",
+                "result_info",
+                "updated_at",
+            ]
+        )
+        _notify_staff_realtime(
+            staff_user, "approval_rejected", {"item_id": str(item.id)}
+        )
         return {"ok": True, "item": cls.serialize(item)}
 
     @classmethod
@@ -221,11 +239,17 @@ class AgentApprovalInboxService:
         item_id: str,
         overrides: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from apps.dashboard.models import AgentApprovalItem, AgentApprovalItemType, AgentApprovalStatus
+        from apps.dashboard.models import (
+            AgentApprovalItem,
+            AgentApprovalItemType,
+            AgentApprovalStatus,
+        )
         from shared.hermes_tati_tools import HermesTatiToolExecutor
 
         owner_profile = _resolve_owner_profile(staff_user)
-        item = AgentApprovalItem.objects.filter(id=item_id, owner_profile=owner_profile).first()
+        item = AgentApprovalItem.objects.filter(
+            id=item_id, owner_profile=owner_profile
+        ).first()
         if not item:
             raise LookupError("Item de aprovação não encontrado.")
 
@@ -238,7 +262,9 @@ class AgentApprovalInboxService:
 
         try:
             if item.item_type == AgentApprovalItemType.LEARNING_TRAIL:
-                username = (payload.get("username") or item.student_username or "").strip()
+                username = (
+                    payload.get("username") or item.student_username or ""
+                ).strip()
                 unlock_on_approve = bool(payload.get("unlock_on_approve", True))
                 if payload.get("phases"):
                     exec_result = HermesTatiToolExecutor.execute(
@@ -249,7 +275,8 @@ class AgentApprovalInboxService:
                             "level": payload.get("level"),
                             "levels": payload.get("levels"),
                             "title": payload.get("title") or item.title,
-                            "teacher_notes": payload.get("teacher_notes") or item.summary,
+                            "teacher_notes": payload.get("teacher_notes")
+                            or item.summary,
                             "phases": payload.get("phases"),
                             "is_unlocked_for_student": unlock_on_approve,
                         },
@@ -265,7 +292,9 @@ class AgentApprovalInboxService:
                     )
 
             elif item.item_type == AgentApprovalItemType.STUDENT_GOALS:
-                username = (payload.get("username") or item.student_username or "").strip()
+                username = (
+                    payload.get("username") or item.student_username or ""
+                ).strip()
                 exec_result = StudentGoalsService.set_student_goals(
                     staff_user=staff_user,
                     username=username,
@@ -299,11 +328,14 @@ class AgentApprovalInboxService:
                         action_obj={
                             "action": "create_flashcard_deck",
                             "title": title,
-                            "levels": payload.get("levels") or ([payload["level"]] if payload.get("level") else ["B1"]),
+                            "levels": payload.get("levels")
+                            or ([payload["level"]] if payload.get("level") else ["B1"]),
                             "description": payload.get("description") or item.summary,
                             "cards": payload.get("cards") or [],
                             "is_published": True,
-                            "generate_images": bool(payload.get("generate_images", True)),
+                            "generate_images": bool(
+                                payload.get("generate_images", True)
+                            ),
                         },
                     )
 
@@ -338,18 +370,23 @@ class AgentApprovalInboxService:
                     )
 
             elif item.item_type == AgentApprovalItemType.STUDENT_MESSAGE:
-                username = (payload.get("username") or item.student_username or "").strip()
+                username = (
+                    payload.get("username") or item.student_username or ""
+                ).strip()
                 channels = payload.get("channels") or ["email", "in_app"]
                 exec_result = HermesTatiToolExecutor.execute(
                     user=staff_user,
                     action_obj={
                         "action": "tati_send_student_message",
                         "username": username,
-                        "title": payload.get("subject") or payload.get("title") or item.title,
+                        "title": payload.get("subject")
+                        or payload.get("title")
+                        or item.title,
                         "body": payload.get("body") or item.summary,
                         "channels": channels,
                         "url": payload.get("url") or "/activities",
-                        "action_label": payload.get("action_label") or "Acessar Taty's English Class",
+                        "action_label": payload.get("action_label")
+                        or "Acessar Taty's English Class",
                         "category": payload.get("category") or "nudge",
                     },
                 )
@@ -368,7 +405,10 @@ class AgentApprovalInboxService:
             elif item.item_type == AgentApprovalItemType.POST_CLASS_BUNDLE:
                 exec_result = cls._execute_post_class_bundle(staff_user, item, payload)
 
-            elif item.item_type in (AgentApprovalItemType.EXAM, AgentApprovalItemType.CEFR_REVIEW):
+            elif item.item_type in (
+                AgentApprovalItemType.EXAM,
+                AgentApprovalItemType.CEFR_REVIEW,
+            ):
                 exec_result = {
                     "ok": True,
                     "note": "Marcado como aprovado na Inbox. Revise/libere na aba correspondente se necessário.",
@@ -386,12 +426,31 @@ class AgentApprovalInboxService:
         item.reviewed_by = getattr(staff_user, "username", "")
         item.reviewed_at = dj_timezone.now()
         item.result_info = exec_result
-        item.save(update_fields=["status", "payload", "result_info", "reviewed_by", "reviewed_at", "updated_at"])
-        _notify_staff_realtime(staff_user, "approval_approved", {"item_id": str(item.id), "ok": bool(exec_result.get("ok"))})
-        return {"ok": bool(exec_result.get("ok")), "item": cls.serialize(item), "execution": exec_result}
+        item.save(
+            update_fields=[
+                "status",
+                "payload",
+                "result_info",
+                "reviewed_by",
+                "reviewed_at",
+                "updated_at",
+            ]
+        )
+        _notify_staff_realtime(
+            staff_user,
+            "approval_approved",
+            {"item_id": str(item.id), "ok": bool(exec_result.get("ok"))},
+        )
+        return {
+            "ok": bool(exec_result.get("ok")),
+            "item": cls.serialize(item),
+            "execution": exec_result,
+        }
 
     @classmethod
-    def _execute_post_class_bundle(cls, staff_user, item, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _execute_post_class_bundle(
+        cls, staff_user, item, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from shared.hermes_tati_tools import HermesTatiToolExecutor
 
         username = (payload.get("username") or item.student_username or "").strip()
@@ -400,7 +459,11 @@ class AgentApprovalInboxService:
 
         # 1) Apply updated notes / goals if requested
         goals_block = payload.get("goals_update")
-        if isinstance(goals_block, dict) and goals_block.get("enabled", True) and username:
+        if (
+            isinstance(goals_block, dict)
+            and goals_block.get("enabled", True)
+            and username
+        ):
             res = StudentGoalsService.set_student_goals(
                 staff_user=staff_user,
                 username=username,
@@ -465,11 +528,16 @@ class AgentApprovalInboxService:
                     action_obj={
                         "action": "tati_send_student_message",
                         "username": username,
-                        "title": (msg_block.get("subject") or msg_block.get("title") or "Resumo da nossa aula ✨").strip(),
+                        "title": (
+                            msg_block.get("subject")
+                            or msg_block.get("title")
+                            or "Resumo da nossa aula ✨"
+                        ).strip(),
                         "body": body,
                         "channels": msg_block.get("channels") or ["email", "in_app"],
                         "url": msg_block.get("url") or "/activities",
-                        "action_label": msg_block.get("action_label") or "Praticar no Taty's English Class",
+                        "action_label": msg_block.get("action_label")
+                        or "Praticar no Taty's English Class",
                         "category": "post_class",
                     },
                 )
@@ -484,11 +552,6 @@ class AgentApprovalInboxService:
         }
 
 
-# ==============================================================================
-# 2. OBJETIVOS ESTRUTURADOS & METAS SEMANAIS
-# ==============================================================================
-
-
 class StudentGoalsService:
     @classmethod
     def get_student_goals(cls, username: str) -> Dict[str, Any]:
@@ -496,9 +559,19 @@ class StudentGoalsService:
         if not student:
             return {"ok": False, "error": f"Aluno '{username}' não encontrado."}
 
-        prof = student.profile if isinstance(getattr(student, "profile", None), dict) else {}
-        sg = prof.get("structured_goals") if isinstance(prof.get("structured_goals"), dict) else {}
-        study_goals = prof.get("study_goals") if isinstance(prof.get("study_goals"), list) else []
+        prof = (
+            student.profile
+            if isinstance(getattr(student, "profile", None), dict)
+            else {}
+        )
+        sg = (
+            prof.get("structured_goals")
+            if isinstance(prof.get("structured_goals"), dict)
+            else {}
+        )
+        study_goals = (
+            prof.get("study_goals") if isinstance(prof.get("study_goals"), list) else []
+        )
 
         return {
             "ok": True,
@@ -506,11 +579,17 @@ class StudentGoalsService:
             "name": student.name or student.username,
             "level": getattr(student, "level", "A1") or "A1",
             "goals": {
-                "macro_objective": sg.get("macro_objective") or getattr(student, "focus", "") or "",
+                "macro_objective": sg.get("macro_objective")
+                or getattr(student, "focus", "")
+                or "",
                 "target_date": sg.get("target_date") or "",
                 "weekly_sessions_target": int(sg.get("weekly_sessions_target") or 3),
                 "weekly_minutes_target": int(sg.get("weekly_minutes_target") or 60),
-                "focus_skills": sg.get("focus_skills") if isinstance(sg.get("focus_skills"), list) else [],
+                "focus_skills": (
+                    sg.get("focus_skills")
+                    if isinstance(sg.get("focus_skills"), list)
+                    else []
+                ),
                 "study_goals": study_goals,
                 "custom_prompt": prof.get("custom_prompt") or "",
                 "teacher_notes": sg.get("teacher_notes") or "",
@@ -538,8 +617,16 @@ class StudentGoalsService:
         if not student:
             return {"ok": False, "error": f"Aluno '{username}' não encontrado."}
 
-        prof = dict(student.profile) if isinstance(getattr(student, "profile", None), dict) else {}
-        sg = dict(prof.get("structured_goals") or {}) if isinstance(prof.get("structured_goals"), dict) else {}
+        prof = (
+            dict(student.profile)
+            if isinstance(getattr(student, "profile", None), dict)
+            else {}
+        )
+        sg = (
+            dict(prof.get("structured_goals") or {})
+            if isinstance(prof.get("structured_goals"), dict)
+            else {}
+        )
 
         if macro_objective is not None:
             sg["macro_objective"] = str(macro_objective).strip()[:300]
@@ -550,21 +637,31 @@ class StudentGoalsService:
         if weekly_minutes_target is not None:
             sg["weekly_minutes_target"] = max(10, min(int(weekly_minutes_target), 1200))
         if focus_skills is not None:
-            sg["focus_skills"] = [str(s).strip() for s in focus_skills if str(s).strip()][:10]
+            sg["focus_skills"] = [
+                str(s).strip() for s in focus_skills if str(s).strip()
+            ][:10]
         if teacher_notes is not None:
             sg["teacher_notes"] = str(teacher_notes).strip()[:2000]
 
         sg["updated_at"] = datetime.now(timezone.utc).isoformat()
-        sg["updated_by"] = getattr(staff_user, "username", "agent") if staff_user else "agent"
+        sg["updated_by"] = (
+            getattr(staff_user, "username", "agent") if staff_user else "agent"
+        )
         prof["structured_goals"] = sg
 
         # Keep study_goals and custom_prompt synced so Teacher Tati IA immediately uses the macro objective
-        merged_goals = list(study_goals) if isinstance(study_goals, list) else list(prof.get("study_goals") or [])
+        merged_goals = (
+            list(study_goals)
+            if isinstance(study_goals, list)
+            else list(prof.get("study_goals") or [])
+        )
         if sg.get("macro_objective"):
             macro_line = f"Objetivo principal: {sg['macro_objective']}"
             if sg.get("target_date"):
                 macro_line += f" (prazo: {sg['target_date']})"
-            merged_goals = [g for g in merged_goals if not str(g).startswith("Objetivo principal:")]
+            merged_goals = [
+                g for g in merged_goals if not str(g).startswith("Objetivo principal:")
+            ]
             merged_goals.insert(0, macro_line)
         if sg.get("weekly_sessions_target") or sg.get("weekly_minutes_target"):
             wk_line = (
@@ -573,10 +670,14 @@ class StudentGoalsService:
             )
             if sg.get("focus_skills"):
                 wk_line += f" (foco: {', '.join(sg['focus_skills'][:4])})"
-            merged_goals = [g for g in merged_goals if not str(g).startswith("Meta semanal:")]
+            merged_goals = [
+                g for g in merged_goals if not str(g).startswith("Meta semanal:")
+            ]
             merged_goals.insert(1 if sg.get("macro_objective") else 0, wk_line)
 
-        prof["study_goals"] = [str(g).strip() for g in merged_goals if str(g).strip()][:15]
+        prof["study_goals"] = [str(g).strip() for g in merged_goals if str(g).strip()][
+            :15
+        ]
 
         if custom_prompt is not None:
             prof["custom_prompt"] = str(custom_prompt).strip()[:4000]
@@ -584,11 +685,6 @@ class StudentGoalsService:
         student.profile = prof
         student.save(update_fields=["profile"])
         return cls.get_student_goals(student.username)
-
-
-# ==============================================================================
-# 3. MODO CO-CRIAÇÃO DE TRILHAS (Rascunho + Inbox de Aprovações)
-# ==============================================================================
 
 
 class TrailCoCreationService:
@@ -619,14 +715,22 @@ class TrailCoCreationService:
         # 1. Inspect student weaknesses & performance
         perf = HermesTatiToolExecutor.execute(
             user=staff_user,
-            action_obj={"action": "tati_analyze_student_performance", "username": student.username},
+            action_obj={
+                "action": "tati_analyze_student_performance",
+                "username": student.username,
+            },
         )
         weak_areas = perf.get("weakest_areas") or perf.get("weak_areas") or []
 
         # 2. Fetch real published app activities matching student's CEFR level
         acts_res = HermesTatiToolExecutor.execute(
             user=staff_user,
-            action_obj={"action": "tati_list_activities", "level": level, "status": "published", "limit": 80},
+            action_obj={
+                "action": "tati_list_activities",
+                "level": level,
+                "status": "published",
+                "limit": 80,
+            },
         )
         raw_activities = acts_res.get("activities") or []
 
@@ -637,7 +741,11 @@ class TrailCoCreationService:
             try:
                 rag_res = HermesTatiToolExecutor.execute(
                     user=staff_user,
-                    action_obj={"action": "tati_search_rag", "query": query[:300], "top_k": 6},
+                    action_obj={
+                        "action": "tati_search_rag",
+                        "query": query[:300],
+                        "top_k": 6,
+                    },
                 )
                 rag_hits = rag_res.get("results") or rag_res.get("chunks") or []
             except Exception as exc:
@@ -647,14 +755,34 @@ class TrailCoCreationService:
         keywords = [
             w.lower()
             for w in re.findall(r"[a-zA-ZÀ-ÿ0-9]{3,}", f"{brief} {' '.join(topics)}")
-            if w.lower() not in {"para", "com", "sobre", "foco", "trilha", "aluno", "aluna", "semanas", "semana", "nivel", "nível"}
+            if w.lower()
+            not in {
+                "para",
+                "com",
+                "sobre",
+                "foco",
+                "trilha",
+                "aluno",
+                "aluna",
+                "semanas",
+                "semana",
+                "nivel",
+                "nível",
+            }
         ]
 
         def _score_activity(a: Dict[str, Any]) -> int:
             text = f"{a.get('title', '')} {a.get('category', '')} {a.get('description', '')}".lower()
             score = sum(3 for kw in keywords if kw in text)
             cat = str(a.get("category") or "").lower()
-            if cat in ("flashcards", "simulations", "grammar", "vocabulary", "reading", "listening"):
+            if cat in (
+                "flashcards",
+                "simulations",
+                "grammar",
+                "vocabulary",
+                "reading",
+                "listening",
+            ):
                 score += 2
             if include_games and cat == "games":
                 score += 2
@@ -662,7 +790,9 @@ class TrailCoCreationService:
 
         ranked = sorted(raw_activities, key=_score_activity, reverse=True)
         if not include_games:
-            ranked = [a for a in ranked if str(a.get("category") or "").lower() != "games"]
+            ranked = [
+                a for a in ranked if str(a.get("category") or "").lower() != "games"
+            ]
 
         # Distribute activities into structured phases (1 phase per week)
         phases: List[Dict[str, Any]] = []
@@ -672,7 +802,11 @@ class TrailCoCreationService:
             phase_topic = (
                 topics[w_idx % len(topics)]
                 if topics
-                else (f"Foco {w_idx + 1}: {brief[:48]}" if brief else f"Consolidação {level} — Semana {w_idx + 1}")
+                else (
+                    f"Foco {w_idx + 1}: {brief[:48]}"
+                    if brief
+                    else f"Consolidação {level} — Semana {w_idx + 1}"
+                )
             )
             steps: List[Dict[str, Any]] = []
             for act in ranked:
@@ -685,7 +819,10 @@ class TrailCoCreationService:
                         "title": t,
                         "activity_type": act.get("category") or "activity",
                         "activity_id": str(act.get("id") or ""),
-                        "description": (act.get("description") or f"Atividade recomendada ({act.get('category')}) — nível {level}")[:220],
+                        "description": (
+                            act.get("description")
+                            or f"Atividade recomendada ({act.get('category')}) — nível {level}"
+                        )[:220],
                     }
                 )
                 if len(steps) >= per_phase:
@@ -694,12 +831,18 @@ class TrailCoCreationService:
             # Add RAG/Drive material suggestion if found
             if w_idx < len(rag_hits):
                 hit = rag_hits[w_idx]
-                src_title = str(hit.get("title") or hit.get("source") or "Material do Google Drive").strip()
+                src_title = str(
+                    hit.get("title") or hit.get("source") or "Material do Google Drive"
+                ).strip()
                 steps.append(
                     {
                         "title": f"Revisão guiada (Drive/RAG): {src_title[:90]}",
                         "activity_type": "teacher_material",
-                        "description": str(hit.get("text") or hit.get("snippet") or "Usar material de apoio do Google Drive.")[:220],
+                        "description": str(
+                            hit.get("text")
+                            or hit.get("snippet")
+                            or "Usar material de apoio do Google Drive."
+                        )[:220],
                     }
                 )
 
@@ -721,7 +864,9 @@ class TrailCoCreationService:
                 }
             )
 
-        trail_title = f"Trilha Personalizada {level} — {student.name or student.username}"
+        trail_title = (
+            f"Trilha Personalizada {level} — {student.name or student.username}"
+        )
         if topics:
             trail_title += f" ({', '.join(topics[:2])})"
 
@@ -784,14 +929,11 @@ class TrailCoCreationService:
                 for r in rag_hits[:5]
             ],
             "trail_result": draft_res,
-            "approval_item": approval_res.get("item") if isinstance(approval_res, dict) else None,
+            "approval_item": (
+                approval_res.get("item") if isinstance(approval_res, dict) else None
+            ),
             "dashboard_url": "/dashboard?tab=learning_trails",
         }
-
-
-# ==============================================================================
-# 4. FLUXO "PÓS-AULA EM 30 SEGUNDOS"
-# ==============================================================================
 
 
 class PostClassWorkflowService:
@@ -807,7 +949,11 @@ class PostClassWorkflowService:
     ) -> List[Dict[str, Any]]:
         seeds = [*vocabulary_points, *grammar_points, *difficulties]
         if not seeds:
-            seeds = [s.strip() for s in re.split(r"[.;\n]+", class_notes) if len(s.strip()) >= 4][:6]
+            seeds = [
+                s.strip()
+                for s in re.split(r"[.;\n]+", class_notes)
+                if len(s.strip()) >= 4
+            ][:6]
         if not seeds:
             seeds = [f"Key expression from class ({level})"]
 
@@ -876,14 +1022,30 @@ class PostClassWorkflowService:
 
         # 1. Draft notes & goals update
         if update_notes_and_goals:
-            existing = StudentGoalsService.get_student_goals(student.username).get("goals") or {}
+            existing = (
+                StudentGoalsService.get_student_goals(student.username).get("goals")
+                or {}
+            )
             prev_prompt = (existing.get("custom_prompt") or "").strip()
-            focus_summary = ", ".join((diffs + grammar + vocab)[:4]) or notes_clean[:120]
+            focus_summary = (
+                ", ".join((diffs + grammar + vocab)[:4]) or notes_clean[:120]
+            )
             appended_note = f"[Pós-aula {date_tag}] {notes_clean[:400]}"
-            new_prompt = f"{prev_prompt}\n{appended_note}".strip() if prev_prompt else appended_note
+            new_prompt = (
+                f"{prev_prompt}\n{appended_note}".strip()
+                if prev_prompt
+                else appended_note
+            )
             bundle_payload["goals_update"] = {
                 "enabled": True,
-                "focus_skills": list(dict.fromkeys([*(existing.get("focus_skills") or []), *(grammar[:2] + vocab[:2])]))[:8],
+                "focus_skills": list(
+                    dict.fromkeys(
+                        [
+                            *(existing.get("focus_skills") or []),
+                            *(grammar[:2] + vocab[:2]),
+                        ]
+                    )
+                )[:8],
                 "teacher_notes": appended_note,
                 "custom_prompt": new_prompt[-3500:],
             }
@@ -892,12 +1054,16 @@ class PostClassWorkflowService:
         # 2. Draft Flashcard Deck (always saved unpublished first!)
         if create_flashcards:
             deck_title = f"Revisão Pós-aula ({date_tag}) — {first_name} [{level}]"
-            deck_cards = cards if isinstance(cards, list) and len(cards) > 0 else cls._build_default_cards(
-                level=level,
-                class_notes=notes_clean,
-                difficulties=diffs,
-                vocabulary_points=vocab,
-                grammar_points=grammar,
+            deck_cards = (
+                cards
+                if isinstance(cards, list) and len(cards) > 0
+                else cls._build_default_cards(
+                    level=level,
+                    class_notes=notes_clean,
+                    difficulties=diffs,
+                    vocabulary_points=vocab,
+                    grammar_points=grammar,
+                )
             )
             deck_res = HermesTatiToolExecutor.execute(
                 user=staff_user,
@@ -922,18 +1088,30 @@ class PostClassWorkflowService:
                 "error": deck_res.get("error"),
             }
             if deck_res.get("ok"):
-                created_summary_parts.append(f"Flashcard deck rascunho ({len(deck_cards)} cards)")
+                created_summary_parts.append(
+                    f"Flashcard deck rascunho ({len(deck_cards)} cards)"
+                )
 
         # 3. Draft Roleplay Simulation (always saved unpublished first!)
         if create_simulation:
-            topic_label = ", ".join((diffs + vocab + grammar)[:2]) or notes_clean[:60] or "Prática da Aula"
-            sim_name = (simulation_title or f"Roleplay Pós-aula ({date_tag}): {topic_label[:65]}").strip()
-            sim_sys_prompt = (simulation_prompt or (
-                f"You are Teacher Tati running a friendly, encouraging {level} roleplay practice "
-                f"focused on the student's latest live class notes: {notes_clean[:500]}. "
-                f"Target difficulties: {', '.join(diffs) if diffs else 'natural fluency'}. "
-                f"Adapt English to {level}, celebrate wins, and explain briefly in Portuguese if the student gets stuck."
-            )).strip()
+            topic_label = (
+                ", ".join((diffs + vocab + grammar)[:2])
+                or notes_clean[:60]
+                or "Prática da Aula"
+            )
+            sim_name = (
+                simulation_title
+                or f"Roleplay Pós-aula ({date_tag}): {topic_label[:65]}"
+            ).strip()
+            sim_sys_prompt = (
+                simulation_prompt
+                or (
+                    f"You are Teacher Tati running a friendly, encouraging {level} roleplay practice "
+                    f"focused on the student's latest live class notes: {notes_clean[:500]}. "
+                    f"Target difficulties: {', '.join(diffs) if diffs else 'natural fluency'}. "
+                    f"Adapt English to {level}, celebrate wins, and explain briefly in Portuguese if the student gets stuck."
+                )
+            ).strip()
             sim_res = HermesTatiToolExecutor.execute(
                 user=staff_user,
                 action_obj={
@@ -950,7 +1128,9 @@ class PostClassWorkflowService:
             )
             bundle_payload["simulation"] = {
                 "enabled": bool(sim_res.get("ok")),
-                "simulation_id": sim_res.get("id") or sim_res.get("simulation_id") or "",
+                "simulation_id": sim_res.get("id")
+                or sim_res.get("simulation_id")
+                or "",
                 "title": sim_name,
                 "ok": bool(sim_res.get("ok")),
                 "error": sim_res.get("error"),
@@ -966,7 +1146,10 @@ class PostClassWorkflowService:
 
         # 5. Draft warm follow-up message (NOT sent until approved!)
         if draft_student_message:
-            highlights = ", ".join((grammar + vocab + diffs)[:3]) or "os temas da nossa aula de hoje"
+            highlights = (
+                ", ".join((grammar + vocab + diffs)[:3])
+                or "os temas da nossa aula de hoje"
+            )
             default_body = (
                 f"Oi, {first_name}! Adorei a nossa aula de hoje.\n\n"
                 f"Deixei separado pra você um reforço bem leve focado em {highlights}, "
@@ -975,18 +1158,24 @@ class PostClassWorkflowService:
             )
             bundle_payload["student_message"] = {
                 "enabled": True,
-                "subject": (message_subject or f"Resumo e prática da nossa aula de hoje ({date_tag})").strip(),
+                "subject": (
+                    message_subject
+                    or f"Resumo e prática da nossa aula de hoje ({date_tag})"
+                ).strip(),
                 "body": (message_body or default_body).strip(),
                 "channels": message_channels or ["email", "in_app"],
                 "url": "/activities",
             }
-            created_summary_parts.append("Rascunho de mensagem pós-aula (aguardando aprovação)")
+            created_summary_parts.append(
+                "Rascunho de mensagem pós-aula (aguardando aprovação)"
+            )
 
         approval = AgentApprovalInboxService.queue_item(
             staff_user,
             item_type="post_class_bundle",
             title=f"Pós-aula ({date_tag}) — {student_name} [{level}]",
-            summary=" • ".join(created_summary_parts) or "Pacote pós-aula pronto para revisão.",
+            summary=" • ".join(created_summary_parts)
+            or "Pacote pós-aula pronto para revisão.",
             student_username=student.username,
             payload=bundle_payload,
             dashboard_url="/dashboard?tab=agent&agent_tab=approvals",
@@ -1004,11 +1193,6 @@ class PostClassWorkflowService:
         }
 
 
-# ==============================================================================
-# 5. BRIEFING PRÉ-AULA ("Cola de 1 minuto")
-# ==============================================================================
-
-
 class PreClassBriefingService:
     @classmethod
     def generate_briefing(cls, staff_user, username: str) -> Dict[str, Any]:
@@ -1022,12 +1206,20 @@ class PreClassBriefingService:
         student_name = student.name or student.username
         perf = HermesTatiToolExecutor.execute(
             user=staff_user,
-            action_obj={"action": "tati_analyze_student_performance", "username": student.username},
+            action_obj={
+                "action": "tati_analyze_student_performance",
+                "username": student.username,
+            },
         )
-        goals_data = StudentGoalsService.get_student_goals(student.username).get("goals") or {}
+        goals_data = (
+            StudentGoalsService.get_student_goals(student.username).get("goals") or {}
+        )
         trail_data = HermesTatiToolExecutor.execute(
             user=staff_user,
-            action_obj={"action": "tati_get_student_trail", "username": student.username},
+            action_obj={
+                "action": "tati_get_student_trail",
+                "username": student.username,
+            },
         )
 
         # Pull recent grammar errors & pronunciation samples safely
@@ -1036,15 +1228,16 @@ class PreClassBriefingService:
             from apps.chat.models import UserError
 
             errs = list(
-                UserError.objects.filter(user=student)
-                .order_by("-created_at")[:6]
+                UserError.objects.filter(user=student).order_by("-created_at")[:6]
             )
             for e in errs:
                 orig = getattr(e, "original_text", "") or getattr(e, "error_text", "")
                 corr = getattr(e, "corrected_text", "") or getattr(e, "correction", "")
                 cat = getattr(e, "error_type", "") or getattr(e, "category", "")
                 if orig or corr:
-                    recent_grammar_errors.append(f"[{cat or 'Grammar'}] {orig} → {corr}".strip())
+                    recent_grammar_errors.append(
+                        f"[{cat or 'Grammar'}] {orig} → {corr}".strip()
+                    )
         except Exception:
             pass
 
@@ -1053,13 +1246,24 @@ class PreClassBriefingService:
             from apps.activities.models import PronunciationHistory
 
             prons = list(
-                PronunciationHistory.objects.filter(user=student)
-                .order_by("-created_at")[:5]
+                PronunciationHistory.objects.filter(user=student).order_by(
+                    "-created_at"
+                )[:5]
             )
             if prons:
-                scores = [float(getattr(p, "accuracy_score", 0) or getattr(p, "score", 0) or 0) for p in prons]
+                scores = [
+                    float(
+                        getattr(p, "accuracy_score", 0) or getattr(p, "score", 0) or 0
+                    )
+                    for p in prons
+                ]
                 avg_score = round(sum(scores) / len(scores), 1) if scores else None
-                phrases = [str(getattr(p, "target_text", "") or getattr(p, "phrase", "")).strip()[:80] for p in prons[:3]]
+                phrases = [
+                    str(
+                        getattr(p, "target_text", "") or getattr(p, "phrase", "")
+                    ).strip()[:80]
+                    for p in prons[:3]
+                ]
                 pronunciation_notes = {
                     "recent_sessions": len(prons),
                     "avg_accuracy": avg_score,
@@ -1082,13 +1286,21 @@ class PreClassBriefingService:
         try:
             rag_res = HermesTatiToolExecutor.execute(
                 user=staff_user,
-                action_obj={"action": "tati_search_rag", "query": rag_query[:260], "top_k": 3},
+                action_obj={
+                    "action": "tati_search_rag",
+                    "query": rag_query[:260],
+                    "top_k": 3,
+                },
             )
             for hit in (rag_res.get("results") or rag_res.get("chunks") or [])[:3]:
                 warmups.append(
                     {
-                        "title": hit.get("title") or hit.get("source") or "Material do Drive/RAG",
-                        "snippet": str(hit.get("text") or hit.get("snippet") or "")[:180],
+                        "title": hit.get("title")
+                        or hit.get("source")
+                        or "Material do Drive/RAG",
+                        "snippet": str(hit.get("text") or hit.get("snippet") or "")[
+                            :180
+                        ],
                         "page": hit.get("page"),
                     }
                 )
@@ -1106,7 +1318,9 @@ class PreClassBriefingService:
 
         next_trail_step = None
         if isinstance(trail_data, dict):
-            next_trail_step = trail_data.get("next_step") or trail_data.get("current_step")
+            next_trail_step = trail_data.get("next_step") or trail_data.get(
+                "current_step"
+            )
 
         briefing = {
             "username": student.username,
@@ -1120,9 +1334,13 @@ class PreClassBriefingService:
                 "minutes_target": goals_data.get("weekly_minutes_target", 60),
                 "focus_skills": goals_data.get("focus_skills") or [],
             },
-            "teacher_notes": goals_data.get("teacher_notes") or goals_data.get("custom_prompt") or "",
+            "teacher_notes": goals_data.get("teacher_notes")
+            or goals_data.get("custom_prompt")
+            or "",
             "recent_performance": {
-                "weekly_study_minutes": perf.get("weekly_study_minutes") or perf.get("study_minutes_7d") or 0,
+                "weekly_study_minutes": perf.get("weekly_study_minutes")
+                or perf.get("study_minutes_7d")
+                or 0,
                 "strongest_areas": perf.get("strongest_areas") or [],
                 "weakest_areas": weak_topics,
                 "struggling_vocabulary": (perf.get("struggling_vocabulary") or [])[:6],
@@ -1136,7 +1354,11 @@ class PreClassBriefingService:
         md_lines = [
             f"### Briefing Pré-aula — {student_name} ({level})",
             f"- **Objetivo macro:** {briefing['macro_objective'] or 'Não definido ainda'}"
-            + (f" *(prazo: {briefing['target_date']})*" if briefing["target_date"] else ""),
+            + (
+                f" *(prazo: {briefing['target_date']})*"
+                if briefing["target_date"]
+                else ""
+            ),
             f"- **Meta semanal:** {briefing['weekly_plan']['sessions_target']} sessões · {briefing['weekly_plan']['minutes_target']} min",
             f"- **Pontos fortes:** {', '.join(str(x) for x in briefing['recent_performance']['strongest_areas'][:3]) or '—'}",
             f"- **Pontos de atenção:** {', '.join(str(x) for x in weak_topics[:4]) or '—'}",
@@ -1151,7 +1373,9 @@ class PreClassBriefingService:
                 f"({pronunciation_notes.get('recent_sessions')} prática(s))"
             )
         if briefing["teacher_notes"]:
-            md_lines.append(f"\n**Suas últimas anotações:** {briefing['teacher_notes'][:320]}")
+            md_lines.append(
+                f"\n**Suas últimas anotações:** {briefing['teacher_notes'][:320]}"
+            )
         md_lines.append("\n**Sugestões de aquecimento (Drive/RAG):**")
         for w in warmups[:3]:
             md_lines.append(f"- **{w['title']}**: {w['snippet']}")
@@ -1161,11 +1385,6 @@ class PreClassBriefingService:
             "briefing": briefing,
             "markdown": "\n".join(md_lines),
         }
-
-
-# ==============================================================================
-# 6. GOOGLE CALENDAR VIA ICAL (.ics) SOMENTE LEITURA
-# ==============================================================================
 
 
 class GoogleCalendarIcsService:
@@ -1206,7 +1425,9 @@ class GoogleCalendarIcsService:
                 tz_obj = SAO_PAULO_TZ
         try:
             if val.endswith("Z") and len(val) >= 16:
-                dt = datetime.strptime(val[:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+                dt = datetime.strptime(val[:15], "%Y%m%dT%H%M%S").replace(
+                    tzinfo=timezone.utc
+                )
                 return dt.astimezone(SAO_PAULO_TZ)
             if "T" in val and len(val) >= 15:
                 dt = datetime.strptime(val[:15], "%Y%m%dT%H%M%S")
@@ -1253,9 +1474,13 @@ class GoogleCalendarIcsService:
                     elif "FREQ=WEEKLY" in rrule and start_dt < window_end:
                         # Project weekly recurring lessons into the upcoming window
                         interval_m = re.search(r"INTERVAL=(\d+)", rrule)
-                        step_weeks = max(1, int(interval_m.group(1))) if interval_m else 1
+                        step_weeks = (
+                            max(1, int(interval_m.group(1))) if interval_m else 1
+                        )
                         until_m = re.search(r"UNTIL=([0-9TZ]+)", rrule)
-                        until_dt = cls._parse_ics_dt(until_m.group(1), "") if until_m else None
+                        until_dt = (
+                            cls._parse_ics_dt(until_m.group(1), "") if until_m else None
+                        )
                         days_diff = (window_start.date() - start_dt.date()).days
                         jumps = max(0, days_diff // (7 * step_weeks))
                         cand = start_dt + timedelta(weeks=jumps * step_weeks)
@@ -1306,8 +1531,9 @@ class GoogleCalendarIcsService:
     def _match_students(cls, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         User = get_user_model()
         students = list(
-            User.objects.exclude(role__in=["teacher", "professor", "admin", "programador", "programmer"])
-            .values("username", "name", "email", "level")[:300]
+            User.objects.exclude(
+                role__in=["teacher", "professor", "admin", "programador", "programmer"]
+            ).values("username", "name", "email", "level")[:300]
         )
         for ev in events:
             haystack = f"{ev.get('summary', '')} {ev.get('description', '')}".lower()
@@ -1321,7 +1547,11 @@ class GoogleCalendarIcsService:
                     (uname and len(uname) >= 3 and uname in haystack)
                     or (email and email in haystack)
                     or (name and len(name) >= 4 and name in haystack)
-                    or (first and len(first) >= 4 and re.search(rf"\b{re.escape(first)}\b", haystack))
+                    or (
+                        first
+                        and len(first) >= 4
+                        and re.search(rf"\b{re.escape(first)}\b", haystack)
+                    )
                 ):
                     matched = {
                         "username": st["username"],
@@ -1343,16 +1573,27 @@ class GoogleCalendarIcsService:
 
         ok_url, clean_or_reason = validate_outbound_url(ical_url, require_https=True)
         if not ok_url:
-            return {"ok": False, "error": f"URL do calendário inválida: {clean_or_reason}"}
+            return {
+                "ok": False,
+                "error": f"URL do calendário inválida: {clean_or_reason}",
+            }
 
         try:
-            with httpx.Client(timeout=12.0, follow_redirects=True) as client:
-                resp = client.get(clean_or_reason, headers={"User-Agent": "TatiAI-CalendarSync/1.0"})
+            with httpx.Client(timeout=12.0, follow_redirects=False) as client:
+                resp = client.get(
+                    clean_or_reason, headers={"User-Agent": "TatiAI-CalendarSync/1.0"}
+                )
             if resp.status_code != 200:
-                return {"ok": False, "error": f"Google Calendar retornou HTTP {resp.status_code}."}
+                return {
+                    "ok": False,
+                    "error": f"Google Calendar retornou HTTP {resp.status_code}.",
+                }
             raw_ics = resp.text
             if "BEGIN:VCALENDAR" not in raw_ics:
-                return {"ok": False, "error": "O link informado não retornou um arquivo iCal (.ics) válido."}
+                return {
+                    "ok": False,
+                    "error": "O link informado não retornou um arquivo iCal (.ics) válido.",
+                }
             cal_name, events = cls.parse_ics_events(raw_ics, days_ahead=days_ahead)
             matched_events = cls._match_students(events)
             return {
@@ -1363,11 +1604,6 @@ class GoogleCalendarIcsService:
             }
         except Exception as exc:
             return {"ok": False, "error": f"Falha ao ler Google Calendar (.ics): {exc}"}
-
-
-# ==============================================================================
-# 7. MANUAL DE CONEXÕES PARA A TATIANA
-# ==============================================================================
 
 
 def build_connections_manual() -> List[Dict[str, Any]]:

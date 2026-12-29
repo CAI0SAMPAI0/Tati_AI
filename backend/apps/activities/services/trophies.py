@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 from django.contrib.auth import get_user_model
 
 from ..models import ActivitySubmission, UserTrophy
-from ..schemas import TrophyOut
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -482,17 +481,19 @@ class TrophyService:
         """
         try:
             achievements = cls.get_my_achievements(user)
-            unlocked = sum(1 for t in achievements if t.unlocked)
+            unlocked = sum(1 for t in achievements if t["unlocked"])
             return unlocked, len(cls.SYSTEM_TROPHIES)
         except Exception as e:
             logger.warning(f"Error calculating trophies count in TrophyService: {e}")
             from apps.activities.models import UserTrophy
-            unlocked = UserTrophy.objects.filter(username=getattr(user, "username", "")).count()
+
+            unlocked = UserTrophy.objects.filter(
+                username=getattr(user, "username", "")
+            ).count()
             return unlocked, len(cls.SYSTEM_TROPHIES)
 
-
     @classmethod
-    def get_my_achievements(cls, user: User) -> list[TrophyOut]:
+    def get_my_achievements(cls, user: User) -> list[dict]:
         now = datetime.now(timezone.utc)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week_start = today_start - timedelta(days=now.weekday())
@@ -518,9 +519,7 @@ class TrophyService:
             current_streak = computed_streak
         else:
             current_streak = int(current_streak or 0)
-        longest_streak = max(
-            streak_data.get("longest_streak", 0) or 0, current_streak
-        )
+        longest_streak = max(streak_data.get("longest_streak", 0) or 0, current_streak)
 
         # 2. Estatísticas de mensagens no chat
         msgs_today = Message.objects.filter(
@@ -542,7 +541,15 @@ class TrophyService:
             meta = s.metadata if isinstance(s.metadata, dict) else {}
             cat = (meta.get("category") or "").lower().strip()
             act_type = (s.activity_type or "").lower().strip()
-            if cat in ("grammar", "vocabulary", "listening", "reading", "flashcards", "simulations", "games"):
+            if cat in (
+                "grammar",
+                "vocabulary",
+                "listening",
+                "reading",
+                "flashcards",
+                "simulations",
+                "games",
+            ):
                 cat_counts[cat] += 1
             elif "grammar" in act_type or "grammar" in cat:
                 cat_counts["grammar"] += 1
@@ -554,7 +561,12 @@ class TrophyService:
                 cat_counts["reading"] += 1
             elif "flashcard" in act_type:
                 cat_counts["flashcards"] += 1
-            elif "simul" in act_type or "scenario" in act_type or "roleplay" in act_type or "interview" in act_type:
+            elif (
+                "simul" in act_type
+                or "scenario" in act_type
+                or "roleplay" in act_type
+                or "interview" in act_type
+            ):
                 cat_counts["simulations"] += 1
             elif "game" in act_type or "wordwall" in act_type:
                 cat_counts["games"] += 1
@@ -562,6 +574,7 @@ class TrophyService:
         # Também contabiliza o progresso do usuário em flashcards quando disponível
         try:
             from apps.activities.models import UserFlashcardProgress
+
             fc_prog = UserFlashcardProgress.objects.filter(user_id=username).count()
             cat_counts["flashcards"] = max(cat_counts["flashcards"], fc_prog)
         except Exception:
@@ -578,7 +591,7 @@ class TrophyService:
             pass
 
         newly_unlocked_ids = []
-        results: list[TrophyOut] = []
+        results: list[dict] = []
 
         # Processa troféus do sistema (100% em inglês para os alunos)
         for t in cls.SYSTEM_TROPHIES:
@@ -605,24 +618,27 @@ class TrophyService:
                 unlocked_ids.add(t_id)
 
             results.append(
-                TrophyOut(
-                    id=t_id,
-                    name=t["name"],
-                    title=t["name"],
-                    description=t["description"],
-                    icon=t["icon"],
-                    category=t["category"],
-                    is_unlocked=is_unlocked,
-                    unlocked=is_unlocked,
-                    progress=min(prog, target),
-                    target=target,
-                )
+                {
+                    "id": t_id,
+                    "name": t["name"],
+                    "title": t["name"],
+                    "description": t["description"],
+                    "icon": t["icon"],
+                    "category": t["category"],
+                    "is_unlocked": is_unlocked,
+                    "unlocked": is_unlocked,
+                    "progress": min(prog, target),
+                    "target": target,
+                }
             )
 
         if newly_unlocked_ids:
             try:
                 UserTrophy.objects.bulk_create(
-                    [UserTrophy(username=username, trophy_id=tid) for tid in newly_unlocked_ids],
+                    [
+                        UserTrophy(username=username, trophy_id=tid)
+                        for tid in newly_unlocked_ids
+                    ],
                     ignore_conflicts=True,
                 )
                 from apps.notifications.services import (
@@ -639,9 +655,16 @@ class TrophyService:
                 )
                 if allow_in_app or allow_push:
                     for tid in newly_unlocked_ids:
-                        t_info = next((item for item in cls.SYSTEM_TROPHIES if item["id"] == tid), None)
+                        t_info = next(
+                            (item for item in cls.SYSTEM_TROPHIES if item["id"] == tid),
+                            None,
+                        )
                         t_name = t_info["name"] if t_info else "New Achievement"
-                        t_desc = t_info["description"] if t_info else "You unlocked a new trophy!"
+                        t_desc = (
+                            t_info["description"]
+                            if t_info
+                            else "You unlocked a new trophy!"
+                        )
                         t_icon = t_info.get("icon", "🏆") if t_info else "🏆"
 
                         notif_title = f"{t_icon} Trophy Unlocked: {t_name}!"
@@ -664,10 +687,12 @@ class TrophyService:
                                 tag="trophy-unlocked",
                             )
             except Exception as notif_err:
-                logger.warning(f"Error notifying unlocked trophies for {username}: {notif_err}")
+                logger.warning(
+                    f"Error notifying unlocked trophies for {username}: {notif_err}"
+                )
 
         return results
 
     @staticmethod
-    def get_trophies(user: User) -> list[TrophyOut]:
+    def get_trophies(user: User) -> list[dict]:
         return TrophyService.get_my_achievements(user)

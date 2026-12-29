@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 from groq import AsyncGroq
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import ActivitySubmission
 from apps.users.services import StreakService, XPService
@@ -93,7 +93,10 @@ def _get_level_prompt_rules(level: Optional[str]) -> str:
     rules = PromptManager.get_prompt("chat_simulation", section=section_name)
     if not rules and lvl in ("C1", "C2"):
         rules = PromptManager.get_prompt("chat_simulation", section="Level Rules C1")
-    return rules or f"STUDENT CEFR LEVEL: {lvl}\n- Speak in clear, natural, level-appropriate English."
+    return (
+        rules
+        or f"STUDENT CEFR LEVEL: {lvl}\n- Speak in clear, natural, level-appropriate English."
+    )
 
 
 def _get_scenario_details(scenario_id: str) -> Optional[dict]:
@@ -150,7 +153,9 @@ class SimulationService:
     """Regras de negócio de simulações conversacionais (livres e CEFR)."""
 
     @staticmethod
-    def list_scenarios_sync(user=None, level: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_scenarios_sync(
+        user=None, level: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         from shared.cache import (
             get_cache_version,
             make_cache_segment,
@@ -239,7 +244,9 @@ class SimulationService:
         return filtered
 
     @staticmethod
-    async def list_scenarios(user=None, level: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def list_scenarios(
+        user=None, level: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         return await sync_to_async(SimulationService.list_scenarios_sync)(user, level)
 
     @staticmethod
@@ -250,9 +257,13 @@ class SimulationService:
         if not sc:
             raise HttpError(404, "Cenário não encontrado.")
         if not is_cefr_allowed_for_user(user, sc.get("difficulty"), sc.get("levels")):
-            raise HttpError(403, "Esta simulação pertence a um nível acima do seu nível atual.")
+            raise HttpError(
+                403, "Esta simulação pertence a um nível acima do seu nível atual."
+            )
         if not is_activity_visible_to_user(user, sc.get("target_students")):
-            raise HttpError(403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s).")
+            raise HttpError(
+                403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s)."
+            )
         return sc
 
     @staticmethod
@@ -271,9 +282,13 @@ class SimulationService:
         if not sc:
             raise HttpError(404, "Cenário não encontrado.")
         if not is_cefr_allowed_for_user(user, sc.get("difficulty"), sc.get("levels")):
-            raise HttpError(403, "Esta simulação pertence a um nível acima do seu nível atual.")
+            raise HttpError(
+                403, "Esta simulação pertence a um nível acima do seu nível atual."
+            )
         if not is_activity_visible_to_user(user, sc.get("target_students")):
-            raise HttpError(403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s).")
+            raise HttpError(
+                403, "Esta simulação personalizada é exclusiva para outro(s) aluno(s)."
+            )
 
         user_level = getattr(user, "level", None) if user else None
         student_level = level or user_level or sc.get("difficulty") or "A2"
@@ -281,7 +296,8 @@ class SimulationService:
 
         conv_id = f"sim_{uuid.uuid4().hex[:10]}"
         sys_prompt = (
-            sc.get("system_prompt") or f"You are simulating the scenario: {sc.get('name')}."
+            sc.get("system_prompt")
+            or f"You are simulating the scenario: {sc.get('name')}."
         )
         time_ctx = _get_time_greeting_context(user)
         period = time_ctx["period"]
@@ -293,7 +309,9 @@ class SimulationService:
         )
         initial_text = _fix_time_greeting(initial_text, period)
 
-        groq_model = getattr(settings, "GROQ_MODEL", os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"))
+        groq_model = getattr(
+            settings, "GROQ_MODEL", os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        )
         keys = get_groq_keys()
         for key in keys:
             try:
@@ -328,7 +346,9 @@ class SimulationService:
                     initial_text = generated_text
                     break
             except Exception as e:
-                logger.warning(f"[Simulation Start] Groq error with key {key[:10]}: {e}")
+                logger.warning(
+                    f"[Simulation Start] Groq error with key {key[:10]}: {e}"
+                )
 
         audio_b64 = await AudioService.text_to_speech_async(initial_text, accent=accent)
 
@@ -393,9 +413,15 @@ class SimulationService:
         conv_id = conversation_id or f"sim_{uuid.uuid4().hex[:8]}"
         accent = accent or "en-US"
 
-        sc = await sync_to_async(_get_scenario_details)(scenario_id) if scenario_id else {}
+        sc = (
+            await sync_to_async(_get_scenario_details)(scenario_id)
+            if scenario_id
+            else {}
+        )
         user_level = getattr(user, "level", None) if user else None
-        student_level = level or user_level or (sc.get("difficulty") if sc else None) or "A2"
+        student_level = (
+            level or user_level or (sc.get("difficulty") if sc else None) or "A2"
+        )
         level_rules = _get_level_prompt_rules(student_level)
 
         sys_prompt = (
@@ -404,8 +430,14 @@ class SimulationService:
         )
 
         def _save_user_msg_and_get_history():
-            conv = Conversation.objects.filter(id=conv_id).only("id", "username").first()
-            if conv and conv.username != username and not getattr(user, "is_teacher", False):
+            conv = (
+                Conversation.objects.filter(id=conv_id).only("id", "username").first()
+            )
+            if (
+                conv
+                and conv.username != username
+                and not getattr(user, "is_teacher", False)
+            ):
                 raise HttpError(403, "Acesso não autorizado a esta simulação.")
 
             try:
@@ -431,7 +463,8 @@ class SimulationService:
         time_ctx = _get_time_greeting_context(user)
         period = time_ctx["period"]
         has_prior_turns = (
-            any(getattr(m, "role", "") == "assistant" for m in history) or len(history) > 1
+            any(getattr(m, "role", "") == "assistant" for m in history)
+            or len(history) > 1
         )
         if has_prior_turns:
             time_instruction = (
@@ -460,7 +493,9 @@ class SimulationService:
             messages_payload.append({"role": m.role, "content": m.content})
 
         reply_text = "That's interesting! Let's continue our conversation."
-        groq_model = getattr(settings, "GROQ_MODEL", os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"))
+        groq_model = getattr(
+            settings, "GROQ_MODEL", os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        )
         keys = get_groq_keys()
         for key in keys:
             try:
@@ -483,7 +518,9 @@ class SimulationService:
                 if reply_text:
                     break
             except Exception as e:
-                logger.error(f"[Simulation Message] Groq error with key {key[:10]}: {e}")
+                logger.error(
+                    f"[Simulation Message] Groq error with key {key[:10]}: {e}"
+                )
 
         audio_b64 = await AudioService.text_to_speech_async(reply_text, accent=accent)
 
@@ -521,7 +558,9 @@ class SimulationService:
         include_activity_id_in_check: bool = False,
     ) -> str:
         username = user.username if user else "aluno"
-        id_filter = Q(metadata__scenario_id=scenario_id) | Q(metadata__simulation_id=scenario_id)
+        id_filter = Q(metadata__scenario_id=scenario_id) | Q(
+            metadata__simulation_id=scenario_id
+        )
         if include_activity_id_in_check:
             id_filter = id_filter | Q(metadata__activity_id=scenario_id)
 

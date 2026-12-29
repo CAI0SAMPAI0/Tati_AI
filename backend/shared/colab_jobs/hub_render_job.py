@@ -1,17 +1,3 @@
-"""
-Script autocontido executado dentro de uma VM efêmera Google Colab (CPU High-RAM)
-para converter apostilas grandes do Hub (PDF / DOCX / PPTX) em páginas WEBP + links.json.
-
-Entradas esperadas em /content/:
-- /content/job_config.json  {"input_file": "/content/source.pdf", "dpi": 130, "quality": 75}
-- /content/source.<ext>
-
-Saída gerada:
-- /content/hub_output.tar.gz contendo:
-    - links.json
-    - page_1.webp, page_2.webp, ...
-"""
-
 import json
 import os
 import subprocess

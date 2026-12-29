@@ -64,7 +64,9 @@ class NotificationSchedulerService:
         return start_brt.astimezone(timezone.utc), end_brt.astimezone(timezone.utc)
 
     @staticmethod
-    def _ineligible_result(user: User, reason: str = "notifications_disabled_or_inactive_30d") -> dict:
+    def _ineligible_result(
+        user: User, reason: str = "notifications_disabled_or_inactive_30d"
+    ) -> dict:
         return {
             "success": True,
             "sent": False,
@@ -75,16 +77,16 @@ class NotificationSchedulerService:
 
     #    1. LEMBRETE DIÁRIO DE OFENSIVA (STREAK) — 18:00/20:00 BRT
     @staticmethod
-    def send_daily_streak_reminder_to_user(
-        user: User, force: bool = False
-    ) -> dict:
+    def send_daily_streak_reminder_to_user(user: User, force: bool = False) -> dict:
         """
         Dispara lembrete de streak para um aluno específico se ele NÃO tiver estudado hoje (Horário de Brasília)
         e ainda não tiver recebido notificação hoje.
         """
         from apps.users.services import StreakService
 
-        if not can_receive_system_notification(user, channel="in_app", category="streaks"):
+        if not can_receive_system_notification(
+            user, channel="in_app", category="streaks"
+        ):
             return NotificationSchedulerService._ineligible_result(user)
 
         first_name = (
@@ -95,7 +97,7 @@ class NotificationSchedulerService:
         streak_data = StreakService.get_streak_data(
             user, "America/Sao_Paulo", include_trophies=False
         )
-        if streak_data.has_studied_today and not force:
+        if streak_data["has_studied_today"] and not force:
             logger.info(
                 f"[StreakReminder] Aluno {user.username} já praticou hoje. Lembrete ignorado."
             )
@@ -107,7 +109,7 @@ class NotificationSchedulerService:
                 "username": user.username,
             }
 
-        streak_val = int(streak_data.current_streak or 0)
+        streak_val = int(streak_data.get("current_streak") or 0)
         if streak_val <= 0 and not force:
             logger.info(
                 f"[StreakReminder] Aluno {user.username} sem ofensiva ativa (current_streak=0). Lembrete ignorado."
@@ -172,7 +174,11 @@ class NotificationSchedulerService:
             from shared.app_config import get_frontend_url
 
             home_url = get_frontend_url("/")
-            practice_line = f"Practice now: {home_url}" if home_url else "Practice now on the platform!"
+            practice_line = (
+                f"Practice now: {home_url}"
+                if home_url
+                else "Practice now on the platform!"
+            )
             wa_msg = (
                 f"Hi, {first_name},\n\n"
                 f"I noticed you haven't practiced yet today. Is everything okay?\n\n"
@@ -303,7 +309,9 @@ class NotificationSchedulerService:
                     }
                 ]
         except Exception as e:
-            logger.error(f"[WeeklyReport] Failed to attach PDF to email for {user.username}: {e}")
+            logger.error(
+                f"[WeeklyReport] Failed to attach PDF to email for {user.username}: {e}"
+            )
         finally:
             if pdf_path:
                 try:
@@ -478,8 +486,13 @@ class NotificationSchedulerService:
             elif getattr(s, "created_at", None):
                 try:
                     created_dt = s.created_at
-                    if hasattr(created_dt, "astimezone") and created_dt.tzinfo is not None:
-                        created_d = created_dt.astimezone(ZoneInfo("America/Sao_Paulo")).date()
+                    if (
+                        hasattr(created_dt, "astimezone")
+                        and created_dt.tzinfo is not None
+                    ):
+                        created_d = created_dt.astimezone(
+                            ZoneInfo("America/Sao_Paulo")
+                        ).date()
                     elif hasattr(created_dt, "date"):
                         created_d = created_dt.date()
                     else:
@@ -509,7 +522,9 @@ class NotificationSchedulerService:
     #    4. STREAK BROKEN (COMEBACK)
     @staticmethod
     def send_streak_broken_to_user(user: User, force: bool = False) -> dict:
-        if not can_receive_system_notification(user, channel="in_app", category="streaks"):
+        if not can_receive_system_notification(
+            user, channel="in_app", category="streaks"
+        ):
             return NotificationSchedulerService._ineligible_result(user)
         first_name = (
             (user.name or user.username or "Student").strip().split()[0].capitalize()
@@ -776,11 +791,20 @@ class NotificationSchedulerService:
                 stop_res = WahaService.stop_session(sess_name)
                 logger.info(f"[Scheduler] Sessão WAHA parada: {stop_res}")
             except Exception as waha_err:
-                logger.warning(f"[Scheduler] Falha ao parar sessão WAHA pós-streak: {waha_err}")
+                logger.warning(
+                    f"[Scheduler] Falha ao parar sessão WAHA pós-streak: {waha_err}"
+                )
 
         if res.get("sent", 0) == 0 and had_prior_today:
-            logger.info("[Scheduler] Todos os lembretes de streak elegíveis já foram processados hoje.")
-            return {**res, "success": True, "skipped": True, "reason": "already_processed_today"}
+            logger.info(
+                "[Scheduler] Todos os lembretes de streak elegíveis já foram processados hoje."
+            )
+            return {
+                **res,
+                "success": True,
+                "skipped": True,
+                "reason": "already_processed_today",
+            }
 
         return res
 
@@ -797,8 +821,15 @@ class NotificationSchedulerService:
 
         res = cls.send_inactivity_nudges_to_all_inactive_students()
         if res.get("sent", 0) == 0 and had_prior_today:
-            logger.info("[Scheduler] Todos os lembretes de inatividade elegíveis já foram processados hoje.")
-            return {**res, "success": True, "skipped": True, "reason": "already_processed_today"}
+            logger.info(
+                "[Scheduler] Todos os lembretes de inatividade elegíveis já foram processados hoje."
+            )
+            return {
+                **res,
+                "success": True,
+                "skipped": True,
+                "reason": "already_processed_today",
+            }
         return res
 
     @classmethod
@@ -814,8 +845,15 @@ class NotificationSchedulerService:
 
         res = cls.send_weekly_reports_to_all_active_students()
         if res.get("sent", 0) == 0 and had_prior_today:
-            logger.info("[Scheduler] Todos os relatórios semanais elegíveis já foram processados hoje.")
-            return {**res, "success": True, "skipped": True, "reason": "already_processed_today"}
+            logger.info(
+                "[Scheduler] Todos os relatórios semanais elegíveis já foram processados hoje."
+            )
+            return {
+                **res,
+                "success": True,
+                "skipped": True,
+                "reason": "already_processed_today",
+            }
         return res
 
     @classmethod

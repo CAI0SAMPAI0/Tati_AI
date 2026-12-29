@@ -146,13 +146,17 @@ class AgentApprovalItem(models.Model):
         default=AgentApprovalStatus.PENDING,
         db_index=True,
     )
-    student_username = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    student_username = models.CharField(
+        max_length=150, blank=True, default="", db_index=True
+    )
     title = models.CharField(max_length=255)
     summary = models.TextField(blank=True, default="")
     payload = models.JSONField(default=dict, blank=True)
     result_info = models.JSONField(default=dict, blank=True)
     dashboard_url = models.CharField(max_length=500, blank=True, default="")
-    created_by_source = models.CharField(max_length=64, blank=True, default="agent_chat")
+    created_by_source = models.CharField(
+        max_length=64, blank=True, default="agent_chat"
+    )
     reviewed_by = models.CharField(max_length=150, blank=True, default="")
     reviewed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -312,12 +316,16 @@ class WhatsAppMonthlySchedule(models.Model):
         related_name="monthly_schedules",
     )
     custom_message = models.TextField(blank=True, default="")
-    target_type = models.CharField(max_length=32, default="group")  # group | student | all_active_students
+    target_type = models.CharField(
+        max_length=32, default="group"
+    )  # group | student | all_active_students
     target_group_jid = models.CharField(max_length=180, blank=True, default="")
     target_group_name = models.CharField(max_length=255, blank=True, default="")
     target_student_username = models.CharField(max_length=150, blank=True, default="")
     day_of_month = models.PositiveSmallIntegerField(default=5)
-    send_time = models.CharField(max_length=5, default="09:00")  # HH:MM (America/Sao_Paulo)
+    send_time = models.CharField(
+        max_length=5, default="09:00"
+    )  # HH:MM (America/Sao_Paulo)
     move_weekend_to_next_business_day = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True, db_index=True)
     last_run_month = models.CharField(max_length=7, blank=True, default="")  # YYYY-MM

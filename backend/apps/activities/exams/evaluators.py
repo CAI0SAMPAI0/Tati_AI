@@ -22,7 +22,11 @@ def evaluate_speaking_with_gemini(
     Avalia a resposta oral gravada pelo aluno em inglês para uma questão de speaking do exame.
     Utiliza o Google Gemini multimodal ou fallback de STT/Groq com feedback estritamente pedagógico em inglês.
     """
-    if not audio_data or not isinstance(audio_data, str) or audio_data.strip() in ["", "recorded", "[Audio Recorded]", "Audio recorded"]:
+    if (
+        not audio_data
+        or not isinstance(audio_data, str)
+        or audio_data.strip() in ["", "recorded", "[Audio Recorded]", "Audio recorded"]
+    ):
         return {
             "passed": False,
             "score": 0,
@@ -55,7 +59,12 @@ def evaluate_speaking_with_gemini(
             "feedback": f"Recorded audio was too short or silent. Please speak in English for {specs['speaking_min_seconds']} to {specs['speaking_max_seconds']} seconds.",
         }
 
-    from apps.chat.services.audio import get_gemini_client, detect_audio_mime_type, AudioService
+    from apps.chat.services.audio import (
+        get_gemini_client,
+        detect_audio_mime_type,
+        AudioService,
+    )
+
     mime_type = detect_audio_mime_type(audio_bytes)
     client = get_gemini_client()
 
@@ -74,10 +83,10 @@ def evaluate_speaking_with_gemini(
             f"Prompt: {question_prompt}. Respond in JSON with transcription, score, passed, feedback."
         )
 
-
     if client:
         try:
             from google.genai import types
+
             gemini_models = [
                 os.getenv("GEMINI_AUDIO_MODEL", "gemini-flash-latest"),
                 "gemini-flash-latest",
@@ -106,15 +115,29 @@ def evaluate_speaking_with_gemini(
                         score = int(data.get("score", 75))
                         transcription = str(data.get("transcription", "")).strip()
                         raw_improvements = data.get("improvements") or []
-                        improvements = [str(x).strip() for x in raw_improvements if str(x).strip()] if isinstance(raw_improvements, list) else []
-                        feedback = str(data.get("feedback", "Good oral response in English.")).strip()
+                        improvements = (
+                            [str(x).strip() for x in raw_improvements if str(x).strip()]
+                            if isinstance(raw_improvements, list)
+                            else []
+                        )
+                        feedback = str(
+                            data.get("feedback", "Good oral response in English.")
+                        ).strip()
 
                         # Avaliação mais acolhedora e menos agressiva para A1, A2 e B1
-                        if lvl_upper in ("A1", "A2", "B1") and len(transcription.split()) >= 4 and 40 <= score < 65:
+                        if (
+                            lvl_upper in ("A1", "A2", "B1")
+                            and len(transcription.split()) >= 4
+                            and 40 <= score < 65
+                        ):
                             score = max(score, 68)
 
                         passed = bool(data.get("passed", score >= 60)) or (score >= 60)
-                        if improvements and "improvement" not in feedback.lower() and "practice" not in feedback.lower():
+                        if (
+                            improvements
+                            and "improvement" not in feedback.lower()
+                            and "practice" not in feedback.lower()
+                        ):
                             feedback = f"{feedback} Suggested improvements: {' '.join(f'• {tip}' for tip in improvements[:3])}"
 
                         return {
@@ -125,7 +148,9 @@ def evaluate_speaking_with_gemini(
                             "improvements": improvements,
                         }
                 except Exception as model_err:
-                    logger.warning(f"[SpeakingEval] Tentativa com Gemini {g_model} falhou: {model_err}")
+                    logger.warning(
+                        f"[SpeakingEval] Tentativa com Gemini {g_model} falhou: {model_err}"
+                    )
         except Exception as gemini_err:
             logger.warning(f"[SpeakingEval] Erro geral ao chamar Gemini: {gemini_err}")
 
@@ -224,17 +249,40 @@ def evaluate_writing_with_ai(
                     if raw:
                         data = json.loads(raw.strip())
                         lvl_upper = (level or "A1").strip().upper()
-                        pts10 = int(round(float(data.get("points_out_of_10", round(float(data.get("score", 75)) / 10)))))
+                        pts10 = int(
+                            round(
+                                float(
+                                    data.get(
+                                        "points_out_of_10",
+                                        round(float(data.get("score", 75)) / 10),
+                                    )
+                                )
+                            )
+                        )
                         pts10 = max(0, min(10, pts10))
                         # Calibração acolhedora (não agressiva) para A1, A2 e B1 quando há esforço compreensível
-                        if lvl_upper in ("A1", "A2", "B1") and word_count >= max(8, int(min_words * 0.5)) and pts10 in (4, 5):
+                        if (
+                            lvl_upper in ("A1", "A2", "B1")
+                            and word_count >= max(8, int(min_words * 0.5))
+                            and pts10 in (4, 5)
+                        ):
                             pts10 = 6
                         score = max(int(data.get("score", pts10 * 10)), pts10 * 10)
                         passed = bool(data.get("passed", score >= 60)) or (score >= 60)
                         raw_improvements = data.get("improvements") or []
-                        improvements = [str(x).strip() for x in raw_improvements if str(x).strip()] if isinstance(raw_improvements, list) else []
-                        feedback = str(data.get("feedback", "Good written paragraph in English.")).strip()
-                        if improvements and "improvement" not in feedback.lower() and "next" not in feedback.lower():
+                        improvements = (
+                            [str(x).strip() for x in raw_improvements if str(x).strip()]
+                            if isinstance(raw_improvements, list)
+                            else []
+                        )
+                        feedback = str(
+                            data.get("feedback", "Good written paragraph in English.")
+                        ).strip()
+                        if (
+                            improvements
+                            and "improvement" not in feedback.lower()
+                            and "next" not in feedback.lower()
+                        ):
                             feedback = f"{feedback} Areas to improve: {' '.join(f'• {tip}' for tip in improvements[:3])}"
                         improved = str(data.get("improved_version", "")).strip()
                         return {
@@ -246,7 +294,9 @@ def evaluate_writing_with_ai(
                             "improved_version": improved,
                         }
                 except Exception as groq_err:
-                    logger.warning(f"[WritingEval] Falha no Groq ({model_name}): {groq_err}")
+                    logger.warning(
+                        f"[WritingEval] Falha no Groq ({model_name}): {groq_err}"
+                    )
     except Exception as e:
         logger.warning(f"[WritingEval] Erro ao inicializar Groq: {e}")
 
@@ -257,7 +307,11 @@ def evaluate_writing_with_ai(
 
         client = get_gemini_client()
         if client and eval_prompt:
-            for g_model in ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.1-flash-lite"]:
+            for g_model in [
+                "gemini-flash-latest",
+                "gemini-3.8-flash",
+                "gemini-3.1-flash-lite",
+            ]:
                 try:
                     resp = client.models.generate_content(
                         model=g_model,
@@ -270,16 +324,39 @@ def evaluate_writing_with_ai(
                     if resp and resp.text:
                         data = json.loads(resp.text.strip())
                         lvl_upper = (level or "A1").strip().upper()
-                        pts10 = int(round(float(data.get("points_out_of_10", round(float(data.get("score", 75)) / 10)))))
+                        pts10 = int(
+                            round(
+                                float(
+                                    data.get(
+                                        "points_out_of_10",
+                                        round(float(data.get("score", 75)) / 10),
+                                    )
+                                )
+                            )
+                        )
                         pts10 = max(0, min(10, pts10))
-                        if lvl_upper in ("A1", "A2", "B1") and word_count >= max(8, int(min_words * 0.5)) and pts10 in (4, 5):
+                        if (
+                            lvl_upper in ("A1", "A2", "B1")
+                            and word_count >= max(8, int(min_words * 0.5))
+                            and pts10 in (4, 5)
+                        ):
                             pts10 = 6
                         score = max(int(data.get("score", pts10 * 10)), pts10 * 10)
                         passed = bool(data.get("passed", score >= 60)) or (score >= 60)
                         raw_improvements = data.get("improvements") or []
-                        improvements = [str(x).strip() for x in raw_improvements if str(x).strip()] if isinstance(raw_improvements, list) else []
-                        feedback = str(data.get("feedback", "Good written paragraph in English.")).strip()
-                        if improvements and "improvement" not in feedback.lower() and "next" not in feedback.lower():
+                        improvements = (
+                            [str(x).strip() for x in raw_improvements if str(x).strip()]
+                            if isinstance(raw_improvements, list)
+                            else []
+                        )
+                        feedback = str(
+                            data.get("feedback", "Good written paragraph in English.")
+                        ).strip()
+                        if (
+                            improvements
+                            and "improvement" not in feedback.lower()
+                            and "next" not in feedback.lower()
+                        ):
                             feedback = f"{feedback} Areas to improve: {' '.join(f'• {tip}' for tip in improvements[:3])}"
                         improved = str(data.get("improved_version", "")).strip()
                         return {
@@ -291,7 +368,9 @@ def evaluate_writing_with_ai(
                             "improved_version": improved,
                         }
                 except Exception as gem_err:
-                    logger.warning(f"[WritingEval] Falha no Gemini ({g_model}): {gem_err}")
+                    logger.warning(
+                        f"[WritingEval] Falha no Gemini ({g_model}): {gem_err}"
+                    )
     except Exception as e:
         logger.warning(f"[WritingEval] Erro geral no Gemini: {e}")
 

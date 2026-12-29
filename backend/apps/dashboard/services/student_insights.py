@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import (
     ActivitySubmission,
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 def _notify_dashboard_section(*args, **kwargs) -> None:
     import apps.dashboard.services as _pkg
+
     _pkg._notify_dashboard_section(*args, **kwargs)
 
 
@@ -59,9 +60,11 @@ class StudentInsightsDashboardMixin:
             if isinstance(cached, dict) and cached.get("insight"):
                 return cached
 
-        msgs = Message.objects.filter(username=username, role="user").only("id", "content").order_by(
-            "-created_at"
-        )[:15]
+        msgs = (
+            Message.objects.filter(username=username, role="user")
+            .only("id", "content")
+            .order_by("-created_at")[:15]
+        )
         user_texts = [m.content for m in msgs if m.content]
 
         if not user_texts:
@@ -92,7 +95,6 @@ class StudentInsightsDashboardMixin:
                 "insight": f"Student {username} demonstrates active participation and positive engagement in conversational topics. Recommended next step: continue practicing complex sentence structures and vocabulary expansion."
             }
 
-
     @staticmethod
     def get_student_grammar_errors(username: str, lang: str = "en-US") -> dict:
         return {
@@ -102,7 +104,6 @@ class StudentInsightsDashboardMixin:
                 {"category": "Subject-Verb Agreement", "count": 1},
             ]
         }
-
 
     @staticmethod
     def get_student_recommendations(username: str, lang: str = "en-US") -> dict:
@@ -129,7 +130,6 @@ class StudentInsightsDashboardMixin:
             ],
         }
 
-
     @staticmethod
     def get_student_pronunciation_practice(username: str) -> dict:
         cache_key = f"dashboard_student_pron_v2_{str(username or '').strip().lower()}"
@@ -137,9 +137,17 @@ class StudentInsightsDashboardMixin:
         if cached is not None:
             return cached
 
-        u = User.objects.filter(username=username).only("username", "email", "level").first()
+        u = (
+            User.objects.filter(username=username)
+            .only("username", "email", "level")
+            .first()
+        )
         if not u:
-            u = User.objects.filter(username__iexact=username).only("username", "email", "level").first()
+            u = (
+                User.objects.filter(username__iexact=username)
+                .only("username", "email", "level")
+                .first()
+            )
         if not u:
             raise HttpError(404, "Estudante não encontrado.")
 
@@ -148,7 +156,9 @@ class StudentInsightsDashboardMixin:
         usernames = [u.username, username, username.strip().lower()]
         if u.email:
             same_email = list(
-                User.objects.filter(email__iexact=u.email).values_list("username", flat=True)
+                User.objects.filter(email__iexact=u.email).values_list(
+                    "username", flat=True
+                )
             )
             usernames.extend(same_email)
         usernames = list(set(usernames))
@@ -171,22 +181,29 @@ class StudentInsightsDashboardMixin:
                 "accent",
                 "mode",
                 "created_at",
-            )
-            .order_by("-created_at")[:100]
+            ).order_by("-created_at")[:100]
         )
 
         pronunciation_list = [
             {
                 "id": str(p.id),
-                "target_phrase": p.target_phrase or p.spoken_phrase or (
+                "target_phrase": p.target_phrase
+                or p.spoken_phrase
+                or (
                     "Fala Livre"
                     if p.mode == "free"
-                    else ("Frase Escrita" if p.mode == "write" else "Áudio sem fala detectada")
+                    else (
+                        "Frase Escrita"
+                        if p.mode == "write"
+                        else "Áudio sem fala detectada"
+                    )
                 ),
                 "spoken_phrase": p.spoken_phrase,
                 "score": p.score,
                 "accuracy_score": p.accuracy_score,
-                "words_result": p.words_result if isinstance(p.words_result, list) else [],
+                "words_result": (
+                    p.words_result if isinstance(p.words_result, list) else []
+                ),
                 "accent": p.accent,
                 "mode": p.mode,
                 "created_at": p.created_at.isoformat() if p.created_at else None,

@@ -19,10 +19,23 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "level": {"type": "string", "description": "CEFR level (A1, A2, B1, B2, C1, C2, or ALL)."},
-                "levels": {"type": "array", "items": {"type": "string"}, "description": "Multiple CEFR levels."},
-                "category": {"type": "string", "description": "Category (grammar, vocabulary, reading, listening, worksheets, flashcards, simulations, games, news, podcasts, musics, cefr_references, rag_materials, or all)."},
-                "topic": {"type": "string", "description": "Topic or keyword search filter."},
+                "level": {
+                    "type": "string",
+                    "description": "CEFR level (A1, A2, B1, B2, C1, C2, or ALL).",
+                },
+                "levels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Multiple CEFR levels.",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "Category (grammar, vocabulary, reading, listening, worksheets, flashcards, simulations, games, news, podcasts, musics, cefr_references, rag_materials, or all).",
+                },
+                "topic": {
+                    "type": "string",
+                    "description": "Topic or keyword search filter.",
+                },
                 "status": {"type": "string", "enum": ["all", "published", "draft"]},
                 "limit": {"type": "integer", "default": 60},
             },
@@ -53,7 +66,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["username"],
             "properties": {
-                "username": {"type": "string", "description": "Student username or name."},
+                "username": {
+                    "type": "string",
+                    "description": "Student username or name.",
+                },
             },
         },
     },
@@ -153,7 +169,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "description": "Queue Google Colab GPU image regeneration for an existing flashcard deck.",
         "inputSchema": {
             "type": "object",
-            "properties": {"deck_id": {"type": "string"}, "title": {"type": "string"}, "overwrite": {"type": "boolean", "default": True}},
+            "properties": {
+                "deck_id": {"type": "string"},
+                "title": {"type": "string"},
+                "overwrite": {"type": "boolean", "default": True},
+            },
         },
     },
     {
@@ -250,7 +270,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["type"],
             "properties": {
-                "type": {"type": "string", "enum": ["flashcard_deck", "simulation", "game", "news"]},
+                "type": {
+                    "type": "string",
+                    "enum": ["flashcard_deck", "simulation", "game", "news"],
+                },
                 "id": {"type": "string"},
                 "deck_id": {"type": "string"},
                 "title": {"type": "string"},
@@ -259,8 +282,62 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "tati_restore_student_trail",
+        "description": (
+            "List or restore a previous snapshot of a student's Learning Trail (last 5 automatic backups). "
+            "Use `list_only=True` to inspect available previous versions, or `version_index=0` to undo the last edit."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username"],
+            "properties": {
+                "username": {"type": "string"},
+                "version_index": {"type": "integer", "default": 0},
+                "list_only": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "tati_add_trail_activities",
+        "description": (
+            "Append one or more activities/steps to a student's EXISTING Learning Trail without deleting or "
+            "overwriting existing phases or activities. By default appends directly into the student's active "
+            "(or last) phase without creating unnecessary extra phases. ALWAYS use this tool when asked to "
+            "add, include, or append more activities to a student's trail."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["username", "steps"],
+            "properties": {
+                "username": {"type": "string"},
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "category": {"type": "string"},
+                            "title": {"type": "string"},
+                            "description": {"type": "string"},
+                            "route": {"type": "string"},
+                            "target_count": {"type": "integer", "default": 1},
+                        },
+                    },
+                },
+                "phase_id": {"type": "string"},
+                "phase_number": {"type": "integer"},
+                "create_new_phase": {"type": "boolean", "default": False},
+                "new_phase_title": {"type": "string"},
+                "is_unlocked_for_student": {"type": "boolean"},
+            },
+        },
+    },
+    {
         "name": "tati_propose_learning_trail",
-        "description": "Create or update a structured English Learning Trail for a specific student or CEFR level(s), preserving existing progress.",
+        "description": (
+            "Create or merge a structured English Learning Trail for a specific student or CEFR level(s). "
+            "Safe by default (`mode='merge'`): NEVER erases existing phases or steps unless `mode='replace'` "
+            "is explicitly requested. To simply add activities to a student's existing trail, prefer `tati_add_trail_activities`."
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["phases"],
@@ -270,7 +347,12 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "levels": {"type": "array", "items": {"type": "string"}},
                 "title": {"type": "string"},
                 "teacher_notes": {"type": "string"},
-                "is_unlocked_for_student": {"type": "boolean", "default": False},
+                "is_unlocked_for_student": {"type": "boolean"},
+                "mode": {
+                    "type": "string",
+                    "enum": ["merge", "append_steps", "append_phase", "replace"],
+                    "default": "merge",
+                },
                 "phases": {"type": "array", "items": {"type": "object"}},
             },
         },
@@ -334,7 +416,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["username"],
             "properties": {
                 "username": {"type": "string"},
-                "month": {"type": "string", "description": "YYYY-MM (defaults to current month)."},
+                "month": {
+                    "type": "string",
+                    "description": "YYYY-MM (defaults to current month).",
+                },
                 "score": {"type": "number"},
                 "summary": {"type": "string"},
                 "strengths": {"type": "array", "items": {"type": "string"}},
@@ -366,7 +451,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "month": {"type": "string", "description": "YYYY-MM (defaults to current month)."},
+                "month": {
+                    "type": "string",
+                    "description": "YYYY-MM (defaults to current month).",
+                },
                 "levels": {"type": "array", "items": {"type": "string"}},
                 "inactivity_days": {"type": "integer", "default": 5},
             },
@@ -386,7 +474,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "description": "List Trimestral Exams filtered by student, CEFR level, or status.",
         "inputSchema": {
             "type": "object",
-            "properties": {"username": {"type": "string"}, "level": {"type": "string"}, "status": {"type": "string"}},
+            "properties": {
+                "username": {"type": "string"},
+                "level": {"type": "string"},
+                "status": {"type": "string"},
+            },
         },
     },
     {
@@ -394,7 +486,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "description": "Search Tati_AI's RAG vector knowledge base or list indexed RAG materials.",
         "inputSchema": {
             "type": "object",
-            "properties": {"query": {"type": "string"}, "top_k": {"type": "integer", "default": 6}},
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 6},
+            },
         },
     },
     {
@@ -461,11 +556,20 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["title", "body"],
             "properties": {
-                "username": {"type": "string", "description": "Student username, name, or email."},
+                "username": {
+                    "type": "string",
+                    "description": "Student username, name, or email.",
+                },
                 "level": {"type": "string"},
                 "levels": {"type": "array", "items": {"type": "string"}},
-                "title": {"type": "string", "description": "Notification title / email subject."},
-                "body": {"type": "string", "description": "Warm, personalized message body."},
+                "title": {
+                    "type": "string",
+                    "description": "Notification title / email subject.",
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Warm, personalized message body.",
+                },
                 "channels": {
                     "type": "array",
                     "items": {"type": "string", "enum": ["email", "in_app"]},
@@ -475,7 +579,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "send_in_app": {"type": "boolean", "default": True},
                 "category": {"type": "string", "default": "general"},
                 "url": {"type": "string", "default": "/activities"},
-                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
+                "action_label": {
+                    "type": "string",
+                    "default": "Acessar Taty's English Class",
+                },
                 "send_push": {"type": "boolean", "default": True},
             },
         },
@@ -491,12 +598,32 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["username", "subject", "body"],
             "properties": {
-                "username": {"type": "string", "description": "Student username, full name, or email."},
-                "subject": {"type": "string", "description": "Warm, human email subject line."},
-                "body": {"type": "string", "description": "Email body paragraphs in Tatiana's tone_style."},
-                "send_in_app": {"type": "boolean", "default": False, "description": "Also send an in-app notification."},
-                "url": {"type": "string", "default": "/activities", "description": "Target app route for CTA button."},
-                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
+                "username": {
+                    "type": "string",
+                    "description": "Student username, full name, or email.",
+                },
+                "subject": {
+                    "type": "string",
+                    "description": "Warm, human email subject line.",
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Email body paragraphs in Tatiana's tone_style.",
+                },
+                "send_in_app": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also send an in-app notification.",
+                },
+                "url": {
+                    "type": "string",
+                    "default": "/activities",
+                    "description": "Target app route for CTA button.",
+                },
+                "action_label": {
+                    "type": "string",
+                    "default": "Acessar Taty's English Class",
+                },
                 "category": {"type": "string", "default": "nudge"},
             },
         },
@@ -512,9 +639,18 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["username", "title", "body"],
             "properties": {
-                "username": {"type": "string", "description": "Student username, name, or email."},
-                "title": {"type": "string", "description": "Email subject & notification title."},
-                "body": {"type": "string", "description": "Message body following Tatiana's tone_style and prompt."},
+                "username": {
+                    "type": "string",
+                    "description": "Student username, name, or email.",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Email subject & notification title.",
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Message body following Tatiana's tone_style and prompt.",
+                },
                 "channels": {
                     "type": "array",
                     "items": {"type": "string", "enum": ["email", "in_app"]},
@@ -522,7 +658,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                     "description": "Choose ['email'], ['in_app'], or ['email', 'in_app'].",
                 },
                 "url": {"type": "string", "default": "/activities"},
-                "action_label": {"type": "string", "default": "Acessar Taty's English Class"},
+                "action_label": {
+                    "type": "string",
+                    "default": "Acessar Taty's English Class",
+                },
                 "category": {"type": "string", "default": "nudge"},
             },
         },
@@ -535,7 +674,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "tati_get_prompt",
         "description": "Read a specific Tati_AI system prompt file and its required template variables.",
-        "inputSchema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+        "inputSchema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string"}},
+        },
     },
     {
         "name": "tati_update_prompt",
@@ -565,11 +708,21 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "operation": {
+                    "type": "string",
+                    "enum": ["list", "upsert", "delete"],
+                    "default": "upsert",
+                },
                 "name": {"type": "string"},
                 "description": {"type": "string"},
                 "content": {"type": "string"},
-                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "target_agents": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["hermes", "instinct", "teacher_tati"],
+                    },
+                },
                 "enabled": {"type": "boolean", "default": True},
             },
         },
@@ -580,15 +733,29 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "operation": {
+                    "type": "string",
+                    "enum": ["list", "upsert", "delete"],
+                    "default": "upsert",
+                },
                 "name": {"type": "string"},
-                "transport": {"type": "string", "enum": ["http", "sse", "stdio"], "default": "http"},
+                "transport": {
+                    "type": "string",
+                    "enum": ["http", "sse", "stdio"],
+                    "default": "http",
+                },
                 "url": {"type": "string"},
                 "command": {"type": "string"},
                 "args": {"type": "array", "items": {"type": "string"}},
                 "headers": {"type": "object"},
                 "env": {"type": "object"},
-                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "target_agents": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["hermes", "instinct", "teacher_tati"],
+                    },
+                },
                 "enabled": {"type": "boolean", "default": True},
             },
         },
@@ -599,16 +766,37 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "operation": {"type": "string", "enum": ["list", "upsert", "delete"], "default": "upsert"},
+                "operation": {
+                    "type": "string",
+                    "enum": ["list", "upsert", "delete"],
+                    "default": "upsert",
+                },
                 "name": {"type": "string"},
-                "plugin_type": {"type": "string", "enum": ["http_tool", "webhook", "prompt_extension", "hermes_package"]},
+                "plugin_type": {
+                    "type": "string",
+                    "enum": [
+                        "http_tool",
+                        "webhook",
+                        "prompt_extension",
+                        "hermes_package",
+                    ],
+                },
                 "description": {"type": "string"},
                 "endpoint_url": {"type": "string"},
-                "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+                "method": {
+                    "type": "string",
+                    "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                },
                 "headers": {"type": "object"},
                 "package_ref": {"type": "string"},
                 "instructions": {"type": "string"},
-                "target_agents": {"type": "array", "items": {"type": "string", "enum": ["hermes", "instinct", "teacher_tati"]}},
+                "target_agents": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["hermes", "instinct", "teacher_tati"],
+                    },
+                },
                 "enabled": {"type": "boolean", "default": True},
             },
         },
@@ -637,9 +825,18 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task": {"type": "string", "description": "Natural-language task or prompt for Instinct."},
-                "tool": {"type": "string", "description": "Optional MCP tool name if Instinct is connected via MCP HTTP."},
-                "arguments": {"type": "object", "description": "Optional arguments for the Instinct MCP tool."},
+                "task": {
+                    "type": "string",
+                    "description": "Natural-language task or prompt for Instinct.",
+                },
+                "tool": {
+                    "type": "string",
+                    "description": "Optional MCP tool name if Instinct is connected via MCP HTTP.",
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": "Optional arguments for the Instinct MCP tool.",
+                },
             },
         },
     },
@@ -772,7 +969,11 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "status": {"type": "string", "enum": ["pending", "approved", "rejected", "failed", "all"], "default": "pending"},
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "approved", "rejected", "failed", "all"],
+                    "default": "pending",
+                },
                 "item_type": {"type": "string"},
                 "student_username": {"type": "string"},
                 "limit": {"type": "integer", "default": 30},
@@ -807,19 +1008,66 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["target_type"],
             "properties": {
-                "target_type": {"type": "string", "enum": ["group", "student", "phone"]},
-                "group_name": {"type": "string", "description": "Name or alias of an authorized WhatsApp group."},
-                "student_username": {"type": "string", "description": "Username or name of the student."},
-                "phone": {"type": "string", "description": "Direct phone (in Programmer Sandbox allowed for 24 99913-9693)."},
-                "message": {"type": "string", "description": "Text message or caption (optional if template_slug is used)."},
-                "template_slug": {"type": "string", "description": "Optional configured template slug (e.g. activity_share, monthly_payment, class_notice, student_incentive)."},
-                "variables": {"type": "object", "description": "Optional template placeholders: aluno, atividade, nivel, link, data, mes."},
-                "file_path": {"type": "string", "description": "Filename of any attachment (photo, PDF, Word, Excel, audio) uploaded in chat (saved in agent_uploads)."},
-                "file_name": {"type": "string", "description": "Original display filename to show on WhatsApp (e.g. 'Exercicio_B1.pdf')."},
-                "image_path": {"type": "string", "description": "Alias for file_path when sending an image/screenshot."},
-                "attach_activity_card": {"type": "boolean", "default": False, "description": "Generate and attach a 1:1 Taty's Hub highlighted activity screenshot PNG."},
-                "activity_type": {"type": "string", "enum": ["games", "flashcards", "simulations", "news", "exams", "activity"]},
-                "activity_title": {"type": "string", "description": "Activity title to highlight on the generated screenshot (e.g. 'Character Adjectives')."},
+                "target_type": {
+                    "type": "string",
+                    "enum": ["group", "student", "phone"],
+                },
+                "group_name": {
+                    "type": "string",
+                    "description": "Name or alias of an authorized WhatsApp group.",
+                },
+                "student_username": {
+                    "type": "string",
+                    "description": "Username or name of the student.",
+                },
+                "phone": {
+                    "type": "string",
+                    "description": "Direct phone (in Programmer Sandbox allowed for 24 99913-9693).",
+                },
+                "message": {
+                    "type": "string",
+                    "description": "Text message or caption (optional if template_slug is used).",
+                },
+                "template_slug": {
+                    "type": "string",
+                    "description": "Optional configured template slug (e.g. activity_share, monthly_payment, class_notice, student_incentive).",
+                },
+                "variables": {
+                    "type": "object",
+                    "description": "Optional template placeholders: aluno, atividade, nivel, link, data, mes.",
+                },
+                "file_path": {
+                    "type": "string",
+                    "description": "Filename of any attachment (photo, PDF, Word, Excel, audio) uploaded in chat (saved in agent_uploads).",
+                },
+                "file_name": {
+                    "type": "string",
+                    "description": "Original display filename to show on WhatsApp (e.g. 'Exercicio_B1.pdf').",
+                },
+                "image_path": {
+                    "type": "string",
+                    "description": "Alias for file_path when sending an image/screenshot.",
+                },
+                "attach_activity_card": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Generate and attach a 1:1 Taty's Hub highlighted activity screenshot PNG.",
+                },
+                "activity_type": {
+                    "type": "string",
+                    "enum": [
+                        "games",
+                        "flashcards",
+                        "simulations",
+                        "news",
+                        "exams",
+                        "activity",
+                    ],
+                },
+                "activity_title": {
+                    "type": "string",
+                    "description": "Activity title to highlight on the generated screenshot (e.g. 'Character Adjectives').",
+                },
             },
         },
     },
@@ -833,7 +1081,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["file_path"],
             "properties": {
-                "file_path": {"type": "string", "description": "Filename in agent_uploads (e.g. 'chat_abc123_Grammar Activities.pdf')."},
+                "file_path": {
+                    "type": "string",
+                    "description": "Filename in agent_uploads (e.g. 'chat_abc123_Grammar Activities.pdf').",
+                },
             },
         },
     },
@@ -848,14 +1099,24 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["title"],
             "properties": {
-                "title": {"type": "string", "description": "Document title (e.g. 'Complete Activities – Grammar, Reading, Listening & Vocabulary')."},
-                "filename": {"type": "string", "default": "Activities_Complete.pdf", "description": "Desired PDF filename."},
+                "title": {
+                    "type": "string",
+                    "description": "Document title (e.g. 'Complete Activities – Grammar, Reading, Listening & Vocabulary').",
+                },
+                "filename": {
+                    "type": "string",
+                    "default": "Activities_Complete.pdf",
+                    "description": "Desired PDF filename.",
+                },
                 "sections": {
                     "type": "array",
                     "description": "Structured list of sections: [{heading: 'Nível A1', subsections: [{title: 'Grammar', items: ['...']}, {title: 'Reading', items: ['...']}]}].",
                     "items": {"type": "object"},
                 },
-                "markdown_content": {"type": "string", "description": "Alternative raw markdown/bullet text if not passing structured sections."},
+                "markdown_content": {
+                    "type": "string",
+                    "description": "Alternative raw markdown/bullet text if not passing structured sections.",
+                },
             },
         },
     },
@@ -871,14 +1132,23 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "categories": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["grammar", "reading", "listening", "vocabulary"]},
+                    "items": {
+                        "type": "string",
+                        "enum": ["grammar", "reading", "listening", "vocabulary"],
+                    },
                     "default": ["grammar", "reading", "listening", "vocabulary"],
                 },
                 "levels": {"type": "array", "items": {"type": "string"}},
                 "title": {"type": "string", "default": "All Activities – Test English"},
-                "filename": {"type": "string", "default": "All_Activities_Test_English.pdf"},
+                "filename": {
+                    "type": "string",
+                    "default": "All_Activities_Test_English.pdf",
+                },
                 "send_whatsapp": {"type": "boolean", "default": False},
-                "target_type": {"type": "string", "enum": ["phone", "group", "student"]},
+                "target_type": {
+                    "type": "string",
+                    "enum": ["phone", "group", "student"],
+                },
                 "phone": {"type": "string"},
                 "group_name": {"type": "string"},
                 "student_username": {"type": "string"},
@@ -899,12 +1169,18 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 "name": {"type": "string"},
                 "template_id": {"type": "string"},
                 "custom_message": {"type": "string"},
-                "target_type": {"type": "string", "enum": ["group", "student", "all_active_students"]},
+                "target_type": {
+                    "type": "string",
+                    "enum": ["group", "student", "all_active_students"],
+                },
                 "target_group_name": {"type": "string"},
                 "target_student_username": {"type": "string"},
                 "day_of_month": {"type": "integer", "minimum": 1, "maximum": 31},
                 "send_time": {"type": "string", "default": "09:00"},
-                "move_weekend_to_next_business_day": {"type": "boolean", "default": True},
+                "move_weekend_to_next_business_day": {
+                    "type": "boolean",
+                    "default": True,
+                },
                 "is_active": {"type": "boolean", "default": True},
             },
         },
@@ -917,7 +1193,10 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "notion_list_subpages",
         "description": "List nested subpages inside a Notion page or Wiki.",
-        "inputSchema": {"type": "object", "properties": {"page_id": {"type": "string"}, "title": {"type": "string"}}},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"page_id": {"type": "string"}, "title": {"type": "string"}},
+        },
     },
     {
         "name": "notion_read_page",
@@ -966,7 +1245,9 @@ class TatiMcpJsonRpcHandler:
     ) -> Dict[str, Any]:
         req_id = rpc_body.get("id")
         method = str(rpc_body.get("method") or "").strip()
-        params = rpc_body.get("params") if isinstance(rpc_body.get("params"), dict) else {}
+        params = (
+            rpc_body.get("params") if isinstance(rpc_body.get("params"), dict) else {}
+        )
 
         if method == "initialize":
             return {
@@ -996,12 +1277,19 @@ class TatiMcpJsonRpcHandler:
             from shared.hermes_tati_tools import HermesTatiToolExecutor
 
             tool_name = str(params.get("name") or "").strip()
-            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            arguments = (
+                params.get("arguments")
+                if isinstance(params.get("arguments"), dict)
+                else {}
+            )
             if not tool_name:
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "error": {"code": -32602, "message": "Missing required parameter 'name'."},
+                    "error": {
+                        "code": -32602,
+                        "message": "Missing required parameter 'name'.",
+                    },
                 }
 
             action_obj = dict(arguments)

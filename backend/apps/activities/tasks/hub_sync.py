@@ -118,7 +118,11 @@ def _should_offload_hub_to_colab(temp_input: str, ext: str) -> tuple[bool, int, 
     """
     from shared.colab_runner import ColabRunner
 
-    size_mb = round(os.path.getsize(temp_input) / (1024 * 1024), 2) if os.path.exists(temp_input) else 0.0
+    size_mb = (
+        round(os.path.getsize(temp_input) / (1024 * 1024), 2)
+        if os.path.exists(temp_input)
+        else 0.0
+    )
     page_count = _count_pdf_pages_fast(temp_input) if ext == ".pdf" else 0
 
     if not ColabRunner.is_available():
@@ -181,7 +185,9 @@ def _render_hub_via_colab(
                 fh = tar.extractfile(member)
                 if fh:
                     parsed = json.loads(fh.read().decode("utf-8", errors="ignore"))
-                    if isinstance(parsed, dict) and isinstance(parsed.get("links"), list):
+                    if isinstance(parsed, dict) and isinstance(
+                        parsed.get("links"), list
+                    ):
                         extracted_links = parsed["links"]
             else:
                 m = _PAGE_RE.match(base_name)
@@ -217,7 +223,9 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
 
     work_dir = tempfile.mkdtemp(prefix="hubsync_")
     try:
-        logger.info(f"[HubSync] Baixando arquivo fonte para '{content.title}': {source_url}")
+        logger.info(
+            f"[HubSync] Baixando arquivo fonte para '{content.title}': {source_url}"
+        )
         with httpx.Client(timeout=60.0, follow_redirects=True) as client:
             resp = client.get(source_url)
         if resp.status_code != 200 or not resp.content:
@@ -281,7 +289,9 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
             # 130 DPI oferece visualização nítida em alta definição com conversão 3x mais rápida
             pages = convert_from_path(actual_pdf, 130, poppler_path=poppler)
             if not pages:
-                logger.error(f"[HubSync] PDF de '{content.title}' não gerou nenhuma página.")
+                logger.error(
+                    f"[HubSync] PDF de '{content.title}' não gerou nenhuma página."
+                )
                 return False
 
             for i, page in enumerate(pages):
@@ -290,6 +300,7 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
                 new_files.append(img_name)
             del pages
             import gc
+
             gc.collect()
 
         # Publica as páginas novas (substituição atômica arquivo a arquivo)
@@ -313,9 +324,12 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
         # Se Cloudinary estiver disponível, persiste as páginas na nuvem para sobreviver a restarts do servidor
         try:
             from ..services.assets import CloudinaryService
+
             CloudinaryService.configure()
             if CloudinaryService._configured:
-                logger.info(f"[HubSync] Persistindo {len(new_files)} páginas no Cloudinary...")
+                logger.info(
+                    f"[HubSync] Persistindo {len(new_files)} páginas no Cloudinary..."
+                )
                 cloud_urls = []
                 for img_name in new_files:
                     dest = os.path.join(local_dir, img_name)
@@ -330,7 +344,9 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
                 if len(cloud_urls) == len(new_files):
                     storage_paths = cloud_urls
                     content.thumbnail_url = cloud_urls[0]
-                    logger.info(f"[HubSync] Todas as páginas salvas no Cloudinary com sucesso.")
+                    logger.info(
+                        f"[HubSync] Todas as páginas salvas no Cloudinary com sucesso."
+                    )
         except Exception as c_err:
             logger.warning(f"[HubSync] Persistência Cloudinary ignorada: {c_err}")
 
@@ -341,7 +357,9 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
         # Atualiza secure_pages no banco
         content.processing_status = "ready"
         content.is_secure = True
-        if not getattr(content, "thumbnail_url", None) or not content.thumbnail_url.startswith("http"):
+        if not getattr(
+            content, "thumbnail_url", None
+        ) or not content.thumbnail_url.startswith("http"):
             content.thumbnail_url = f"{content_id}/page_1.webp"
         try:
             from django.db import connection
@@ -352,7 +370,9 @@ def _sync_from_source(content: PremiumContent, content_id: str, local_dir: str) 
                     [json.dumps(storage_paths), content.thumbnail_url, content_id],
                 )
         except Exception as db_err:
-            logger.warning(f"[HubSync] Erro ao atualizar DB para {content.title}: {db_err}")
+            logger.warning(
+                f"[HubSync] Erro ao atualizar DB para {content.title}: {db_err}"
+            )
 
         _invalidate_catalog_cache()
 
@@ -465,7 +485,9 @@ def sync_hub_materials_task():
     Tarefa periódica que verifica e sincroniza todos os materiais premium do Hub.
     """
     try:
-        logger.info("[HubSync] Iniciando sincronização periódica dos materiais do Hub...")
+        logger.info(
+            "[HubSync] Iniciando sincronização periódica dos materiais do Hub..."
+        )
         materials = PremiumContent.objects.filter(is_active=True)
         count = 0
         for m in materials:
@@ -478,6 +500,7 @@ def sync_hub_materials_task():
     finally:
         try:
             from django.db import close_old_connections
+
             close_old_connections()
         except Exception:
             pass
@@ -498,7 +521,9 @@ def sync_single_material_task(content_id: str, force: bool = True):
     try:
         m = PremiumContent.objects.filter(id=content_id).first()
         if not m:
-            logger.warning(f"[HubSync] Material {content_id} não encontrado para sync assíncrono.")
+            logger.warning(
+                f"[HubSync] Material {content_id} não encontrado para sync assíncrono."
+            )
             return {"success": False, "error": "not_found"}
 
         ok = sync_material_pages(m, force=force)

@@ -73,14 +73,47 @@ class ImageResolverService:
         "drink coffee": "cup of coffee on table morning",
     }
     METAPHORICAL_TOKENS = {
-        "trophy", "medal", "award", "shelf", "puzzle", "symbol", "concept", "icon",
-        "altar", "shrine", "oratory", "podium", "graphic", "diagram", "statue"
+        "trophy",
+        "medal",
+        "award",
+        "shelf",
+        "puzzle",
+        "symbol",
+        "concept",
+        "icon",
+        "altar",
+        "shrine",
+        "oratory",
+        "podium",
+        "graphic",
+        "diagram",
+        "statue",
     }
     ABSTRACT_TERMS = {
-        "popular", "most popular", "becoming popular", "least popular",
-        "trend", "trends", "common", "rare", "changing", "today", "yesterday",
-        "always", "never", "sometimes", "hardly", "difficult", "easy", "important",
-        "essential", "useful", "convenient", "inconvenient", "frequent", "recently"
+        "popular",
+        "most popular",
+        "becoming popular",
+        "least popular",
+        "trend",
+        "trends",
+        "common",
+        "rare",
+        "changing",
+        "today",
+        "yesterday",
+        "always",
+        "never",
+        "sometimes",
+        "hardly",
+        "difficult",
+        "easy",
+        "important",
+        "essential",
+        "useful",
+        "convenient",
+        "inconvenient",
+        "frequent",
+        "recently",
     }
 
     @classmethod
@@ -103,27 +136,97 @@ class ImageResolverService:
                 return mapped_q
 
         # Verifica se search_query contém termos metafóricos irrelevantes (troféu, estátua, oratório)
-        has_metaphor = bool(search_query and any(tok in search_query.lower() for tok in cls.METAPHORICAL_TOKENS))
-        is_abstract = lower_term in cls.ABSTRACT_TERMS or any(t in lower_term for t in ["popular", "trend", "common", "changing"])
+        has_metaphor = bool(
+            search_query
+            and any(tok in search_query.lower() for tok in cls.METAPHORICAL_TOKENS)
+        )
+        is_abstract = lower_term in cls.ABSTRACT_TERMS or any(
+            t in lower_term for t in ["popular", "trend", "common", "changing"]
+        )
 
         # Se for termo abstrato com exemplo prático (ex: "This song is the most popular on the radio.")
         # extrai os substantivos concretos da frase de exemplo para ilustrar a situação real.
         if is_abstract and explanation and len(explanation.strip()) >= 5:
             stop_words_expanded = {
-                "to", "a", "an", "the", "in", "on", "at", "of", "for", "with", "and", "is", "are",
-                "this", "that", "these", "those", "my", "your", "his", "her", "their", "our",
-                "it", "they", "we", "you", "i", "he", "she", "was", "were", "be", "been", "being",
-                "have", "has", "had", "do", "does", "did", "can", "could", "will", "would",
-                "very", "more", "most", "popular", "common", "trend", "trends", "today", "now",
-                "many", "much", "all", "some", "any", "not", "so", "as", "one", "people"
+                "to",
+                "a",
+                "an",
+                "the",
+                "in",
+                "on",
+                "at",
+                "of",
+                "for",
+                "with",
+                "and",
+                "is",
+                "are",
+                "this",
+                "that",
+                "these",
+                "those",
+                "my",
+                "your",
+                "his",
+                "her",
+                "their",
+                "our",
+                "it",
+                "they",
+                "we",
+                "you",
+                "i",
+                "he",
+                "she",
+                "was",
+                "were",
+                "be",
+                "been",
+                "being",
+                "have",
+                "has",
+                "had",
+                "do",
+                "does",
+                "did",
+                "can",
+                "could",
+                "will",
+                "would",
+                "very",
+                "more",
+                "most",
+                "popular",
+                "common",
+                "trend",
+                "trends",
+                "today",
+                "now",
+                "many",
+                "much",
+                "all",
+                "some",
+                "any",
+                "not",
+                "so",
+                "as",
+                "one",
+                "people",
             }
             exp_tokens = [w.strip(".,;:?!\"'") for w in explanation.split()]
-            concrete_tokens = [w for w in exp_tokens if w.lower() not in stop_words_expanded and len(w) > 2]
+            concrete_tokens = [
+                w
+                for w in exp_tokens
+                if w.lower() not in stop_words_expanded and len(w) > 2
+            ]
             if concrete_tokens:
                 extracted = " ".join(concrete_tokens[:3])
                 if any(k in extracted.lower() for k in ["song", "radio", "music"]):
                     return "vintage radio playing music"
-                if any(k in extracted.lower() for k in ["diet", "food", "salad", "meal", "fruit", "nutrition"]):
+                if any(
+                    k in extracted.lower()
+                    for k in ["diet", "food", "salad", "meal", "fruit", "nutrition"]
+                ):
                     return f"healthy fresh food {extracted}".strip()
                 if any(k in extracted.lower() for k in ["car", "cars", "electric"]):
                     return "modern electric car"
@@ -134,24 +237,58 @@ class ImageResolverService:
                 return extracted
 
         # Se houver search_query explícito, válido e não-metafórico
-        if search_query and len(search_query.strip()) >= 3 and not has_metaphor and not is_abstract:
+        if (
+            search_query
+            and len(search_query.strip()) >= 3
+            and not has_metaphor
+            and not is_abstract
+        ):
             sq = search_query.strip()
             if len(sq.split()) >= 2:
                 return sq
-            if any(k in sq.lower() for k in ["diet", "food", "salad", "meal", "fruit", "nutrition"]):
+            if any(
+                k in sq.lower()
+                for k in ["diet", "food", "salad", "meal", "fruit", "nutrition"]
+            ):
                 return f"healthy fresh food {sq}"
             if topic and topic.lower() not in sq.lower():
                 return f"{topic} {sq}"
             return sq
 
-        stop_words = {"to", "a", "an", "the", "in", "on", "at", "of", "for", "with", "and", "is", "are"}
+        stop_words = {
+            "to",
+            "a",
+            "an",
+            "the",
+            "in",
+            "on",
+            "at",
+            "of",
+            "for",
+            "with",
+            "and",
+            "is",
+            "are",
+        }
         words = [w.strip(".,;:?!\"'") for w in clean_term.split()]
         content_words = [w for w in words if w.lower() not in stop_words and len(w) > 1]
         term_keywords = " ".join(content_words) if content_words else clean_term
 
         # Detecta termos de dieta/alimentação
         combined_text = f"{clean_term} {explanation or ''}".lower()
-        if any(w in combined_text for w in ["diet", "nutrition", "food", "salad", "meal", "eating", "fruit", "vegetable"]):
+        if any(
+            w in combined_text
+            for w in [
+                "diet",
+                "nutrition",
+                "food",
+                "salad",
+                "meal",
+                "eating",
+                "fruit",
+                "vegetable",
+            ]
+        ):
             return f"healthy fresh food {term_keywords}".strip()
 
         if any(w in combined_text for w in ["song", "radio", "music"]):
@@ -167,7 +304,18 @@ class ImageResolverService:
             extra_keywords = exp_tokens[:2]
 
         parts = []
-        abstract_topics = ["general", "all", "deck", "vocabulary", "preferences", "likes", "information", "routine", "verbs", "actions"]
+        abstract_topics = [
+            "general",
+            "all",
+            "deck",
+            "vocabulary",
+            "preferences",
+            "likes",
+            "information",
+            "routine",
+            "verbs",
+            "actions",
+        ]
         if topic and not any(w in topic.lower() for w in abstract_topics):
             parts.append(topic.strip())
         parts.append(term_keywords)
@@ -178,14 +326,20 @@ class ImageResolverService:
         return composed or clean_term
 
     @staticmethod
-    def search_unsplash_candidates(query: str, per_page: int = 6) -> List[Dict[str, str]]:
+    def search_unsplash_candidates(
+        query: str, per_page: int = 6
+    ) -> List[Dict[str, str]]:
         api_key = os.environ.get("UNSPLASH_ACCESS_KEY", "")
         if not api_key:
             return []
         try:
             resp = requests.get(
                 "https://api.unsplash.com/search/photos",
-                params={"query": query, "per_page": per_page, "orientation": "landscape"},
+                params={
+                    "query": query,
+                    "per_page": per_page,
+                    "orientation": "landscape",
+                },
                 headers={"Authorization": f"Client-ID {api_key}"},
                 timeout=6,
             )
@@ -194,13 +348,23 @@ class ImageResolverService:
                 results = data.get("results", [])
                 candidates = []
                 for r in results:
-                    url = r.get("urls", {}).get("regular") or r.get("urls", {}).get("small")
+                    url = r.get("urls", {}).get("regular") or r.get("urls", {}).get(
+                        "small"
+                    )
                     desc = r.get("description") or r.get("alt_description") or ""
                     if url:
-                        candidates.append({"url": url, "description": desc.strip(), "source": "unsplash"})
+                        candidates.append(
+                            {
+                                "url": url,
+                                "description": desc.strip(),
+                                "source": "unsplash",
+                            }
+                        )
                 return candidates
         except Exception as e:
-            logger.warning(f"[ImageResolver] Falha no Unsplash candidates para '{query}': {e}")
+            logger.warning(
+                f"[ImageResolver] Falha no Unsplash candidates para '{query}': {e}"
+            )
         return []
 
     @staticmethod
@@ -211,7 +375,11 @@ class ImageResolverService:
         try:
             resp = requests.get(
                 "https://api.pexels.com/v1/search",
-                params={"query": query, "per_page": per_page, "orientation": "landscape"},
+                params={
+                    "query": query,
+                    "per_page": per_page,
+                    "orientation": "landscape",
+                },
                 headers={"Authorization": api_key},
                 timeout=6,
             )
@@ -220,13 +388,23 @@ class ImageResolverService:
                 photos = data.get("photos", [])
                 candidates = []
                 for p in photos:
-                    url = p.get("src", {}).get("medium") or p.get("src", {}).get("large")
+                    url = p.get("src", {}).get("medium") or p.get("src", {}).get(
+                        "large"
+                    )
                     desc = p.get("alt") or ""
                     if url:
-                        candidates.append({"url": url, "description": desc.strip(), "source": "pexels"})
+                        candidates.append(
+                            {
+                                "url": url,
+                                "description": desc.strip(),
+                                "source": "pexels",
+                            }
+                        )
                 return candidates
         except Exception as e:
-            logger.warning(f"[ImageResolver] Falha no Pexels candidates para '{query}': {e}")
+            logger.warning(
+                f"[ImageResolver] Falha no Pexels candidates para '{query}': {e}"
+            )
         return []
 
     @classmethod
@@ -304,7 +482,9 @@ class ImageResolverService:
         try:
             from gradio_client import Client
 
-            logger.info(f"[ImageResolver] Iniciando geração IA via FLUX.1-dev para '{clean_term}'...")
+            logger.info(
+                f"[ImageResolver] Iniciando geração IA via FLUX.1-dev para '{clean_term}'..."
+            )
             client = Client("black-forest-labs/FLUX.1-dev", token=token)
 
             if visual_prompt and len(visual_prompt) > 10:
@@ -353,31 +533,57 @@ class ImageResolverService:
 
                 if local_path and os.path.exists(local_path):
                     from .assets import CloudinaryService
+
                     with open(local_path, "rb") as f:
                         file_bytes = f.read()
-                    safe_name = "".join(c if c.isalnum() else "_" for c in clean_term[:25])
-                    cdn_url = CloudinaryService.upload_file(file_bytes, f"flux_{safe_name}.webp")
+                    safe_name = "".join(
+                        c if c.isalnum() else "_" for c in clean_term[:25]
+                    )
+                    cdn_url = CloudinaryService.upload_file(
+                        file_bytes, f"flux_{safe_name}.webp"
+                    )
                     if cdn_url:
-                        logger.info(f"[ImageResolver] FLUX.1 gerou e persistiu no Cloudinary: {cdn_url}")
+                        logger.info(
+                            f"[ImageResolver] FLUX.1 gerou e persistiu no Cloudinary: {cdn_url}"
+                        )
                         return cdn_url
 
                 if remote_url:
-                    logger.info(f"[ImageResolver] FLUX.1 gerou URL direta: {remote_url}")
+                    logger.info(
+                        f"[ImageResolver] FLUX.1 gerou URL direta: {remote_url}"
+                    )
                     return remote_url
 
         except Exception as e:
-            logger.warning(f"[ImageResolver] Falha na geração IA via FLUX.1-dev para '{clean_term}': {e}")
+            logger.warning(
+                f"[ImageResolver] Falha na geração IA via FLUX.1-dev para '{clean_term}': {e}"
+            )
 
         return None
 
     @classmethod
-    def get_curated_fallback(cls, topic: Optional[str] = None, term: Optional[str] = None) -> str:
+    def get_curated_fallback(
+        cls, topic: Optional[str] = None, term: Optional[str] = None
+    ) -> str:
         """
         Retorna uma imagem educacional curada pelo tema (nunca um placeholder cinza genérico).
         Garante que termos de dieta e alimentação nunca caiam em estetoscópios ou imagens médicas.
         """
         search_str = f"{topic or ''} {term or ''}".lower()
-        if any(w in search_str for w in ["diet", "nutrition", "food", "salad", "meal", "eating", "fruit", "vegetable", "snack"]):
+        if any(
+            w in search_str
+            for w in [
+                "diet",
+                "nutrition",
+                "food",
+                "salad",
+                "meal",
+                "eating",
+                "fruit",
+                "vegetable",
+                "snack",
+            ]
+        ):
             return CURATED_THEME_FALLBACKS["diet"]
 
         if any(w in search_str for w in ["radio", "song", "music", "podcast"]):
@@ -428,7 +634,9 @@ class ImageResolverService:
             explanation=explanation,
         )
 
-        card_context = f"{clean_term}. {explanation or ''}. Topic: {topic or ''}".strip()
+        card_context = (
+            f"{clean_term}. {explanation or ''}. Topic: {topic or ''}".strip()
+        )
 
         # 2. Busca múltiplos candidatos (5-8) da Unsplash e Pexels
         candidates = []
@@ -442,11 +650,15 @@ class ImageResolverService:
             candidates.extend(cls.search_pexels_candidates(clean_term, per_page=4))
 
         # 3. Aplica ranking semântico com EmbeddingService
-        best_url = cls.rank_candidates_by_similarity(candidates, card_context=card_context, threshold=0.28)
+        best_url = cls.rank_candidates_by_similarity(
+            candidates, card_context=card_context, threshold=0.28
+        )
 
         # 4. Fallback FLUX.1 se nada atingiu threshold
         if not best_url:
-            best_url = cls.generate_flux_image(clean_term, topic=topic, visual_prompt=visual_prompt)
+            best_url = cls.generate_flux_image(
+                clean_term, topic=topic, visual_prompt=visual_prompt
+            )
 
         # 5. Fallback temático curado
         if not best_url:
@@ -456,7 +668,9 @@ class ImageResolverService:
         return best_url
 
     @classmethod
-    def resolve_batch(cls, terms: List[str], topic: Optional[str] = None) -> Dict[str, str]:
+    def resolve_batch(
+        cls, terms: List[str], topic: Optional[str] = None
+    ) -> Dict[str, str]:
         results = {}
         for t in terms:
             if t and t.strip():

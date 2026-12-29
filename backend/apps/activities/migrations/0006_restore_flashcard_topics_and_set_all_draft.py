@@ -1,6 +1,5 @@
 from django.db import migrations
 
-
 TOPIC_RESTORATION_MAP = {
     # VPS 30 cards (Family and Relationships, Clothes and Accessories, Daily Routine)
     "13e34206-9ba7-4c1e-bb4c-eedb00fcb34e": "Family and Relationships",

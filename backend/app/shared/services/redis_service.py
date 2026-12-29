@@ -30,7 +30,9 @@ class RedisService:
                     self._connected = True
                     return True
                 except Exception as err:
-                    logger.debug(f"[RedisService] Falha ao conectar via redis-py: {err}")
+                    logger.debug(
+                        f"[RedisService] Falha ao conectar via redis-py: {err}"
+                    )
 
         try:
             from django.core.cache import cache

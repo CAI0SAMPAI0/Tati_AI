@@ -50,7 +50,7 @@ def build_standard_email_html(
     elif safe_recipient:
         greeting_html = (
             f'<p style="margin: 0 0 12px 0; font-size: 15px; color: #111827;">'
-            f'Hello, <strong>{safe_recipient}</strong>!</p>'
+            f"Hello, <strong>{safe_recipient}</strong>!</p>"
         )
 
     body_paragraphs_html = "".join(
@@ -70,9 +70,9 @@ def build_standard_email_html(
         action_section = (
             f'<div style="margin: 22px 0 6px 0; text-align: center;">'
             f'<a href="{safe_action_url}" style="background-color: {accent_color}; color: #ffffff; '
-            f'padding: 13px 24px; text-decoration: none; border-radius: 12px; font-weight: 700; '
+            f"padding: 13px 24px; text-decoration: none; border-radius: 12px; font-weight: 700; "
             f'font-size: 14.5px; display: inline-block;">{safe_action_label}</a>'
-            f'</div>'
+            f"</div>"
         )
 
     alert_section = ""
@@ -81,7 +81,7 @@ def build_standard_email_html(
             f'<div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 14px; '
             f'padding: 16px; margin-top: 22px;">'
             f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #991b1b;">{alert_html}</p>'
-            f'</div>'
+            f"</div>"
         )
 
     metadata_section = ""
@@ -150,7 +150,15 @@ def build_new_activity_email_html(
     safe_type = html.escape(str(activity_type or ""))
     safe_title = html.escape(str(activity_title or ""))
     safe_level = html.escape(str(level_desc or ""))
-    clean_path = act_url if (isinstance(act_url, str) and act_url.startswith("/") and not act_url.startswith("//")) else "/activities"
+    clean_path = (
+        act_url
+        if (
+            isinstance(act_url, str)
+            and act_url.startswith("/")
+            and not act_url.startswith("//")
+        )
+        else "/activities"
+    )
     body_paras = [
         (
             f'A new <strong>{safe_type}</strong> activity ("{safe_title}") is now available for your level (<strong>{safe_level}</strong>).'

@@ -1,7 +1,7 @@
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from shared.text_utils import matches_level, normalize_slug
 from ..models import (
@@ -15,7 +15,12 @@ from ..models import (
 class FlashcardService:
     @staticmethod
     def get_my_decks(user_level: str = "all") -> list[dict]:
-        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+        from shared.cache import (
+            get_cache_version,
+            make_cache_segment,
+            sync_cache_get,
+            sync_cache_set,
+        )
 
         ver = get_cache_version("public_flashcards_ver")
         lvl_seg = make_cache_segment(user_level, "all")
@@ -51,9 +56,11 @@ class FlashcardService:
                             "target_students": mod_targets.get(str(m.id), []),
                             "is_published": True,
                             "image_url": m.image_url,
-                            "created_at": m.created_at.isoformat()
-                            if m.created_at
-                            else datetime.now(timezone.utc).isoformat(),
+                            "created_at": (
+                                m.created_at.isoformat()
+                                if m.created_at
+                                else datetime.now(timezone.utc).isoformat()
+                            ),
                         }
                     )
 
@@ -79,9 +86,11 @@ class FlashcardService:
                     "levels": [lvl],
                     "target_students": cefr_targets.get(deck_id, []),
                     "is_published": True,
-                    "created_at": cards[0].created_at.isoformat()
-                    if cards[0].created_at
-                    else datetime.now(timezone.utc).isoformat(),
+                    "created_at": (
+                        cards[0].created_at.isoformat()
+                        if cards[0].created_at
+                        else datetime.now(timezone.utc).isoformat()
+                    ),
                 }
             )
 
@@ -91,11 +100,18 @@ class FlashcardService:
 
     @staticmethod
     def get_deck_details(deck_id: str, *, allow_draft: bool = False) -> dict:
-        from shared.cache import get_cache_version, make_cache_segment, sync_cache_get, sync_cache_set
+        from shared.cache import (
+            get_cache_version,
+            make_cache_segment,
+            sync_cache_get,
+            sync_cache_set,
+        )
 
         raw_str_id = str(deck_id)
         if raw_str_id.endswith("__draft") and not allow_draft:
-            raise HttpError(403, "Acesso restrito: rascunhos disponíveis apenas para professores.")
+            raise HttpError(
+                403, "Acesso restrito: rascunhos disponíveis apenas para professores."
+            )
 
         ver = get_cache_version("public_flashcards_ver")
         draft_flag = "draft" if allow_draft else "pub"
@@ -124,8 +140,10 @@ class FlashcardService:
                 for c in cefr_cards:
                     t = (c.topic or "General Vocabulary").strip()
                     if normalize_slug(t) == target_slug or (
-                        target_slug in ("general", "general_vocabulary", "general_practice")
-                        and normalize_slug(t) in ("general", "general_vocabulary", "general_practice")
+                        target_slug
+                        in ("general", "general_vocabulary", "general_practice")
+                        and normalize_slug(t)
+                        in ("general", "general_vocabulary", "general_practice")
                     ):
                         matched.append(c)
                         matched_topic = t
@@ -136,8 +154,10 @@ class FlashcardService:
                     for c in cefr_cards_all:
                         t = (c.topic or "General Vocabulary").strip()
                         if normalize_slug(t) == target_slug or (
-                            target_slug in ("general", "general_vocabulary", "general_practice")
-                            and normalize_slug(t) in ("general", "general_vocabulary", "general_practice")
+                            target_slug
+                            in ("general", "general_vocabulary", "general_practice")
+                            and normalize_slug(t)
+                            in ("general", "general_vocabulary", "general_practice")
                         ):
                             matched.append(c)
                             matched_topic = t
@@ -161,7 +181,9 @@ class FlashcardService:
                         "title": f"CEFR {lvl}: {matched_topic}",
                         "description": f"Vocabulary deck about {matched_topic}.",
                         "level": lvl,
-                        "target_students": get_targets("cefr_flashcard_deck", raw_deck_id),
+                        "target_students": get_targets(
+                            "cefr_flashcard_deck", raw_deck_id
+                        ),
                         "flashcards": cards_list,
                         "card_count": len(cards_list),
                         "lessons": [],
@@ -185,9 +207,16 @@ class FlashcardService:
                     if not front:
                         continue
                     image_url = str(
-                        item.get("image_url") or item.get("imageUrl") or item.get("image") or ""
+                        item.get("image_url")
+                        or item.get("imageUrl")
+                        or item.get("image")
+                        or ""
                     ).strip()
-                    raw_opts = item.get("options") if isinstance(item.get("options"), list) else []
+                    raw_opts = (
+                        item.get("options")
+                        if isinstance(item.get("options"), list)
+                        else []
+                    )
                     card_payload = {
                         "front": front,
                         "back": str(item.get("back") or "").strip(),
@@ -244,9 +273,7 @@ class FlashcardService:
         deck_id = str(payload.get("deck_id", "") or "").strip()
         raw_status = str(payload.get("status", "correct") or "correct").strip().lower()
         status = (
-            raw_status
-            if raw_status in ("correct", "wrong", "unknown")
-            else "unknown"
+            raw_status if raw_status in ("correct", "wrong", "unknown") else "unknown"
         )
 
         if not deck_id:

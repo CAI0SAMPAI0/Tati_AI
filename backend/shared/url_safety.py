@@ -1,8 +1,3 @@
-"""
-Validador compartilhado anti-SSRF e sanitizador de identificadores para requisições outbound
-(Hermes plugins/Instinct, Playwright scraper, proxies de mídia e integrações externas).
-"""
-
 from __future__ import annotations
 
 import ipaddress
@@ -87,7 +82,9 @@ def validate_outbound_url(
     if not host:
         return False, "Host ausente na URL."
 
-    if host in BLOCKED_HOSTNAMES or any(host.endswith(suf) for suf in BLOCKED_HOST_SUFFIXES):
+    if host in BLOCKED_HOSTNAMES or any(
+        host.endswith(suf) for suf in BLOCKED_HOST_SUFFIXES
+    ):
         return False, f"Host interno '{host}' bloqueado."
 
     # Se host for IP literal, valida diretamente
@@ -99,13 +96,19 @@ def validate_outbound_url(
         literal_ip = None
 
     if allowed_domains is not None:
-        normalized_domains = [d.strip().lower().lstrip(".") for d in allowed_domains if d and d.strip()]
+        normalized_domains = [
+            d.strip().lower().lstrip(".") for d in allowed_domains if d and d.strip()
+        ]
         if not any(host == d or host.endswith(f".{d}") for d in normalized_domains):
             return False, f"Domínio '{host}' fora da lista de domínios permitidos."
 
     if resolve_dns and literal_ip is None:
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            infos = socket.getaddrinfo(
+                host,
+                parsed.port or (443 if parsed.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
         except socket.gaierror:
             return False, f"Não foi possível resolver DNS para '{host}'."
         except Exception:
@@ -119,7 +122,10 @@ def validate_outbound_url(
             try:
                 resolved_ip = ipaddress.ip_address(ip_str)
                 if _is_forbidden_ip(resolved_ip):
-                    return False, f"Host '{host}' resolve para IP interno/privado bloqueado."
+                    return (
+                        False,
+                        f"Host '{host}' resolve para IP interno/privado bloqueado.",
+                    )
             except ValueError:
                 return False, f"Endereço IP inválido retornado pelo DNS para '{host}'."
 

@@ -12,7 +12,12 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
     EvalItem(
         id="eval_01",
         question="Qual a diferença entre 'I went to London' e 'I have been to London'?",
-        expected_answer_keywords=["simple past", "present perfect", "tempo determinado", "experiência"],
+        expected_answer_keywords=[
+            "simple past",
+            "present perfect",
+            "tempo determinado",
+            "experiência",
+        ],
         expected_sources=["Guia de Present Perfect vs Simple Past - Módulo B1"],
         category="Grammar",
         cefr_level="B1",
@@ -49,7 +54,6 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Grammar",
         cefr_level="B1",
     ),
-
     # Categoria 2: Phrasal Verbs
     EvalItem(
         id="eval_06",
@@ -91,7 +95,6 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Phrasal Verbs",
         cefr_level="B1",
     ),
-
     # Categoria 3: Business English & E-mails
     EvalItem(
         id="eval_11",
@@ -133,7 +136,6 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Business English",
         cefr_level="B2",
     ),
-
     # Categoria 4: Pronúncia e Connected Speech
     EvalItem(
         id="eval_16",
@@ -175,13 +177,14 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Pronunciation",
         cefr_level="A2",
     ),
-
     # Categoria 5: Falsos Cognatos (False Friends)
     EvalItem(
         id="eval_21",
         question="'Actually' significa atualmente em português?",
         expected_answer_keywords=["não", "na verdade", "realmente", "currently"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="A2",
     ),
@@ -189,7 +192,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_22",
         question="Como digo 'pretender' (ter a intenção) se 'pretend' significa fingir?",
         expected_answer_keywords=["intend", "fingir", "pretend"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="B1",
     ),
@@ -197,7 +202,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_23",
         question="'Attend' significa atender o telefone?",
         expected_answer_keywords=["não", "participar", "comparecer", "answer"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="B1",
     ),
@@ -205,7 +212,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_24",
         question="Qual a diferença entre Push e Pull na porta?",
         expected_answer_keywords=["push", "empurrar", "pull", "puxar"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="A1",
     ),
@@ -213,11 +222,12 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_25",
         question="O verbo 'realize' significa apenas realizar sonhos?",
         expected_answer_keywords=["perceber", "cair a ficha"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="B1",
     ),
-
     # Categoria 6: Expressões Idiomáticas
     EvalItem(
         id="eval_26",
@@ -259,7 +269,6 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Idioms",
         cefr_level="B1",
     ),
-
     # Categoria 7: Viagens e Imigração
     EvalItem(
         id="eval_31",
@@ -301,7 +310,6 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         category="Travel",
         cefr_level="A2",
     ),
-
     # Mais 15 perguntas para fechar os 50 itens de avaliação
     EvalItem(
         id="eval_36",
@@ -331,7 +339,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_39",
         question="Como traduzir 'atualmente' para o inglês sem usar actually?",
         expected_answer_keywords=["currently", "nowadays", "actually"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="A2",
     ),
@@ -339,7 +349,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_40",
         question="Se eu disser 'I attended the conference', eu atendi uma ligação ou participei?",
         expected_answer_keywords=["participei", "compareci", "evento"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="B1",
     ),
@@ -419,7 +431,9 @@ BENCHMARK_EVAL_SET: List[EvalItem] = [
         id="eval_50",
         question="Como a Teacher Tatiana recomenda lembrar que Push é empurrar?",
         expected_answer_keywords=["push", "empurrar", "p de empurrar", "pull"],
-        expected_sources=["Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"],
+        expected_sources=[
+            "Falsos Cognatos (False Friends) e Armadilhas para Brasileiros"
+        ],
         category="Vocabulary",
         cefr_level="A1",
     ),
@@ -465,23 +479,29 @@ def run_rag_eval(service: RAGService = None, top_k: int = 3) -> EvalReport:
             recall_count += 1
 
         # 3. Faithfulness: Proporção de palavras-chave esperadas no texto recuperado
-        matched_kw = [kw for kw in item.expected_answer_keywords if kw.lower() in combined_text]
+        matched_kw = [
+            kw for kw in item.expected_answer_keywords if kw.lower() in combined_text
+        ]
         total_keyword_matches += len(matched_kw)
         total_keywords_expected += len(item.expected_answer_keywords)
 
-        details.append({
-            "id": item.id,
-            "category": item.category,
-            "has_hit": has_hit,
-            "source_found": source_found,
-            "retrieved_sources": retrieved_titles,
-            "latency_ms": round(elapsed_ms, 2),
-            "matched_keywords": matched_kw,
-        })
+        details.append(
+            {
+                "id": item.id,
+                "category": item.category,
+                "has_hit": has_hit,
+                "source_found": source_found,
+                "retrieved_sources": retrieved_titles,
+                "latency_ms": round(elapsed_ms, 2),
+                "matched_keywords": matched_kw,
+            }
+        )
 
     hit_rate = round((hit_count / total_queries) * 100, 2)
     recall_at_k = round((recall_count / total_queries) * 100, 2)
-    faithfulness = round((total_keyword_matches / max(total_keywords_expected, 1)) * 100, 2)
+    faithfulness = round(
+        (total_keyword_matches / max(total_keywords_expected, 1)) * 100, 2
+    )
     avg_latency = round(sum(latencies) / max(len(latencies), 1), 2)
 
     report = EvalReport(

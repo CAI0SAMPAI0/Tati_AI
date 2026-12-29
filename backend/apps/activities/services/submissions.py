@@ -91,9 +91,11 @@ class SubmissionService:
         res = [
             {
                 "id": str(s.id),
-                "activity_id": s.metadata.get("activity_id")
-                if isinstance(s.metadata, dict)
-                else (str(s.module_id) if s.module_id else str(s.id)),
+                "activity_id": (
+                    s.metadata.get("activity_id")
+                    if isinstance(s.metadata, dict)
+                    else (str(s.module_id) if s.module_id else str(s.id))
+                ),
                 "module_id": str(s.module_id) if s.module_id else None,
                 "activity_type": s.activity_type,
                 "score": s.score,
@@ -131,16 +133,24 @@ class SubmissionService:
 
         if not user or not isinstance(user, User):
             from django.contrib.auth import get_user_model
+
             U = get_user_model()
             user = U.objects.filter(username=username).first()
 
         activity_cap_key = (
-            str(activity_id or target_id or target_slug or target_url or "").strip().lower()
+            str(activity_id or target_id or target_slug or target_url or "")
+            .strip()
+            .lower()
         )
 
         with transaction.atomic():
             if user and isinstance(user, User):
-                user = User.objects.select_for_update().filter(username=user.username).first() or user
+                user = (
+                    User.objects.select_for_update()
+                    .filter(username=user.username)
+                    .first()
+                    or user
+                )
 
             # 1. Se for marcar como PENDENTE (Reverter)
             if status_req == "pending" or score <= 0:
@@ -163,9 +173,13 @@ class SubmissionService:
                     deduct_amount = 25
 
                 if deduct_amount > 0 and user and isinstance(user, User):
-                    XPService.deduct_xp(user, deduct_amount, f"Reversão da atividade {activity_type}")
+                    XPService.deduct_xp(
+                        user, deduct_amount, f"Reversão da atividade {activity_type}"
+                    )
                     if activity_cap_key:
-                        xp_data = dict(user.xp_data) if isinstance(user.xp_data, dict) else {}
+                        xp_data = (
+                            dict(user.xp_data) if isinstance(user.xp_data, dict) else {}
+                        )
                         caps = dict(xp_data.get("activity_xp_caps") or {})
                         prev_cap = caps.get(activity_cap_key)
                         caps[activity_cap_key] = (
@@ -181,7 +195,9 @@ class SubmissionService:
                 SubmissionService._invalidate_submission_caches(username)
 
                 total_xp = user.total_xp if user and isinstance(user, User) else 0
-                streak_count = user.streak_count if user and isinstance(user, User) else 0
+                streak_count = (
+                    user.streak_count if user and isinstance(user, User) else 0
+                )
 
                 return {
                     "success": True,
@@ -202,17 +218,31 @@ class SubmissionService:
             already_completed = len(existing_completed) > 0
             previous_points = None
             original_cap_points = None
-            if user and isinstance(user, User) and activity_cap_key and isinstance(user.xp_data, dict):
+            if (
+                user
+                and isinstance(user, User)
+                and activity_cap_key
+                and isinstance(user.xp_data, dict)
+            ):
                 caps_map = user.xp_data.get("activity_xp_caps") or {}
                 if activity_cap_key in caps_map:
                     original_cap_points = int(caps_map[activity_cap_key])
             if already_completed:
-                prev_meta = existing_completed[0].metadata if isinstance(existing_completed[0].metadata, dict) else {}
+                prev_meta = (
+                    existing_completed[0].metadata
+                    if isinstance(existing_completed[0].metadata, dict)
+                    else {}
+                )
                 if prev_meta.get("points_awarded") is not None:
                     previous_points = int(prev_meta["points_awarded"])
 
             from apps.users.services import GoalService
-            is_weekly_completed = GoalService.is_weekly_goal_completed(user) if user and isinstance(user, User) else False
+
+            is_weekly_completed = (
+                GoalService.is_weekly_goal_completed(user)
+                if user and isinstance(user, User)
+                else False
+            )
             multiplier = 2 if is_weekly_completed else 1
 
             base_xp = 25 if score >= 70 else 5
@@ -220,7 +250,11 @@ class SubmissionService:
             if not already_completed and original_cap_points is not None:
                 calculated_xp = min(calculated_xp, original_cap_points)
 
-            final_points = previous_points if (already_completed and previous_points is not None) else calculated_xp
+            final_points = (
+                previous_points
+                if (already_completed and previous_points is not None)
+                else calculated_xp
+            )
             metadata["points_awarded"] = final_points
             metadata["original_points_awarded"] = (
                 original_cap_points if original_cap_points is not None else final_points
@@ -231,7 +265,9 @@ class SubmissionService:
             actual_xp_earned = 0
             if user and isinstance(user, User):
                 if not already_completed:
-                    XPService.award_xp(user, calculated_xp, f"Atividade {activity_type}")
+                    XPService.award_xp(
+                        user, calculated_xp, f"Atividade {activity_type}"
+                    )
                     actual_xp_earned = calculated_xp
                 StreakService.record_activity(user)
 
@@ -245,7 +281,9 @@ class SubmissionService:
                 submission.score = score
                 submission.status = "completed"
                 submission.metadata = metadata
-                submission.save(update_fields=["activity_type", "score", "status", "metadata"])
+                submission.save(
+                    update_fields=["activity_type", "score", "status", "metadata"]
+                )
             else:
                 submission = ActivitySubmission.objects.create(
                     username=username,
@@ -262,14 +300,20 @@ class SubmissionService:
             if user and isinstance(user, User) and not is_weekly_completed:
                 if GoalService.is_weekly_goal_completed(user):
                     week_key = GoalService.get_current_week_key()
-                    xp_data = dict(user.xp_data) if isinstance(user.xp_data, dict) else {}
+                    xp_data = (
+                        dict(user.xp_data) if isinstance(user.xp_data, dict) else {}
+                    )
                     bonuses = list(xp_data.get("weekly_goal_bonuses") or [])
                     if week_key not in bonuses:
                         bonuses.append(week_key)
                         xp_data["weekly_goal_bonuses"] = bonuses
                         user.xp_data = xp_data
                         user.save(update_fields=["xp_data"])
-                        XPService.award_xp(user, 100, f"Bônus de conclusão do Objetivo da Semana ({week_key})")
+                        XPService.award_xp(
+                            user,
+                            100,
+                            f"Bônus de conclusão do Objetivo da Semana ({week_key})",
+                        )
                         weekly_bonus_awarded = True
 
         total_xp = user.total_xp if user and isinstance(user, User) else 25
@@ -278,7 +322,9 @@ class SubmissionService:
         trophies_earned, total_trophies = 0, 50
         if user and isinstance(user, User):
             try:
-                trophies_earned, total_trophies = TrophyService.get_unlocked_trophies_count(user)
+                trophies_earned, total_trophies = (
+                    TrophyService.get_unlocked_trophies_count(user)
+                )
             except Exception:
                 pass
 
@@ -286,10 +332,15 @@ class SubmissionService:
 
         # Auto-sync matching Learning Trail step + broadcast live WebSocket updates across the platform
         try:
-            from apps.notifications.realtime.websocket import notify_all_users, notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_all_users,
+                notify_teacher,
+                notify_user,
+            )
 
             if user and isinstance(user, User):
                 from apps.users.services.learning_trails import LearningTrailService
+
                 LearningTrailService.sync_activity_completion_to_trail(user, metadata)
 
             notify_user(
@@ -305,7 +356,11 @@ class SubmissionService:
             )
             notify_all_users(
                 "competition_updated",
-                {"username": username, "total_xp": total_xp, "current_streak": streak_count},
+                {
+                    "username": username,
+                    "total_xp": total_xp,
+                    "current_streak": streak_count,
+                },
             )
             notify_teacher(
                 "dashboard_updated",

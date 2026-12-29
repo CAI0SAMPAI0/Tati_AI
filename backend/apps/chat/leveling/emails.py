@@ -45,12 +45,20 @@ def build_email_html(
         )
         mistake_html = ""
         if qa.get("mistakes"):
-            m_str = "; ".join(str(x) for x in qa["mistakes"]) if isinstance(qa["mistakes"], list) else str(qa["mistakes"])
+            m_str = (
+                "; ".join(str(x) for x in qa["mistakes"])
+                if isinstance(qa["mistakes"], list)
+                else str(qa["mistakes"])
+            )
             mistake_html = f"<p style='margin: 4px 0; color: #dc2626; font-size: 13px;'><b>Mistake:</b> {html.escape(m_str)}</p>"
 
         corr_html = ""
         if qa.get("corrections"):
-            c_str = "; ".join(str(x) for x in qa["corrections"]) if isinstance(qa["corrections"], list) else str(qa["corrections"])
+            c_str = (
+                "; ".join(str(x) for x in qa["corrections"])
+                if isinstance(qa["corrections"], list)
+                else str(qa["corrections"])
+            )
             corr_html = f"<p style='margin: 4px 0; color: #16a34a; font-size: 13px;'><b>Correction:</b> {html.escape(c_str)}</p>"
 
         safe_lvl = html.escape(str(qa.get("level") or ""))

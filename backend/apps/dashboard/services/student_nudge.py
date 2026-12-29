@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import (
     ActivitySubmission,
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 def _notify_dashboard_section(*args, **kwargs) -> None:
     import apps.dashboard.services as _pkg
+
     _pkg._notify_dashboard_section(*args, **kwargs)
 
 
@@ -105,7 +106,9 @@ class StudentNudgeDashboardMixin:
                     "message": message,
                     "url": "/chat",
                     "is_read": False,
-                    "created_at": notif.created_at.isoformat() if notif.created_at else "",
+                    "created_at": (
+                        notif.created_at.isoformat() if notif.created_at else ""
+                    ),
                 },
             )
         except Exception:
@@ -125,7 +128,9 @@ class StudentNudgeDashboardMixin:
         if u.email and can_receive_system_notification(
             u, channel="email", category="inactivity_nudges"
         ):
-            recipient_name = (u.name or u.username or "Student").strip().split()[0].capitalize()
+            recipient_name = (
+                (u.name or u.username or "Student").strip().split()[0].capitalize()
+            )
             clean_msg = message.strip()
             safe_clean_msg = html.escape(clean_msg)
 
@@ -166,11 +171,13 @@ class StudentNudgeDashboardMixin:
         ):
             is_prog = bool(sender_user and is_programmer_user(sender_user))
             from apps.notifications.services.waha_client import WahaService
+
             target_session = os.getenv("WAHA_SESSION", "default")
             if is_prog:
                 # Se o programador estiver com sua sessão conectada no WAHA, usa ela
                 prog_active = any(
-                    s.get("name") == "programador" and s.get("status") in ("WORKING", "CONNECTED")
+                    s.get("name") == "programador"
+                    and s.get("status") in ("WORKING", "CONNECTED")
                     for s in WahaService.get_sessions()
                 )
                 if prog_active:
@@ -180,9 +187,13 @@ class StudentNudgeDashboardMixin:
             try:
                 WahaService.start_session(target_session)
             except Exception as start_err:
-                logger.warning(f"[WAHA Nudge] Aviso ao iniciar sessão {target_session}: {start_err}")
+                logger.warning(
+                    f"[WAHA Nudge] Aviso ao iniciar sessão {target_session}: {start_err}"
+                )
 
-            reply_suffix = f"\n\nAcesse para responder: {chat_link}" if chat_link else ""
+            reply_suffix = (
+                f"\n\nAcesse para responder: {chat_link}" if chat_link else ""
+            )
             whatsapp_sent = WahaWhatsAppService.send_message(
                 phone_number=str(phone),
                 message=f"*Teacher Tati:*\n\n{message}{reply_suffix}",
@@ -198,12 +209,18 @@ class StudentNudgeDashboardMixin:
             def _delayed_stop_session(sess_name: str):
                 time.sleep(5.0)
                 try:
-                    logger.info(f"[WAHA Nudge] Colocando sessão '{sess_name}' para dormir após envio do nudge...")
+                    logger.info(
+                        f"[WAHA Nudge] Colocando sessão '{sess_name}' para dormir após envio do nudge..."
+                    )
                     WahaService.stop_session(sess_name)
                 except Exception as stop_err:
-                    logger.warning(f"[WAHA Nudge] Falha ao colocar sessão '{sess_name}' em repouso: {stop_err}")
+                    logger.warning(
+                        f"[WAHA Nudge] Falha ao colocar sessão '{sess_name}' em repouso: {stop_err}"
+                    )
 
-            threading.Thread(target=_delayed_stop_session, args=(target_session,), daemon=True).start()
+            threading.Thread(
+                target=_delayed_stop_session, args=(target_session,), daemon=True
+            ).start()
 
         return {
             "success": True,

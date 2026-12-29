@@ -29,7 +29,9 @@ ALL_ACTIVITY_CATEGORIES = (
 )
 
 
-def _normalize_level_filters(raw_levels: Any = None, raw_level: Any = None) -> List[str]:
+def _normalize_level_filters(
+    raw_levels: Any = None, raw_level: Any = None
+) -> List[str]:
     """Extracts specific CEFR levels (A1..C2). Returns empty list when ALL/no filter."""
     tokens: List[str] = []
 
@@ -51,7 +53,9 @@ def _normalize_level_filters(raw_levels: Any = None, raw_level: Any = None) -> L
     return [lvl for lvl in VALID_CEFR_ORDER if lvl in tokens]
 
 
-def _normalize_category_filters(raw_categories: Any = None, raw_category: Any = None) -> List[str]:
+def _normalize_category_filters(
+    raw_categories: Any = None, raw_category: Any = None
+) -> List[str]:
     aliases = {
         "gramatica": "grammar",
         "gramática": "grammar",
@@ -120,7 +124,9 @@ def _normalize_category_filters(raw_categories: Any = None, raw_category: Any = 
     return selected
 
 
-def _matches_cefr(filter_levels: List[str], item_level: str = "", item_levels: Any = None) -> bool:
+def _matches_cefr(
+    filter_levels: List[str], item_level: str = "", item_levels: Any = None
+) -> bool:
     if not filter_levels:
         return True
     lv = str(item_level or "").strip().upper()
@@ -256,42 +262,87 @@ class HermesExtendedToolExecutor:
         # 4. RAG Knowledge Base
         if act in ("tati_search_rag", "search_rag", "tati_list_rag_materials"):
             return cls._search_rag(action_obj)
-        if act in ("tati_create_rag_material", "create_rag_material", "tati_add_rag_note"):
+        if act in (
+            "tati_create_rag_material",
+            "create_rag_material",
+            "tati_add_rag_note",
+        ):
             return cls._create_rag_material(user, action_obj)
 
         # 5. Learning Trails, Monthly Evaluations, Monthly Report, Exams, Feedbacks, Bugs, Notifications, Prompts & Student Notes
         if act in ("tati_get_student_trail", "get_student_trail"):
             return cls._get_student_trail(action_obj)
-        if act in ("tati_toggle_student_trail_lock", "toggle_student_trail_lock", "tati_unlock_student_trail"):
+        if act in (
+            "tati_toggle_student_trail_lock",
+            "toggle_student_trail_lock",
+            "tati_unlock_student_trail",
+        ):
             return cls._toggle_student_trail_lock(user, action_obj)
-        if act in ("tati_get_next_trail_activity", "get_next_trail_activity", "next_trail_activity"):
+        if act in (
+            "tati_get_next_trail_activity",
+            "get_next_trail_activity",
+            "next_trail_activity",
+        ):
             from shared.trail_agent_service import TrailAgentService
 
             return TrailAgentService.get_next_trail_activity(
                 str(action_obj.get("username") or action_obj.get("student") or "")
             )
-        if act in ("tati_list_inactive_students", "list_inactive_students", "inactive_students"):
+        if act in (
+            "tati_list_inactive_students",
+            "list_inactive_students",
+            "inactive_students",
+        ):
             from shared.trail_agent_service import TrailAgentService
 
             return TrailAgentService.list_inactive_students(
-                days=int(action_obj.get("days") or action_obj.get("inactivity_days") or 5),
-                levels=_normalize_level_filters(action_obj.get("levels"), action_obj.get("level")) or None,
+                days=int(
+                    action_obj.get("days") or action_obj.get("inactivity_days") or 5
+                ),
+                levels=_normalize_level_filters(
+                    action_obj.get("levels"), action_obj.get("level")
+                )
+                or None,
             )
-        if act in ("tati_record_monthly_evaluation", "record_monthly_evaluation", "create_monthly_evaluation"):
+        if act in (
+            "tati_record_monthly_evaluation",
+            "record_monthly_evaluation",
+            "create_monthly_evaluation",
+        ):
             from shared.trail_agent_service import TrailAgentService
 
             return TrailAgentService.record_monthly_evaluation(
                 teacher_user=user,
-                username=str(action_obj.get("username") or action_obj.get("student") or ""),
+                username=str(
+                    action_obj.get("username") or action_obj.get("student") or ""
+                ),
                 month=action_obj.get("month"),
                 score=action_obj.get("score"),
                 summary=str(action_obj.get("summary") or ""),
-                strengths=action_obj.get("strengths") if isinstance(action_obj.get("strengths"), list) else None,
-                blockers=action_obj.get("blockers") if isinstance(action_obj.get("blockers"), list) else None,
-                friendly_feedback=str(action_obj.get("friendly_feedback") or action_obj.get("feedback") or ""),
-                recommend_level_review=bool(action_obj.get("recommend_level_review", False)),
+                strengths=(
+                    action_obj.get("strengths")
+                    if isinstance(action_obj.get("strengths"), list)
+                    else None
+                ),
+                blockers=(
+                    action_obj.get("blockers")
+                    if isinstance(action_obj.get("blockers"), list)
+                    else None
+                ),
+                friendly_feedback=str(
+                    action_obj.get("friendly_feedback")
+                    or action_obj.get("feedback")
+                    or ""
+                ),
+                recommend_level_review=bool(
+                    action_obj.get("recommend_level_review", False)
+                ),
                 recommended_target_level=action_obj.get("recommended_target_level"),
-                adjust_trail_steps=action_obj.get("adjust_trail_steps") if isinstance(action_obj.get("adjust_trail_steps"), list) else None,
+                adjust_trail_steps=(
+                    action_obj.get("adjust_trail_steps")
+                    if isinstance(action_obj.get("adjust_trail_steps"), list)
+                    else None
+                ),
             )
         if act in ("tati_list_monthly_evaluations", "list_monthly_evaluations"):
             from shared.trail_agent_service import TrailAgentService
@@ -300,13 +351,22 @@ class HermesExtendedToolExecutor:
                 username=action_obj.get("username") or action_obj.get("student"),
                 month=action_obj.get("month"),
             )
-        if act in ("tati_generate_monthly_teacher_report", "generate_monthly_teacher_report", "monthly_teacher_report"):
+        if act in (
+            "tati_generate_monthly_teacher_report",
+            "generate_monthly_teacher_report",
+            "monthly_teacher_report",
+        ):
             from shared.trail_agent_service import TrailAgentService
 
             return TrailAgentService.generate_monthly_teacher_report(
                 month=action_obj.get("month"),
-                levels=_normalize_level_filters(action_obj.get("levels"), action_obj.get("level")) or None,
-                inactivity_days=int(action_obj.get("inactivity_days") or action_obj.get("days") or 5),
+                levels=_normalize_level_filters(
+                    action_obj.get("levels"), action_obj.get("level")
+                )
+                or None,
+                inactivity_days=int(
+                    action_obj.get("inactivity_days") or action_obj.get("days") or 5
+                ),
             )
         if act in ("tati_list_feedbacks", "list_feedbacks"):
             return cls._list_feedbacks(action_obj)
@@ -334,37 +394,61 @@ class HermesExtendedToolExecutor:
                 default_channels = ["email", "in_app"]
             else:
                 default_channels = ["in_app"]
-            return cls._send_notification(user, action_obj, default_channels=default_channels, action_name=act)
+            return cls._send_notification(
+                user, action_obj, default_channels=default_channels, action_name=act
+            )
         if act in ("tati_list_prompts", "list_prompts"):
             return cls._list_prompts(action_obj)
         if act in ("tati_get_prompt", "get_prompt"):
             return cls._get_prompt(action_obj)
         if act in ("tati_update_prompt", "update_prompt"):
             return cls._update_prompt(user, action_obj)
-        if act in ("tati_update_student_notes", "update_student_notes", "tati_update_student_goals"):
+        if act in (
+            "tati_update_student_notes",
+            "update_student_notes",
+            "tati_update_student_goals",
+        ):
             return cls._update_student_notes(action_obj)
 
         # 6. MCP Servers, Custom Skills, Plugins & Instinct External Agent Delegation
         if act in ("tati_list_mcps", "list_mcps", "hermes_list_mcps"):
             return cls._list_mcps(user)
-        if act in ("tati_manage_mcp", "manage_mcp", "hermes_manage_mcp", "tati_add_mcp"):
+        if act in (
+            "tati_manage_mcp",
+            "manage_mcp",
+            "hermes_manage_mcp",
+            "tati_add_mcp",
+        ):
             return cls._manage_mcp(user, action_obj)
-        if act in ("tati_manage_skill", "manage_skill", "hermes_manage_skill", "tati_create_skill"):
+        if act in (
+            "tati_manage_skill",
+            "manage_skill",
+            "hermes_manage_skill",
+            "tati_create_skill",
+        ):
             return cls._manage_skill(user, action_obj)
-        if act in ("tati_manage_plugin", "manage_plugin", "hermes_manage_plugin", "tati_create_plugin", "tati_list_plugins"):
+        if act in (
+            "tati_manage_plugin",
+            "manage_plugin",
+            "hermes_manage_plugin",
+            "tati_create_plugin",
+            "tati_list_plugins",
+        ):
             if act == "tati_list_plugins":
                 action_obj = {**action_obj, "operation": "list"}
             return cls._manage_plugin(user, action_obj)
         if act in ("tati_run_plugin", "run_plugin", "call_plugin", "execute_plugin"):
             return cls._run_plugin(user, action_obj)
-        if act in ("instinct_delegate", "delegate_to_instinct", "ask_instinct", "call_instinct"):
+        if act in (
+            "instinct_delegate",
+            "delegate_to_instinct",
+            "ask_instinct",
+            "call_instinct",
+        ):
             return cls._delegate_to_instinct(user, action_obj)
 
         return None
 
-    # ------------------------------------------------------------------
-    # 1. ACTIVITIES & TOPICS BY LEVEL
-    # ------------------------------------------------------------------
 
     @classmethod
     def _collect_all_activities(
@@ -415,7 +499,9 @@ class HermesExtendedToolExecutor:
                 for g in GRAMMAR_CATALOG:
                     if not _matches_cefr(filter_levels, g.level):
                         continue
-                    if not _matches_topic_query(topic_query, g.topic, g.title, g.rule_summary):
+                    if not _matches_topic_query(
+                        topic_query, g.topic, g.title, g.rule_summary
+                    ):
                         continue
                     if not _status_ok(True):
                         continue
@@ -438,7 +524,9 @@ class HermesExtendedToolExecutor:
             try:
                 target_lvls = filter_levels if filter_levels else ["ALL"]
                 for req_lvl in target_lvls:
-                    te_res = ExternalContentService.get_test_english_content(req_lvl, te_cat)
+                    te_res = ExternalContentService.get_test_english_content(
+                        req_lvl, te_cat
+                    )
                     for it in te_res.get("items") or []:
                         lvl = str(it.get("level") or req_lvl or "A1").upper()
                         title = str(it.get("title") or it.get("slug") or "").strip()
@@ -447,7 +535,13 @@ class HermesExtendedToolExecutor:
                             continue
                         if not _matches_cefr(filter_levels, lvl):
                             continue
-                        if not _matches_topic_query(topic_query, title, slug, it.get("topic"), it.get("description")):
+                        if not _matches_topic_query(
+                            topic_query,
+                            title,
+                            slug,
+                            it.get("topic"),
+                            it.get("description"),
+                        ):
                             continue
                         if not _status_ok(True):
                             continue
@@ -467,7 +561,9 @@ class HermesExtendedToolExecutor:
                             dedupe_key=f"{te_cat}:{lvl}:{title.lower()}",
                         )
             except Exception as exc:
-                logger.debug(f"[HermesTools] ExternalContentService {te_cat} skipped: {exc}")
+                logger.debug(
+                    f"[HermesTools] ExternalContentService {te_cat} skipped: {exc}"
+                )
 
             try:
                 sq = ScrapedActivityContent.objects.filter(category__iexact=te_cat)
@@ -507,7 +603,9 @@ class HermesExtendedToolExecutor:
                 req_lvls = filter_levels if filter_levels else ["ALL"]
                 for req_lvl in req_lvls:
                     for lw_cat in ("grammar", "vocabulary", "reading", "listening"):
-                        lw_res = ExternalContentService.get_liveworksheets_content(req_lvl, lw_cat)
+                        lw_res = ExternalContentService.get_liveworksheets_content(
+                            req_lvl, lw_cat
+                        )
                         for it in (lw_res.get("items") or [])[:80]:
                             lvl = str(it.get("level") or req_lvl or "A1").upper()
                             title = str(it.get("title") or it.get("slug") or "").strip()
@@ -515,7 +613,9 @@ class HermesExtendedToolExecutor:
                                 continue
                             if not _matches_cefr(filter_levels, lvl):
                                 continue
-                            if not _matches_topic_query(topic_query, title, lw_cat, it.get("topic")):
+                            if not _matches_topic_query(
+                                topic_query, title, lw_cat, it.get("topic")
+                            ):
                                 continue
                             if not _status_ok(True):
                                 continue
@@ -585,7 +685,9 @@ class HermesExtendedToolExecutor:
                         continue
                     grouped_fc[(lvl, topic_txt, pub)] += 1
                 for (lvl, topic_txt, pub), cnt in grouped_fc.items():
-                    slug = re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", topic_txt.lower())).strip("_")
+                    slug = re.sub(
+                        r"_+", "_", re.sub(r"[^a-zA-Z0-9]", "_", topic_txt.lower())
+                    ).strip("_")
                     _push(
                         {
                             "id": f"cefr_fc_{lvl}_{slug}{'_pub' if pub else '_draft'}",
@@ -612,7 +714,9 @@ class HermesExtendedToolExecutor:
                         continue
                     if not _status_ok(bool(s.is_active)):
                         continue
-                    if not _matches_topic_query(topic_query, s.name, s.name_en, s.description, s.description_en):
+                    if not _matches_topic_query(
+                        topic_query, s.name, s.name_en, s.description, s.description_en
+                    ):
                         continue
                     lvls = _primary_cefr_bucket(s.difficulty, s.levels)
                     _push(
@@ -641,7 +745,9 @@ class HermesExtendedToolExecutor:
                 for cs in cs_qs[:120]:
                     if not _status_ok(bool(cs.is_published)):
                         continue
-                    if not _matches_topic_query(topic_query, cs.topic, cs.scenario, cs.goal):
+                    if not _matches_topic_query(
+                        topic_query, cs.topic, cs.scenario, cs.goal
+                    ):
                         continue
                     lvl = (cs.level or "A1").upper()
                     _push(
@@ -727,7 +833,9 @@ class HermesExtendedToolExecutor:
                         continue
                     if not _status_ok(True):
                         continue
-                    if not _matches_topic_query(topic_query, p.title, p.description, p.category, p.theme_tags):
+                    if not _matches_topic_query(
+                        topic_query, p.title, p.description, p.category, p.theme_tags
+                    ):
                         continue
                     lvls = _primary_cefr_bucket(p.level)
                     _push(
@@ -751,7 +859,9 @@ class HermesExtendedToolExecutor:
         # H. Musics
         if "musics" in cats:
             try:
-                for idx, mu in enumerate(ExternalContentService.get_musics_content()[:100]):
+                for idx, mu in enumerate(
+                    ExternalContentService.get_musics_content()[:100]
+                ):
                     if not isinstance(mu, dict):
                         continue
                     lvl = str(mu.get("level") or "ALL").upper()
@@ -763,7 +873,9 @@ class HermesExtendedToolExecutor:
                         continue
                     if not _status_ok(True):
                         continue
-                    if not _matches_topic_query(topic_query, title, artist, mu.get("genre")):
+                    if not _matches_topic_query(
+                        topic_query, title, artist, mu.get("genre")
+                    ):
                         continue
                     _push(
                         {
@@ -821,13 +933,19 @@ class HermesExtendedToolExecutor:
                 from apps.dashboard.models import RagMaterial
 
                 for rm in RagMaterial.objects.all().order_by("-created_at")[:100]:
-                    meta = rm.metadata_info if isinstance(rm.metadata_info, dict) else {}
-                    lvl = str(meta.get("cefr_level") or meta.get("level") or "ALL").upper()
+                    meta = (
+                        rm.metadata_info if isinstance(rm.metadata_info, dict) else {}
+                    )
+                    lvl = str(
+                        meta.get("cefr_level") or meta.get("level") or "ALL"
+                    ).upper()
                     if not _matches_cefr(filter_levels, lvl):
                         continue
                     if not _status_ok(bool(rm.is_active)):
                         continue
-                    if not _matches_topic_query(topic_query, rm.title, meta.get("notes"), rm.source):
+                    if not _matches_topic_query(
+                        topic_query, rm.title, meta.get("notes"), rm.source
+                    ):
                         continue
                     _push(
                         {
@@ -851,9 +969,15 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _list_activities(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        filter_levels = _normalize_level_filters(payload.get("levels"), payload.get("level"))
-        categories = _normalize_category_filters(payload.get("categories"), payload.get("category"))
-        topic_query = str(payload.get("topic") or payload.get("search") or payload.get("query") or "").strip()
+        filter_levels = _normalize_level_filters(
+            payload.get("levels"), payload.get("level")
+        )
+        categories = _normalize_category_filters(
+            payload.get("categories"), payload.get("category")
+        )
+        topic_query = str(
+            payload.get("topic") or payload.get("search") or payload.get("query") or ""
+        ).strip()
         status_filter = str(payload.get("status") or "all").strip().lower()
         if status_filter not in ("all", "published", "draft"):
             status_filter = "all"
@@ -892,9 +1016,15 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _list_topics_by_level(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        filter_levels = _normalize_level_filters(payload.get("levels"), payload.get("level"))
-        categories = _normalize_category_filters(payload.get("categories"), payload.get("category"))
-        topic_query = str(payload.get("topic") or payload.get("search") or payload.get("query") or "").strip()
+        filter_levels = _normalize_level_filters(
+            payload.get("levels"), payload.get("level")
+        )
+        categories = _normalize_category_filters(
+            payload.get("categories"), payload.get("category")
+        )
+        topic_query = str(
+            payload.get("topic") or payload.get("search") or payload.get("query") or ""
+        ).strip()
         status_filter = str(payload.get("status") or "all").strip().lower()
         if status_filter not in ("all", "published", "draft"):
             status_filter = "all"
@@ -908,7 +1038,9 @@ class HermesExtendedToolExecutor:
         )
 
         by_level: Dict[str, Dict[str, Any]] = {}
-        buckets = list(filter_levels) if filter_levels else list(VALID_CEFR_ORDER) + ["ALL"]
+        buckets = (
+            list(filter_levels) if filter_levels else list(VALID_CEFR_ORDER) + ["ALL"]
+        )
         for lvl in buckets:
             by_level[lvl] = {"count": 0, "by_category": defaultdict(int), "topics": []}
 
@@ -959,9 +1091,6 @@ class HermesExtendedToolExecutor:
             "by_level": clean_by_level,
         }
 
-    # ------------------------------------------------------------------
-    # 2. STUDENT 360 PERFORMANCE & PLATFORM OVERVIEW
-    # ------------------------------------------------------------------
 
     @classmethod
     def _analyze_student_performance(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1007,8 +1136,9 @@ class HermesExtendedToolExecutor:
 
         # 2. Submissions by activity_type
         subs = list(
-            ActivitySubmission.objects.filter(username__iexact=uname)
-            .order_by("-created_at")[:150]
+            ActivitySubmission.objects.filter(username__iexact=uname).order_by(
+                "-created_at"
+            )[:150]
         )
         by_type: Dict[str, Dict[str, Any]] = {}
         for sub in subs:
@@ -1027,7 +1157,9 @@ class HermesExtendedToolExecutor:
                         "title": str(meta.get("title") or meta.get("slug") or atype),
                         "score": sub.score,
                         "status": sub.status,
-                        "date": sub.created_at.isoformat()[:10] if sub.created_at else "",
+                        "date": (
+                            sub.created_at.isoformat()[:10] if sub.created_at else ""
+                        ),
                     }
                 )
 
@@ -1050,9 +1182,13 @@ class HermesExtendedToolExecutor:
         strongest_areas = [a for _, a in scored_areas[-3:][::-1]]
 
         # 3. Real UserError breakdown
-        errors_qs = UserError.objects.filter(username__iexact=uname).order_by("-created_at")
+        errors_qs = UserError.objects.filter(username__iexact=uname).order_by(
+            "-created_at"
+        )
         errors_by_cat = list(
-            errors_qs.values("category").annotate(count=Count("id")).order_by("-count")[:10]
+            errors_qs.values("category")
+            .annotate(count=Count("id"))
+            .order_by("-count")[:10]
         )
         recent_errors = [
             {
@@ -1065,7 +1201,9 @@ class HermesExtendedToolExecutor:
         ]
 
         # 4. Pronunciation stats
-        pron_qs = PronunciationHistory.objects.filter(username__iexact=uname).defer("user_audio_b64")
+        pron_qs = PronunciationHistory.objects.filter(username__iexact=uname).defer(
+            "user_audio_b64"
+        )
         pron_total = pron_qs.count()
         pron_agg = pron_qs.aggregate(
             avg_score=Avg("score"),
@@ -1103,9 +1241,13 @@ class HermesExtendedToolExecutor:
                 "status": ex.status,
                 "score": ex.score,
                 "passed": bool(ex.passed),
-                "completed_at": ex.completed_at.isoformat()[:10] if ex.completed_at else None,
+                "completed_at": (
+                    ex.completed_at.isoformat()[:10] if ex.completed_at else None
+                ),
             }
-            for ex in TrimestralExam.objects.filter(username__iexact=uname).order_by("-created_at")[:5]
+            for ex in TrimestralExam.objects.filter(username__iexact=uname).order_by(
+                "-created_at"
+            )[:5]
         ]
 
         # 7. Learning Trail progress
@@ -1113,21 +1255,28 @@ class HermesExtendedToolExecutor:
         try:
             trail = LearningTrailService.get_student_trail(student)
             phases = trail.get("phases") or []
-            total_steps = sum(len(p.get("steps") or []) for p in phases if isinstance(p, dict))
+            total_steps = sum(
+                len(p.get("steps") or []) for p in phases if isinstance(p, dict)
+            )
             done_steps = sum(
                 1
                 for p in phases
                 if isinstance(p, dict)
                 for st in (p.get("steps") or [])
-                if isinstance(st, dict) and (st.get("is_completed") or st.get("status") == "completed")
+                if isinstance(st, dict)
+                and (st.get("is_completed") or st.get("status") == "completed")
             )
             trail_summary = {
                 "title": trail.get("title", ""),
-                "is_unlocked_for_student": bool(trail.get("is_unlocked_for_student", False)),
+                "is_unlocked_for_student": bool(
+                    trail.get("is_unlocked_for_student", False)
+                ),
                 "phase_count": len(phases),
                 "completed_steps": done_steps,
                 "total_steps": total_steps,
-                "completion_pct": round((done_steps / total_steps) * 100, 1) if total_steps else 0.0,
+                "completion_pct": (
+                    round((done_steps / total_steps) * 100, 1) if total_steps else 0.0
+                ),
             }
         except Exception:
             pass
@@ -1140,11 +1289,18 @@ class HermesExtendedToolExecutor:
                 "comment": fb.comment[:160],
                 "status": fb.status,
             }
-            for fb in StudentFeedback.objects.filter(student_username__iexact=uname).order_by("-created_at")[:5]
+            for fb in StudentFeedback.objects.filter(
+                student_username__iexact=uname
+            ).order_by("-created_at")[:5]
         ]
         dossier = ""
         try:
-            dossier = StudentMemoryService.build_student_memory_dossier(student, max_chars=3000) or ""
+            dossier = (
+                StudentMemoryService.build_student_memory_dossier(
+                    student, max_chars=3000
+                )
+                or ""
+            )
         except Exception:
             pass
 
@@ -1176,9 +1332,19 @@ class HermesExtendedToolExecutor:
             "recent_errors": recent_errors,
             "pronunciation": {
                 "total_practices": pron_total,
-                "avg_score": round(float(pron_agg["avg_score"] or 0), 1) if pron_total else None,
-                "avg_accuracy": round(float(pron_agg["avg_accuracy"] or 0), 1) if pron_total else None,
-                "avg_fluency": round(float(pron_agg["avg_fluency"] or 0), 1) if pron_total else None,
+                "avg_score": (
+                    round(float(pron_agg["avg_score"] or 0), 1) if pron_total else None
+                ),
+                "avg_accuracy": (
+                    round(float(pron_agg["avg_accuracy"] or 0), 1)
+                    if pron_total
+                    else None
+                ),
+                "avg_fluency": (
+                    round(float(pron_agg["avg_fluency"] or 0), 1)
+                    if pron_total
+                    else None
+                ),
                 "lowest_scoring": weak_pronunciations,
             },
             "vocabulary": {
@@ -1219,7 +1385,9 @@ class HermesExtendedToolExecutor:
             pass
 
         students = list(
-            User.objects.filter(role="student").only("username", "name", "level", "streak_data", "xp_data")[:200]
+            User.objects.filter(role="student").only(
+                "username", "name", "level", "streak_data", "xp_data"
+            )[:200]
         )
         top_students = sorted(students, key=lambda u: u.total_xp, reverse=True)[:8]
         inactive_students = [u for u in students if u.streak_count == 0][:15]
@@ -1237,33 +1405,55 @@ class HermesExtendedToolExecutor:
             "reports_overview": overview,
             "difficulties": difficulties,
             "content_counts": {
-                "flashcard_decks_published": _safe_count(Module.objects.filter(is_published=True)),
-                "flashcard_decks_draft": _safe_count(Module.objects.filter(is_published=False)),
-                "simulations_active": _safe_count(SimulationScenario.objects.filter(is_active=True))
+                "flashcard_decks_published": _safe_count(
+                    Module.objects.filter(is_published=True)
+                ),
+                "flashcard_decks_draft": _safe_count(
+                    Module.objects.filter(is_published=False)
+                ),
+                "simulations_active": _safe_count(
+                    SimulationScenario.objects.filter(is_active=True)
+                )
                 + _safe_count(CEFRSimulation.objects.filter(is_published=True)),
-                "simulations_draft": _safe_count(SimulationScenario.objects.filter(is_active=False))
+                "simulations_draft": _safe_count(
+                    SimulationScenario.objects.filter(is_active=False)
+                )
                 + _safe_count(CEFRSimulation.objects.filter(is_published=False)),
                 "games_total": _safe_count(Game.objects.all()),
                 "news_total": _safe_count(NewsItem.objects.all()),
-                "pending_feedbacks": _safe_count(StudentFeedback.objects.filter(status="pending")),
-                "open_bug_reports": _safe_count(DeveloperBugReport.objects.filter(status__in=["open", "in_progress"])),
+                "pending_feedbacks": _safe_count(
+                    StudentFeedback.objects.filter(status="pending")
+                ),
+                "open_bug_reports": _safe_count(
+                    DeveloperBugReport.objects.filter(
+                        status__in=["open", "in_progress"]
+                    )
+                ),
                 "exams_total": _safe_count(TrimestralExam.objects.all()),
             },
             "top_students": [
-                {"username": u.username, "name": u.name or u.username, "level": u.level or "A1", "xp": u.total_xp, "streak": u.streak_count}
+                {
+                    "username": u.username,
+                    "name": u.name or u.username,
+                    "level": u.level or "A1",
+                    "xp": u.total_xp,
+                    "streak": u.streak_count,
+                }
                 for u in top_students
             ],
             "inactive_students_zero_streak": [
-                {"username": u.username, "name": u.name or u.username, "level": u.level or "A1", "xp": u.total_xp}
+                {
+                    "username": u.username,
+                    "name": u.name or u.username,
+                    "level": u.level or "A1",
+                    "xp": u.total_xp,
+                }
                 for u in inactive_students
             ],
             "dashboard_url": "/dashboard?tab=overview",
             "dashboard_label": "Open Overview",
         }
 
-    # ------------------------------------------------------------------
-    # 3. FULL CONTENT CRUD / PUBLISH / PODCAST
-    # ------------------------------------------------------------------
 
     @classmethod
     def _update_simulation(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1273,22 +1463,51 @@ class HermesExtendedToolExecutor:
         sim_id = str(payload.get("id") or payload.get("simulation_id") or "").strip()
         title = str(payload.get("title") or payload.get("name") or "").strip()
         if not sim_id and title:
-            hit = SimulationScenario.objects.filter(name__iexact=title).first() or SimulationScenario.objects.filter(name__icontains=title).first()
+            hit = (
+                SimulationScenario.objects.filter(name__iexact=title).first()
+                or SimulationScenario.objects.filter(name__icontains=title).first()
+            )
             if hit:
                 sim_id = str(hit.id)
             else:
-                cs = CEFRSimulation.objects.filter(topic__iexact=title).first() or CEFRSimulation.objects.filter(topic__icontains=title).first()
+                cs = (
+                    CEFRSimulation.objects.filter(topic__iexact=title).first()
+                    or CEFRSimulation.objects.filter(topic__icontains=title).first()
+                )
                 if cs:
                     sim_id = f"cefr_sim_{cs.id}"
         if not sim_id:
-            return {"ok": False, "action": "tati_update_simulation", "error": "Simulation not found. Provide 'id' or 'title'."}
+            return {
+                "ok": False,
+                "action": "tati_update_simulation",
+                "error": "Simulation not found. Provide 'id' or 'title'.",
+            }
 
         update_data: Dict[str, Any] = {}
-        for k in ("name", "description", "difficulty", "levels", "system_prompt", "initial_message", "emoji", "is_published", "is_active", "scenario", "goal", "topic", "level", "target_students"):
+        for k in (
+            "name",
+            "description",
+            "difficulty",
+            "levels",
+            "system_prompt",
+            "initial_message",
+            "emoji",
+            "is_published",
+            "is_active",
+            "scenario",
+            "goal",
+            "topic",
+            "level",
+            "target_students",
+        ):
             if k in payload and payload[k] is not None:
                 update_data[k] = payload[k]
-        if "target_students" not in update_data and (payload.get("student") or payload.get("username")):
-            update_data["target_students"] = [str(payload.get("student") or payload.get("username"))]
+        if "target_students" not in update_data and (
+            payload.get("student") or payload.get("username")
+        ):
+            update_data["target_students"] = [
+                str(payload.get("student") or payload.get("username"))
+            ]
         if "new_title" in payload and payload["new_title"]:
             update_data["name"] = payload["new_title"]
             update_data["topic"] = payload["new_title"]
@@ -1320,7 +1539,11 @@ class HermesExtendedToolExecutor:
                 if cs:
                     sim_id = f"cefr_sim_{cs.id}"
         if not sim_id:
-            return {"ok": False, "action": "tati_delete_simulation", "error": "Provide exact 'id' or 'title' of the simulation to delete."}
+            return {
+                "ok": False,
+                "action": "tati_delete_simulation",
+                "error": "Provide exact 'id' or 'title' of the simulation to delete.",
+            }
         DashboardService.delete_simulation(sim_id)
         return {
             "ok": True,
@@ -1340,12 +1563,23 @@ class HermesExtendedToolExecutor:
         gid = str(payload.get("id") or payload.get("game_id") or "").strip()
         title = str(payload.get("title") or "").strip()
         if not gid and title:
-            hit = Game.objects.filter(title__iexact=title).first() or Game.objects.filter(title__icontains=title).first()
+            hit = (
+                Game.objects.filter(title__iexact=title).first()
+                or Game.objects.filter(title__icontains=title).first()
+            )
             if hit:
                 gid = str(hit.id)
         if not gid:
-            return {"ok": False, "action": "tati_update_game", "error": "Game not found. Provide 'id' or 'title'."}
-        update_data = {k: payload[k] for k in ("title", "description", "wordwall_url", "levels", "is_published") if k in payload and payload[k] is not None}
+            return {
+                "ok": False,
+                "action": "tati_update_game",
+                "error": "Game not found. Provide 'id' or 'title'.",
+            }
+        update_data = {
+            k: payload[k]
+            for k in ("title", "description", "wordwall_url", "levels", "is_published")
+            if k in payload and payload[k] is not None
+        }
         if payload.get("new_title"):
             update_data["title"] = payload["new_title"]
         res = DashboardService.update_game(gid, update_data)
@@ -1371,9 +1605,19 @@ class HermesExtendedToolExecutor:
             if hit:
                 gid = str(hit.id)
         if not gid:
-            return {"ok": False, "action": "tati_delete_game", "error": "Game not found."}
+            return {
+                "ok": False,
+                "action": "tati_delete_game",
+                "error": "Game not found.",
+            }
         DashboardService.delete_game(gid)
-        return {"ok": True, "action": "tati_delete_game", "id": gid, "title": title or gid, "status_label": "Deleted"}
+        return {
+            "ok": True,
+            "action": "tati_delete_game",
+            "id": gid,
+            "title": title or gid,
+            "status_label": "Deleted",
+        }
 
     @classmethod
     def _update_news(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1383,12 +1627,23 @@ class HermesExtendedToolExecutor:
         nid = str(payload.get("id") or payload.get("news_id") or "").strip()
         title = str(payload.get("title") or "").strip()
         if not nid and title:
-            hit = NewsItem.objects.filter(title__iexact=title).first() or NewsItem.objects.filter(title__icontains=title).first()
+            hit = (
+                NewsItem.objects.filter(title__iexact=title).first()
+                or NewsItem.objects.filter(title__icontains=title).first()
+            )
             if hit:
                 nid = str(hit.id)
         if not nid:
-            return {"ok": False, "action": "tati_update_news", "error": "News item not found."}
-        update_data = {k: payload[k] for k in ("title", "url", "description", "levels", "is_published") if k in payload and payload[k] is not None}
+            return {
+                "ok": False,
+                "action": "tati_update_news",
+                "error": "News item not found.",
+            }
+        update_data = {
+            k: payload[k]
+            for k in ("title", "url", "description", "levels", "is_published")
+            if k in payload and payload[k] is not None
+        }
         if payload.get("new_title"):
             update_data["title"] = payload["new_title"]
         res = DashboardService.update_news(nid, update_data)
@@ -1414,18 +1669,34 @@ class HermesExtendedToolExecutor:
             if hit:
                 nid = str(hit.id)
         if not nid:
-            return {"ok": False, "action": "tati_delete_news", "error": "News item not found."}
+            return {
+                "ok": False,
+                "action": "tati_delete_news",
+                "error": "News item not found.",
+            }
         DashboardService.delete_news(nid)
-        return {"ok": True, "action": "tati_delete_news", "id": nid, "title": title or nid, "status_label": "Deleted"}
+        return {
+            "ok": True,
+            "action": "tati_delete_news",
+            "id": nid,
+            "title": title or nid,
+            "status_label": "Deleted",
+        }
 
     @classmethod
     def _delete_flashcard_deck(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
         from apps.dashboard.services import DashboardService
         from shared.hermes_tati_tools import HermesTatiToolExecutor
 
-        kind, _, deck_id, meta = HermesTatiToolExecutor._find_module_or_cefr_deck(payload)
+        kind, _, deck_id, meta = HermesTatiToolExecutor._find_module_or_cefr_deck(
+            payload
+        )
         if not kind:
-            return {"ok": False, "action": "tati_delete_flashcard_deck", "error": "Flashcard deck not found."}
+            return {
+                "ok": False,
+                "action": "tati_delete_flashcard_deck",
+                "error": "Flashcard deck not found.",
+            }
         DashboardService.delete_flashcard_deck(deck_id)
         return {
             "ok": True,
@@ -1439,17 +1710,25 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _publish_material(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        mtype = str(payload.get("type") or payload.get("material_type") or "").strip().lower()
+        mtype = (
+            str(payload.get("type") or payload.get("material_type") or "")
+            .strip()
+            .lower()
+        )
         is_pub = bool(payload.get("is_published", True))
         if mtype in ("flashcard", "flashcards", "flashcard_deck", "deck", "module"):
             from shared.hermes_tati_tools import HermesTatiToolExecutor
 
-            res = HermesTatiToolExecutor._update_flashcard_deck({**payload, "is_published": is_pub, "regenerate_images": False})
+            res = HermesTatiToolExecutor._update_flashcard_deck(
+                {**payload, "is_published": is_pub, "regenerate_images": False}
+            )
             res["action"] = "tati_publish_material"
             res["status_label"] = "Published" if is_pub else "Moved to Draft"
             return res
         if mtype in ("simulation", "simulations"):
-            res = cls._update_simulation({**payload, "is_published": is_pub, "is_active": is_pub})
+            res = cls._update_simulation(
+                {**payload, "is_published": is_pub, "is_active": is_pub}
+            )
             res["action"] = "tati_publish_material"
             res["status_label"] = "Published" if is_pub else "Moved to Draft"
             return res
@@ -1474,13 +1753,24 @@ class HermesExtendedToolExecutor:
         from apps.activities.models import Podcast
 
         title = str(payload.get("title") or "").strip()[:240]
-        url = str(payload.get("url") or payload.get("external_url") or payload.get("embed_url") or "").strip()
+        url = str(
+            payload.get("url")
+            or payload.get("external_url")
+            or payload.get("embed_url")
+            or ""
+        ).strip()
         if not title or not url:
-            return {"ok": False, "action": "tati_create_podcast", "error": "Both 'title' and 'url' are required."}
+            return {
+                "ok": False,
+                "action": "tati_create_podcast",
+                "error": "Both 'title' and 'url' are required.",
+            }
         level = str(payload.get("level") or "B1").strip().upper()
         pod_id = f"pod_{uuid.uuid4().hex[:10]}"
         embed_url = str(payload.get("embed_url") or url).strip()
-        yt_m = re.search(r"(?:youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})", url)
+        yt_m = re.search(
+            r"(?:youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})", url
+        )
         if yt_m and "embed" not in embed_url:
             embed_url = f"https://www.youtube.com/embed/{yt_m.group(1)}"
 
@@ -1493,10 +1783,16 @@ class HermesExtendedToolExecutor:
             external_url=url,
             duration=str(payload.get("duration") or "").strip()[:40],
             category=str(payload.get("category") or "Listening").strip()[:90],
-            source_name="YouTube" if yt_m else str(payload.get("source_name") or "Podcast")[:90],
+            source_name=(
+                "YouTube" if yt_m else str(payload.get("source_name") or "Podcast")[:90]
+            ),
             source_type="youtube" if yt_m else "podcast",
             media_type="video" if yt_m else "audio",
-            theme_tags=payload.get("theme_tags") if isinstance(payload.get("theme_tags"), list) else [],
+            theme_tags=(
+                payload.get("theme_tags")
+                if isinstance(payload.get("theme_tags"), list)
+                else []
+            ),
         )
         return {
             "ok": True,
@@ -1509,9 +1805,6 @@ class HermesExtendedToolExecutor:
             "dashboard_label": "Open in Podcasts",
         }
 
-    # ------------------------------------------------------------------
-    # 4. RAG KNOWLEDGE BASE
-    # ------------------------------------------------------------------
 
     @classmethod
     def _search_rag(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1530,7 +1823,9 @@ class HermesExtendedToolExecutor:
                     "results": qres.get("results") or qres.get("matches") or qres,
                 }
             except Exception as exc:
-                logger.debug(f"[HermesTools] RAG vector query fallback to listing: {exc}")
+                logger.debug(
+                    f"[HermesTools] RAG vector query fallback to listing: {exc}"
+                )
 
         listed = RagMaterialsService.list_materials(search=query or None, limit=30)
         return {
@@ -1552,19 +1847,35 @@ class HermesExtendedToolExecutor:
         }
 
     @classmethod
-    def _create_rag_material(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _create_rag_material(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from apps.dashboard.rag import RagMaterialsService
 
         title = str(payload.get("title") or "").strip()
-        content = str(payload.get("content") or payload.get("text_content") or payload.get("markdown") or "").strip()
+        content = str(
+            payload.get("content")
+            or payload.get("text_content")
+            or payload.get("markdown")
+            or ""
+        ).strip()
         if not title or not content:
-            return {"ok": False, "action": "tati_create_rag_material", "error": "Both 'title' and 'content' are required."}
+            return {
+                "ok": False,
+                "action": "tati_create_rag_material",
+                "error": "Both 'title' and 'content' are required.",
+            }
         try:
             created = RagMaterialsService.create_material(
                 title=title,
                 text_content=content,
-                cefr_level=str(payload.get("level") or payload.get("cefr_level") or "").strip().upper() or None,
-                notes=str(payload.get("notes") or "Created via Hermes Agent").strip()[:300],
+                cefr_level=str(payload.get("level") or payload.get("cefr_level") or "")
+                .strip()
+                .upper()
+                or None,
+                notes=str(payload.get("notes") or "Created via Hermes Agent").strip()[
+                    :300
+                ],
                 created_by=getattr(staff_user, "username", "hermes"),
             )
             return {
@@ -1578,19 +1889,26 @@ class HermesExtendedToolExecutor:
                 "dashboard_label": "Open in RAG Materials",
             }
         except Exception as exc:
-            return {"ok": False, "action": "tati_create_rag_material", "error": str(exc)}
+            return {
+                "ok": False,
+                "action": "tati_create_rag_material",
+                "error": str(exc),
+            }
 
-    # ------------------------------------------------------------------
-    # 5. TRAILS, FEEDBACKS, BUGS, EXAMS, NOTIFICATIONS, PROMPTS, STUDENT NOTES
-    # ------------------------------------------------------------------
 
     @classmethod
     def _get_student_trail(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
         from apps.users.services.learning_trails import LearningTrailService
 
-        student = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
+        student = _resolve_student(
+            str(payload.get("username") or payload.get("student") or "")
+        )
         if not student:
-            return {"ok": False, "action": "tati_get_student_trail", "error": "Student not found."}
+            return {
+                "ok": False,
+                "action": "tati_get_student_trail",
+                "error": "Student not found.",
+            }
         trail = LearningTrailService.get_student_trail(student)
         return {
             "ok": True,
@@ -1602,13 +1920,23 @@ class HermesExtendedToolExecutor:
         }
 
     @classmethod
-    def _toggle_student_trail_lock(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _toggle_student_trail_lock(
+        cls, staff_user, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
         from apps.users.services.learning_trails import LearningTrailService
 
-        student = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
+        student = _resolve_student(
+            str(payload.get("username") or payload.get("student") or "")
+        )
         if not student:
-            return {"ok": False, "action": "tati_toggle_student_trail_lock", "error": "Student not found."}
-        unlocked = bool(payload.get("is_unlocked_for_student", payload.get("unlocked", True)))
+            return {
+                "ok": False,
+                "action": "tati_toggle_student_trail_lock",
+                "error": "Student not found.",
+            }
+        unlocked = bool(
+            payload.get("is_unlocked_for_student", payload.get("unlocked", True))
+        )
         trail = LearningTrailService.get_student_trail(student)
         trail["is_unlocked_for_student"] = unlocked
         LearningTrailService.save_student_trail(
@@ -1654,8 +1982,14 @@ class HermesExtendedToolExecutor:
         reply = str(payload.get("teacher_reply") or payload.get("reply") or "").strip()
         status = str(payload.get("status") or "resolved").strip().lower()
         if not fb_id or not reply:
-            return {"ok": False, "action": "tati_reply_feedback", "error": "Both 'feedback_id' and 'reply' are required."}
-        res = StudentFeedbackService.update_feedback(fb_id, {"teacher_reply": reply, "status": status})
+            return {
+                "ok": False,
+                "action": "tati_reply_feedback",
+                "error": "Both 'feedback_id' and 'reply' are required.",
+            }
+        res = StudentFeedbackService.update_feedback(
+            fb_id, {"teacher_reply": reply, "status": status}
+        )
         return {
             "ok": True,
             "action": "tati_reply_feedback",
@@ -1701,10 +2035,18 @@ class HermesExtendedToolExecutor:
         bid = str(payload.get("bug_id") or payload.get("id") or "").strip()
         new_status = str(payload.get("status") or "resolved").strip().lower()
         if new_status not in ("open", "in_progress", "resolved"):
-            return {"ok": False, "action": "tati_update_bug_report", "error": "Invalid status (open|in_progress|resolved)."}
+            return {
+                "ok": False,
+                "action": "tati_update_bug_report",
+                "error": "Invalid status (open|in_progress|resolved).",
+            }
         bug = DeveloperBugReport.objects.filter(id=bid).first()
         if not bug:
-            return {"ok": False, "action": "tati_update_bug_report", "error": "Bug report not found."}
+            return {
+                "ok": False,
+                "action": "tati_update_bug_report",
+                "error": "Bug report not found.",
+            }
         bug.status = new_status
         bug.save(update_fields=["status"])
         return {
@@ -1735,7 +2077,9 @@ class HermesExtendedToolExecutor:
                 "score": ex.score,
                 "passed": bool(ex.passed),
                 "total_questions": ex.total_questions,
-                "completed_at": ex.completed_at.isoformat()[:16] if ex.completed_at else None,
+                "completed_at": (
+                    ex.completed_at.isoformat()[:16] if ex.completed_at else None
+                ),
             }
             for ex in qs[:30]
         ]
@@ -1757,16 +2101,29 @@ class HermesExtendedToolExecutor:
         action_name: str = "tati_send_notification",
     ) -> Dict[str, Any]:
         import html as _html
-        from apps.notifications.services import BrevoEmailService, NotificationDispatcher
-        from apps.notifications.services.eligibility import is_notifications_globally_disabled
-        from apps.notifications.services.email_templates import build_standard_email_html
+        from apps.notifications.services import (
+            BrevoEmailService,
+            NotificationDispatcher,
+        )
+        from apps.notifications.services.eligibility import (
+            is_notifications_globally_disabled,
+        )
+        from apps.notifications.services.email_templates import (
+            build_standard_email_html,
+        )
         from shared.integrations_service import StaffIntegrationsService
 
         title = str(payload.get("subject") or payload.get("title") or "").strip()[:160]
-        raw_body = str(payload.get("body") or payload.get("message") or "").strip()[:4000]
+        raw_body = str(payload.get("body") or payload.get("message") or "").strip()[
+            :4000
+        ]
         category = str(payload.get("category") or "general").strip()[:50]
-        url = str(payload.get("action_url") or payload.get("url") or "/activities").strip()[:300]
-        action_label = str(payload.get("action_label") or "Acessar Taty's English Class").strip()[:80]
+        url = str(
+            payload.get("action_url") or payload.get("url") or "/activities"
+        ).strip()[:300]
+        action_label = str(
+            payload.get("action_label") or "Acessar Taty's English Class"
+        ).strip()[:80]
         send_push = bool(payload.get("send_push", True))
         respect_opt_out = bool(payload.get("respect_opt_out", True))
 
@@ -1788,14 +2145,28 @@ class HermesExtendedToolExecutor:
                 for tok in re.split(r"[,;+|/\s]+", low):
                     if tok in ("email", "e-mail", "mail"):
                         parsed_channels.add("email")
-                    elif tok in ("in_app", "app", "system", "sistema", "notification", "push"):
+                    elif tok in (
+                        "in_app",
+                        "app",
+                        "system",
+                        "sistema",
+                        "notification",
+                        "push",
+                    ):
                         parsed_channels.add("in_app")
         elif isinstance(raw_channels, (list, tuple, set)):
             for item in raw_channels:
                 tok = str(item or "").strip().lower()
                 if tok in ("email", "e-mail", "mail"):
                     parsed_channels.add("email")
-                elif tok in ("in_app", "app", "system", "sistema", "notification", "push"):
+                elif tok in (
+                    "in_app",
+                    "app",
+                    "system",
+                    "sistema",
+                    "notification",
+                    "push",
+                ):
                     parsed_channels.add("in_app")
 
         if not parsed_channels:
@@ -1835,10 +2206,19 @@ class HermesExtendedToolExecutor:
         User = get_user_model()
         target_users: List[Any] = []
         if payload.get("username") or payload.get("student") or payload.get("email"):
-            ident = str(payload.get("username") or payload.get("student") or payload.get("email") or "").strip()
+            ident = str(
+                payload.get("username")
+                or payload.get("student")
+                or payload.get("email")
+                or ""
+            ).strip()
             st = _resolve_student(ident)
             if not st:
-                return {"ok": False, "action": action_name, "error": f"Aluno '{ident}' não encontrado."}
+                return {
+                    "ok": False,
+                    "action": action_name,
+                    "error": f"Aluno '{ident}' não encontrado.",
+                }
             target_users = [st]
         elif payload.get("level") or payload.get("levels"):
             lvls = _normalize_level_filters(payload.get("levels"), payload.get("level"))
@@ -1850,15 +2230,25 @@ class HermesExtendedToolExecutor:
                 qs = qs.filter(q)
             target_users = list(qs[:100])
         else:
-            return {"ok": False, "action": action_name, "error": "Informe 'username' (aluno) ou 'level'/'levels'."}
+            return {
+                "ok": False,
+                "action": action_name,
+                "error": "Informe 'username' (aluno) ou 'level'/'levels'.",
+            }
 
         def _md_to_email_paragraphs(text: str) -> List[str]:
-            blocks = [b.strip() for b in re.split(r"\n{2,}", text.replace("\r\n", "\n")) if b.strip()]
+            blocks = [
+                b.strip()
+                for b in re.split(r"\n{2,}", text.replace("\r\n", "\n"))
+                if b.strip()
+            ]
             out_paras: List[str] = []
             for blk in blocks:
                 esc = _html.escape(blk)
                 esc = re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", esc)
-                esc = re.sub(r"(^|[\s(])\*([^*\n]+?)\*(?=[\s.,!?;:)]|$)", r"\1<em>\2</em>", esc)
+                esc = re.sub(
+                    r"(^|[\s(])\*([^*\n]+?)\*(?=[\s.,!?;:)]|$)", r"\1<em>\2</em>", esc
+                )
                 esc = esc.replace("\n", "<br>")
                 out_paras.append(esc)
             return out_paras or [_html.escape(text)]
@@ -1880,11 +2270,22 @@ class HermesExtendedToolExecutor:
 
         for stu in target_users:
             uname = stu.username
-            prof = stu.profile if isinstance(getattr(stu, "profile", None), dict) else {}
-            custom_prefs = prof.get("notification_preferences") if isinstance(prof.get("notification_preferences"), dict) else {}
+            prof = (
+                stu.profile if isinstance(getattr(stu, "profile", None), dict) else {}
+            )
+            custom_prefs = (
+                prof.get("notification_preferences")
+                if isinstance(prof.get("notification_preferences"), dict)
+                else {}
+            )
 
             if respect_opt_out and is_notifications_globally_disabled(stu):
-                skipped_opt_out.append({"username": uname, "reason": "Aluno desativou notificações do sistema."})
+                skipped_opt_out.append(
+                    {
+                        "username": uname,
+                        "reason": "Aluno desativou notificações do sistema.",
+                    }
+                )
                 continue
 
             if want_in_app:
@@ -1900,20 +2301,31 @@ class HermesExtendedToolExecutor:
                     )
                     in_app_sent.append(uname)
                 except Exception as exc:
-                    logger.warning(f"[HermesTools] In-app notification to {uname} failed: {exc}")
+                    logger.warning(
+                        f"[HermesTools] In-app notification to {uname} failed: {exc}"
+                    )
                     in_app_failures.append({"username": uname, "error": str(exc)})
 
             if want_email:
                 if respect_opt_out and custom_prefs.get("email_enabled") is False:
-                    skipped_opt_out.append({"username": uname, "reason": "Aluno desativou e-mails nas preferências."})
+                    skipped_opt_out.append(
+                        {
+                            "username": uname,
+                            "reason": "Aluno desativou e-mails nas preferências.",
+                        }
+                    )
                     continue
 
                 student_email = str(getattr(stu, "email", "") or "").strip()
                 if not student_email or "@" not in student_email:
-                    email_failures.append({"username": uname, "error": "Aluno sem e-mail cadastrado."})
+                    email_failures.append(
+                        {"username": uname, "error": "Aluno sem e-mail cadastrado."}
+                    )
                     continue
 
-                first_name = (getattr(stu, "name", "") or uname).strip().split()[0].capitalize()
+                first_name = (
+                    (getattr(stu, "name", "") or uname).strip().split()[0].capitalize()
+                )
                 custom_greeting = payload.get("greeting")
                 greeting_val = (
                     str(custom_greeting).strip()
@@ -1941,11 +2353,29 @@ class HermesExtendedToolExecutor:
                     if mail_res.get("success"):
                         email_sent.append(f"{uname} ({student_email})")
                     else:
-                        err_detail = str(mail_res.get("error") or mail_res.get("message") or "Falha no provedor de e-mail (SMTP/Brevo).")
-                        email_failures.append({"username": uname, "email": student_email, "error": err_detail[:300]})
+                        err_detail = str(
+                            mail_res.get("error")
+                            or mail_res.get("message")
+                            or "Falha no provedor de e-mail (SMTP/Brevo)."
+                        )
+                        email_failures.append(
+                            {
+                                "username": uname,
+                                "email": student_email,
+                                "error": err_detail[:300],
+                            }
+                        )
                 except Exception as exc:
-                    logger.warning(f"[HermesTools] Email to {uname} ({student_email}) failed: {exc}")
-                    email_failures.append({"username": uname, "email": student_email, "error": str(exc)[:300]})
+                    logger.warning(
+                        f"[HermesTools] Email to {uname} ({student_email}) failed: {exc}"
+                    )
+                    email_failures.append(
+                        {
+                            "username": uname,
+                            "email": student_email,
+                            "error": str(exc)[:300],
+                        }
+                    )
 
         any_delivered = len(email_sent) > 0 or len(in_app_sent) > 0
         parts: List[str] = []
@@ -1957,7 +2387,9 @@ class HermesExtendedToolExecutor:
             if skipped_opt_out:
                 parts.append("Bloqueado: aluno desativou notificações")
             elif email_failures:
-                parts.append(f"Falha ao enviar e-mail: {email_failures[0].get('error')}")
+                parts.append(
+                    f"Falha ao enviar e-mail: {email_failures[0].get('error')}"
+                )
             else:
                 parts.append("Nenhuma mensagem entregue")
 
@@ -1988,7 +2420,11 @@ class HermesExtendedToolExecutor:
         search = str(payload.get("search") or "").strip().lower()
         out = []
         for p in items:
-            if search and search not in p.get("name", "").lower() and search not in p.get("title", "").lower():
+            if (
+                search
+                and search not in p.get("name", "").lower()
+                and search not in p.get("title", "").lower()
+            ):
                 continue
             out.append(
                 {
@@ -2000,7 +2436,13 @@ class HermesExtendedToolExecutor:
                     "is_customized": bool(p.get("is_customized")),
                 }
             )
-        return {"ok": True, "action": "tati_list_prompts", "needs_followup": True, "count": len(out), "prompts": out}
+        return {
+            "ok": True,
+            "action": "tati_list_prompts",
+            "needs_followup": True,
+            "count": len(out),
+            "prompts": out,
+        }
 
     @classmethod
     def _get_prompt(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -2009,8 +2451,17 @@ class HermesExtendedToolExecutor:
         name = str(payload.get("name") or "").strip()
         for p in PromptManager.list_prompts():
             if p.get("name") == name or p.get("filename") == name:
-                return {"ok": True, "action": "tati_get_prompt", "needs_followup": True, "prompt": p}
-        return {"ok": False, "action": "tati_get_prompt", "error": f"Prompt '{name}' not found."}
+                return {
+                    "ok": True,
+                    "action": "tati_get_prompt",
+                    "needs_followup": True,
+                    "prompt": p,
+                }
+        return {
+            "ok": False,
+            "action": "tati_get_prompt",
+            "error": f"Prompt '{name}' not found.",
+        }
 
     @classmethod
     def _update_prompt(cls, staff_user, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -2019,7 +2470,11 @@ class HermesExtendedToolExecutor:
         name = str(payload.get("name") or "").strip()
         content = str(payload.get("content") or "")
         if not name or not content.strip():
-            return {"ok": False, "action": "tati_update_prompt", "error": "Both 'name' and 'content' are required."}
+            return {
+                "ok": False,
+                "action": "tati_update_prompt",
+                "error": "Both 'name' and 'content' are required.",
+            }
         try:
             saved = PromptManager.save_prompt(
                 name,
@@ -2039,18 +2494,32 @@ class HermesExtendedToolExecutor:
 
     @classmethod
     def _update_student_notes(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
-        student = _resolve_student(str(payload.get("username") or payload.get("student") or ""))
+        student = _resolve_student(
+            str(payload.get("username") or payload.get("student") or "")
+        )
         if not student:
-            return {"ok": False, "action": "tati_update_student_notes", "error": "Student not found."}
+            return {
+                "ok": False,
+                "action": "tati_update_student_notes",
+                "error": "Student not found.",
+            }
 
         updated_fields: List[str] = []
         if payload.get("custom_prompt") is not None:
             prof = dict(student.profile) if isinstance(student.profile, dict) else {}
-            prof["custom_prompt"] = str(payload.get("custom_prompt") or "").strip()[:1500]
+            prof["custom_prompt"] = str(payload.get("custom_prompt") or "").strip()[
+                :1500
+            ]
             student.profile = prof
             updated_fields.append("profile")
-        if payload.get("study_goals") is not None and isinstance(payload.get("study_goals"), list):
-            student.study_goals = [str(x).strip()[:200] for x in payload["study_goals"][:15] if str(x).strip()]
+        if payload.get("study_goals") is not None and isinstance(
+            payload.get("study_goals"), list
+        ):
+            student.study_goals = [
+                str(x).strip()[:200]
+                for x in payload["study_goals"][:15]
+                if str(x).strip()
+            ]
             updated_fields.append("study_goals")
         if not updated_fields:
             return {
@@ -2069,9 +2538,6 @@ class HermesExtendedToolExecutor:
             "dashboard_label": "Open Student Profile",
         }
 
-    # ------------------------------------------------------------------
-    # 6. MCP SERVERS, CUSTOM SKILLS & INSTINCT EXTERNAL AGENT BRIDGE
-    # ------------------------------------------------------------------
 
     @classmethod
     def _list_mcps(cls, user) -> Dict[str, Any]:
@@ -2110,7 +2576,11 @@ class HermesExtendedToolExecutor:
         from shared.hermes_service import HermesAgentService
         from shared.integrations_service import StaffIntegrationsService
 
-        op = str(payload.get("operation") or payload.get("op") or "upsert").strip().lower()
+        op = (
+            str(payload.get("operation") or payload.get("op") or "upsert")
+            .strip()
+            .lower()
+        )
         cfg = StaffIntegrationsService.get_public_config(user)
         current_skills = list((cfg.get("hermes") or {}).get("custom_skills") or [])
 
@@ -2126,11 +2596,19 @@ class HermesExtendedToolExecutor:
         raw_name = str(payload.get("name") or payload.get("skill_name") or "").strip()
         slug = re.sub(r"[^a-z0-9\-_]", "-", raw_name.lower()).strip("-")[:60]
         if not slug:
-            return {"ok": False, "action": "tati_manage_skill", "error": "Skill 'name' is required."}
+            return {
+                "ok": False,
+                "action": "tati_manage_skill",
+                "error": "Skill 'name' is required.",
+            }
 
         if op == "delete":
-            updated = [s for s in current_skills if str(s.get("name") or "").lower() != slug]
-            StaffIntegrationsService.update_config(user, {"hermes": {"custom_skills": updated}})
+            updated = [
+                s for s in current_skills if str(s.get("name") or "").lower() != slug
+            ]
+            StaffIntegrationsService.update_config(
+                user, {"hermes": {"custom_skills": updated}}
+            )
             HermesAgentService.sync_profile_to_hermes(user)
             return {
                 "ok": True,
@@ -2140,9 +2618,15 @@ class HermesExtendedToolExecutor:
             }
 
         description = str(payload.get("description") or "").strip()[:300]
-        content = str(payload.get("content") or payload.get("instructions") or "").strip()
+        content = str(
+            payload.get("content") or payload.get("instructions") or ""
+        ).strip()
         if not content:
-            return {"ok": False, "action": "tati_manage_skill", "error": "Skill 'content' (SKILL.md body) is required."}
+            return {
+                "ok": False,
+                "action": "tati_manage_skill",
+                "error": "Skill 'content' (SKILL.md body) is required.",
+            }
 
         target_agents = StaffIntegrationsService._normalize_target_agents(
             payload.get("target_agents") or payload.get("agents"),
@@ -2156,9 +2640,13 @@ class HermesExtendedToolExecutor:
             "target_agents": target_agents,
             "enabled": bool(payload.get("enabled", True)),
         }
-        updated = [s for s in current_skills if str(s.get("name") or "").lower() != slug]
+        updated = [
+            s for s in current_skills if str(s.get("name") or "").lower() != slug
+        ]
         updated.append(new_entry)
-        StaffIntegrationsService.update_config(user, {"hermes": {"custom_skills": updated}})
+        StaffIntegrationsService.update_config(
+            user, {"hermes": {"custom_skills": updated}}
+        )
         sync_res = HermesAgentService.sync_profile_to_hermes(user)
         return {
             "ok": True,
@@ -2176,33 +2664,75 @@ class HermesExtendedToolExecutor:
         from shared.hermes_service import HermesAgentService
         from shared.integrations_service import StaffIntegrationsService
 
-        op = str(payload.get("operation") or payload.get("op") or "upsert").strip().lower()
+        op = (
+            str(payload.get("operation") or payload.get("op") or "upsert")
+            .strip()
+            .lower()
+        )
         cfg = StaffIntegrationsService.get_public_config(user)
         current_mcps = list((cfg.get("hermes") or {}).get("mcp_servers") or [])
 
         if op == "list":
-            return {"ok": True, "action": "tati_manage_mcp", "needs_followup": True, "mcp_servers": current_mcps, "count": len(current_mcps)}
+            return {
+                "ok": True,
+                "action": "tati_manage_mcp",
+                "needs_followup": True,
+                "mcp_servers": current_mcps,
+                "count": len(current_mcps),
+            }
 
         raw_name = str(payload.get("name") or "").strip()
         clean_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", raw_name).strip("_")[:50]
         if not clean_name:
-            return {"ok": False, "action": "tati_manage_mcp", "error": "MCP server 'name' is required."}
+            return {
+                "ok": False,
+                "action": "tati_manage_mcp",
+                "error": "MCP server 'name' is required.",
+            }
 
         if op == "delete":
-            updated = [m for m in current_mcps if str(m.get("name") or "").lower() != clean_name.lower()]
-            StaffIntegrationsService.update_config(user, {"hermes": {"mcp_servers": updated}})
+            updated = [
+                m
+                for m in current_mcps
+                if str(m.get("name") or "").lower() != clean_name.lower()
+            ]
+            StaffIntegrationsService.update_config(
+                user, {"hermes": {"mcp_servers": updated}}
+            )
             HermesAgentService.sync_profile_to_hermes(user)
-            return {"ok": True, "action": "tati_manage_mcp", "title": f"Deleted MCP '{clean_name}'", "status_label": "MCP Deleted"}
+            return {
+                "ok": True,
+                "action": "tati_manage_mcp",
+                "title": f"Deleted MCP '{clean_name}'",
+                "status_label": "MCP Deleted",
+            }
 
-        transport = str(payload.get("transport") or ("stdio" if payload.get("command") else "http")).strip().lower()
+        transport = (
+            str(
+                payload.get("transport")
+                or ("stdio" if payload.get("command") else "http")
+            )
+            .strip()
+            .lower()
+        )
         if transport in ("http", "sse") and not str(payload.get("url") or "").strip():
-            return {"ok": False, "action": "tati_manage_mcp", "error": "MCP 'url' is required for http/sse transport."}
+            return {
+                "ok": False,
+                "action": "tati_manage_mcp",
+                "error": "MCP 'url' is required for http/sse transport.",
+            }
         if transport == "stdio":
             cmd_str = str(payload.get("command") or "").strip()
             raw_args = payload.get("args") or []
-            args_list = raw_args if isinstance(raw_args, list) else str(raw_args).split()
+            args_list = (
+                raw_args if isinstance(raw_args, list) else str(raw_args).split()
+            )
             if not cmd_str:
-                return {"ok": False, "action": "tati_manage_mcp", "error": "MCP 'command' is required for stdio transport."}
+                return {
+                    "ok": False,
+                    "action": "tati_manage_mcp",
+                    "error": "MCP 'command' is required for stdio transport.",
+                }
             if not StaffIntegrationsService.is_safe_stdio_command(cmd_str, args_list):
                 return {
                     "ok": False,
@@ -2227,9 +2757,15 @@ class HermesExtendedToolExecutor:
             "notes": str(payload.get("notes") or "").strip(),
             "enabled": bool(payload.get("enabled", True)),
         }
-        updated = [m for m in current_mcps if str(m.get("name") or "").lower() != clean_name.lower()]
+        updated = [
+            m
+            for m in current_mcps
+            if str(m.get("name") or "").lower() != clean_name.lower()
+        ]
         updated.append(new_entry)
-        StaffIntegrationsService.update_config(user, {"hermes": {"mcp_servers": updated}})
+        StaffIntegrationsService.update_config(
+            user, {"hermes": {"mcp_servers": updated}}
+        )
         sync_res = HermesAgentService.sync_profile_to_hermes(user)
         return {
             "ok": True,
@@ -2247,25 +2783,59 @@ class HermesExtendedToolExecutor:
         from shared.hermes_service import HermesAgentService
         from shared.integrations_service import StaffIntegrationsService
 
-        op = str(payload.get("operation") or payload.get("op") or "upsert").strip().lower()
+        op = (
+            str(payload.get("operation") or payload.get("op") or "upsert")
+            .strip()
+            .lower()
+        )
         cfg = StaffIntegrationsService.get_public_config(user)
         current_plugins = list((cfg.get("hermes") or {}).get("plugins") or [])
 
         if op == "list":
-            return {"ok": True, "action": "tati_manage_plugin", "needs_followup": True, "plugins": current_plugins, "count": len(current_plugins)}
+            return {
+                "ok": True,
+                "action": "tati_manage_plugin",
+                "needs_followup": True,
+                "plugins": current_plugins,
+                "count": len(current_plugins),
+            }
 
         raw_name = str(payload.get("name") or payload.get("plugin_name") or "").strip()
         slug = re.sub(r"[^a-z0-9\-_]", "-", raw_name.lower()).strip("-")[:60]
         if not slug:
-            return {"ok": False, "action": "tati_manage_plugin", "error": "Plugin 'name' is required."}
+            return {
+                "ok": False,
+                "action": "tati_manage_plugin",
+                "error": "Plugin 'name' is required.",
+            }
 
         if op == "delete":
-            updated = [p for p in current_plugins if str(p.get("name") or "").lower() != slug]
-            StaffIntegrationsService.update_config(user, {"hermes": {"plugins": updated}})
+            updated = [
+                p for p in current_plugins if str(p.get("name") or "").lower() != slug
+            ]
+            StaffIntegrationsService.update_config(
+                user, {"hermes": {"plugins": updated}}
+            )
             HermesAgentService.sync_profile_to_hermes(user)
-            return {"ok": True, "action": "tati_manage_plugin", "title": f"Deleted plugin '{slug}'", "status_label": "Plugin Deleted"}
+            return {
+                "ok": True,
+                "action": "tati_manage_plugin",
+                "title": f"Deleted plugin '{slug}'",
+                "status_label": "Plugin Deleted",
+            }
 
-        ptype = str(payload.get("plugin_type") or ("http_tool" if (payload.get("endpoint_url") or payload.get("url")) else "prompt_extension")).strip().lower()
+        ptype = (
+            str(
+                payload.get("plugin_type")
+                or (
+                    "http_tool"
+                    if (payload.get("endpoint_url") or payload.get("url"))
+                    else "prompt_extension"
+                )
+            )
+            .strip()
+            .lower()
+        )
         target_agents = StaffIntegrationsService._normalize_target_agents(
             payload.get("target_agents") or payload.get("agents"),
             default=["hermes"],
@@ -2274,13 +2844,19 @@ class HermesExtendedToolExecutor:
             "id": f"plg_{uuid.uuid4().hex[:8]}",
             "name": slug,
             "plugin_type": ptype,
-            "description": str(payload.get("description") or f"Custom plugin: {slug}").strip()[:300],
-            "endpoint_url": str(payload.get("endpoint_url") or payload.get("url") or "").strip(),
+            "description": str(
+                payload.get("description") or f"Custom plugin: {slug}"
+            ).strip()[:300],
+            "endpoint_url": str(
+                payload.get("endpoint_url") or payload.get("url") or ""
+            ).strip(),
             "method": str(payload.get("method") or "POST").strip().upper(),
             "headers": payload.get("headers") or {},
             "package_ref": str(payload.get("package_ref") or "").strip(),
             "config_json": payload.get("config_json") or {},
-            "instructions": str(payload.get("instructions") or payload.get("content") or "").strip(),
+            "instructions": str(
+                payload.get("instructions") or payload.get("content") or ""
+            ).strip(),
             "target_agents": target_agents,
             "enabled": bool(payload.get("enabled", True)),
         }
@@ -2291,7 +2867,9 @@ class HermesExtendedToolExecutor:
                 "action": "tati_manage_plugin",
                 "error": "Invalid plugin definition (http_tool/webhook needs endpoint_url, prompt_extension needs instructions, hermes_package needs package_ref).",
             }
-        updated = [p for p in current_plugins if str(p.get("name") or "").lower() != slug]
+        updated = [
+            p for p in current_plugins if str(p.get("name") or "").lower() != slug
+        ]
         updated.append(normalized_check[0])
         StaffIntegrationsService.update_config(user, {"hermes": {"plugins": updated}})
         sync_res = HermesAgentService.sync_profile_to_hermes(user)
@@ -2310,17 +2888,33 @@ class HermesExtendedToolExecutor:
     def _run_plugin(cls, user, payload: Dict[str, Any]) -> Dict[str, Any]:
         from shared.integrations_service import StaffIntegrationsService
 
-        raw_name = str(payload.get("name") or payload.get("plugin_name") or "").strip().lower()
+        raw_name = (
+            str(payload.get("name") or payload.get("plugin_name") or "").strip().lower()
+        )
         if not raw_name:
-            return {"ok": False, "action": "tati_run_plugin", "error": "Provide plugin 'name'."}
+            return {
+                "ok": False,
+                "action": "tati_run_plugin",
+                "error": "Provide plugin 'name'.",
+            }
 
         cfg = StaffIntegrationsService.get_public_config(user)
         plugins = list((cfg.get("hermes") or {}).get("plugins") or [])
-        plugin = next((p for p in plugins if str(p.get("name") or "").lower() == raw_name), None)
+        plugin = next(
+            (p for p in plugins if str(p.get("name") or "").lower() == raw_name), None
+        )
         if not plugin:
-            return {"ok": False, "action": "tati_run_plugin", "error": f"Plugin '{raw_name}' not found."}
+            return {
+                "ok": False,
+                "action": "tati_run_plugin",
+                "error": f"Plugin '{raw_name}' not found.",
+            }
         if not plugin.get("enabled", True):
-            return {"ok": False, "action": "tati_run_plugin", "error": f"Plugin '{raw_name}' is currently disabled."}
+            return {
+                "ok": False,
+                "action": "tati_run_plugin",
+                "error": f"Plugin '{raw_name}' is currently disabled.",
+            }
 
         ptype = plugin.get("plugin_type")
         if ptype not in ("http_tool", "webhook"):
@@ -2339,15 +2933,27 @@ class HermesExtendedToolExecutor:
 
         is_safe, reason_or_url = validate_outbound_url(url)
         if not is_safe:
-            return {"ok": False, "action": "tati_run_plugin", "error": f"Blocked unsafe plugin endpoint_url: {reason_or_url}"}
+            return {
+                "ok": False,
+                "action": "tati_run_plugin",
+                "error": f"Blocked unsafe plugin endpoint_url: {reason_or_url}",
+            }
 
         method = str(plugin.get("method") or "POST").upper()
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if isinstance(plugin.get("headers"), dict):
             headers.update({str(k): str(v) for k, v in plugin["headers"].items()})
 
-        body_data = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload.get("data")
-        query_params = payload.get("query_params") if isinstance(payload.get("query_params"), dict) else None
+        body_data = (
+            payload.get("payload")
+            if isinstance(payload.get("payload"), dict)
+            else payload.get("data")
+        )
+        query_params = (
+            payload.get("query_params")
+            if isinstance(payload.get("query_params"), dict)
+            else None
+        )
 
         try:
             with httpx.Client(timeout=30.0, follow_redirects=False) as client:
@@ -2374,7 +2980,11 @@ class HermesExtendedToolExecutor:
                     "response": out_data,
                 }
         except Exception as exc:
-            return {"ok": False, "action": "tati_run_plugin", "error": f"Plugin '{plugin['name']}' call failed: {exc}"}
+            return {
+                "ok": False,
+                "action": "tati_run_plugin",
+                "error": f"Plugin '{plugin['name']}' call failed: {exc}",
+            }
 
     @classmethod
     def test_instinct_connection(
@@ -2390,19 +3000,29 @@ class HermesExtendedToolExecutor:
         cfg = StaffIntegrationsService.get_public_config(user)
         inst = (cfg.get("hermes") or {}).get("instinct") or {}
         base_url = str(override_url or inst.get("api_url") or "").strip().rstrip("/")
-        protocol = str(override_protocol or inst.get("protocol") or "auto").strip().lower()
+        protocol = (
+            str(override_protocol or inst.get("protocol") or "auto").strip().lower()
+        )
         api_key = str(override_key or "").strip()
         if not api_key or "••••" in api_key:
-            api_key = StaffIntegrationsService.get_decrypted_secret(user, "instinct_api_key")
+            api_key = StaffIntegrationsService.get_decrypted_secret(
+                user, "instinct_api_key"
+            )
 
         if not base_url:
-            return {"ok": False, "error": "Instinct API / MCP URL is not configured yet."}
+            return {
+                "ok": False,
+                "error": "Instinct API / MCP URL is not configured yet.",
+            }
 
         from shared.url_safety import validate_outbound_url
 
         is_safe, reason_or_url = validate_outbound_url(base_url)
         if not is_safe:
-            return {"ok": False, "error": f"Blocked unsafe Instinct URL: {reason_or_url}"}
+            return {
+                "ok": False,
+                "error": f"Blocked unsafe Instinct URL: {reason_or_url}",
+            }
 
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if api_key:
@@ -2421,7 +3041,10 @@ class HermesExtendedToolExecutor:
                             "params": {
                                 "protocolVersion": "2024-11-05",
                                 "capabilities": {},
-                                "clientInfo": {"name": "tati-ai-hermes", "version": "1.0.0"},
+                                "clientInfo": {
+                                    "name": "tati-ai-hermes",
+                                    "version": "1.0.0",
+                                },
                             },
                         },
                     )
@@ -2433,7 +3056,11 @@ class HermesExtendedToolExecutor:
                             "detail": "Connected to Instinct via MCP JSON-RPC.",
                             "response": res.json() if res.text else {},
                         }
-                    return {"ok": False, "status_code": res.status_code, "error": res.text[:300]}
+                    return {
+                        "ok": False,
+                        "status_code": res.status_code,
+                        "error": res.text[:300],
+                    }
 
                 for path in ("/health", "/v1/models", ""):
                     try:
@@ -2453,7 +3080,10 @@ class HermesExtendedToolExecutor:
                     "error": f"Could not verify health endpoint at {base_url}. Check URL, protocol, and token.",
                 }
         except Exception as exc:
-            return {"ok": False, "error": f"Connection error contacting Instinct: {exc}"}
+            return {
+                "ok": False,
+                "error": f"Connection error contacting Instinct: {exc}",
+            }
 
     @classmethod
     def _delegate_to_instinct(cls, user, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -2464,22 +3094,45 @@ class HermesExtendedToolExecutor:
         agent_name = str(inst.get("name") or "Instinct").strip()
         base_url = str(inst.get("api_url") or "").strip().rstrip("/")
         protocol = str(inst.get("protocol") or "auto").strip().lower()
-        api_key = StaffIntegrationsService.get_decrypted_secret(user, "instinct_api_key")
+        api_key = StaffIntegrationsService.get_decrypted_secret(
+            user, "instinct_api_key"
+        )
 
-        task_prompt = str(payload.get("task") or payload.get("prompt") or payload.get("message") or "").strip()
+        task_prompt = str(
+            payload.get("task") or payload.get("prompt") or payload.get("message") or ""
+        ).strip()
         tool_name = str(payload.get("tool") or "").strip()
-        tool_args = payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {}
+        tool_args = (
+            payload.get("arguments")
+            if isinstance(payload.get("arguments"), dict)
+            else {}
+        )
 
         # Prepend any custom skills & prompt_extension plugins targeted at 'instinct'
         inst_context_blocks: List[str] = []
-        for sk in ((cfg.get("hermes") or {}).get("custom_skills") or []):
-            if sk.get("enabled", True) and "instinct" in (sk.get("target_agents") or []):
-                inst_context_blocks.append(f"[Skill: {sk['name']}] {str(sk.get('content') or '')[:1000]}")
-        for plg in ((cfg.get("hermes") or {}).get("plugins") or []):
-            if plg.get("enabled", True) and plg.get("plugin_type") == "prompt_extension" and "instinct" in (plg.get("target_agents") or []):
-                inst_context_blocks.append(f"[Plugin: {plg['name']}] {str(plg.get('instructions') or '')[:1000]}")
+        for sk in (cfg.get("hermes") or {}).get("custom_skills") or []:
+            if sk.get("enabled", True) and "instinct" in (
+                sk.get("target_agents") or []
+            ):
+                inst_context_blocks.append(
+                    f"[Skill: {sk['name']}] {str(sk.get('content') or '')[:1000]}"
+                )
+        for plg in (cfg.get("hermes") or {}).get("plugins") or []:
+            if (
+                plg.get("enabled", True)
+                and plg.get("plugin_type") == "prompt_extension"
+                and "instinct" in (plg.get("target_agents") or [])
+            ):
+                inst_context_blocks.append(
+                    f"[Plugin: {plg['name']}] {str(plg.get('instructions') or '')[:1000]}"
+                )
         if inst_context_blocks and task_prompt:
-            task_prompt = "Active Tati_AI Agent Skills/Plugins:\n" + "\n".join(inst_context_blocks) + "\n\nTask:\n" + task_prompt
+            task_prompt = (
+                "Active Tati_AI Agent Skills/Plugins:\n"
+                + "\n".join(inst_context_blocks)
+                + "\n\nTask:\n"
+                + task_prompt
+            )
 
         if not inst.get("enabled") or not base_url:
             return {
@@ -2491,13 +3144,21 @@ class HermesExtendedToolExecutor:
                 ),
             }
         if not task_prompt and not tool_name:
-            return {"ok": False, "action": "instinct_delegate", "error": "Provide 'task' (or 'tool') for Instinct."}
+            return {
+                "ok": False,
+                "action": "instinct_delegate",
+                "error": "Provide 'task' (or 'tool') for Instinct.",
+            }
 
         from shared.url_safety import validate_outbound_url
 
         is_safe, reason_or_url = validate_outbound_url(base_url)
         if not is_safe:
-            return {"ok": False, "action": "instinct_delegate", "error": f"Blocked unsafe Instinct URL: {reason_or_url}"}
+            return {
+                "ok": False,
+                "action": "instinct_delegate",
+                "error": f"Blocked unsafe Instinct URL: {reason_or_url}",
+            }
 
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if api_key:
@@ -2519,7 +3180,10 @@ class HermesExtendedToolExecutor:
                             "jsonrpc": "2.0",
                             "id": 1,
                             "method": "tools/call",
-                            "params": {"name": "chat", "arguments": {"message": task_prompt}},
+                            "params": {
+                                "name": "chat",
+                                "arguments": {"message": task_prompt},
+                            },
                         }
                     )
                     res = client.post(base_url, headers=headers, json=rpc_body)
@@ -2532,11 +3196,21 @@ class HermesExtendedToolExecutor:
                             "protocol": "mcp_http",
                             "result": res.json(),
                         }
-                    return {"ok": False, "action": "instinct_delegate", "error": f"{agent_name} MCP returned {res.status_code}: {res.text[:300]}"}
+                    return {
+                        "ok": False,
+                        "action": "instinct_delegate",
+                        "error": f"{agent_name} MCP returned {res.status_code}: {res.text[:300]}",
+                    }
 
                 # 2. OpenAI-compatible (/v1/chat/completions)
-                if protocol == "openai_compatible" or base_url.endswith("/v1/chat/completions"):
-                    target = base_url if base_url.endswith("/v1/chat/completions") else f"{base_url}/v1/chat/completions"
+                if protocol == "openai_compatible" or base_url.endswith(
+                    "/v1/chat/completions"
+                ):
+                    target = (
+                        base_url
+                        if base_url.endswith("/v1/chat/completions")
+                        else f"{base_url}/v1/chat/completions"
+                    )
                     res = client.post(
                         target,
                         headers=headers,
@@ -2551,7 +3225,9 @@ class HermesExtendedToolExecutor:
                         reply = ""
                         choices = data.get("choices") or []
                         if choices and isinstance(choices[0], dict):
-                            reply = str((choices[0].get("message") or {}).get("content") or "")
+                            reply = str(
+                                (choices[0].get("message") or {}).get("content") or ""
+                            )
                         return {
                             "ok": True,
                             "action": "instinct_delegate",
@@ -2560,7 +3236,11 @@ class HermesExtendedToolExecutor:
                             "protocol": "openai_compatible",
                             "reply": reply or str(data)[:4000],
                         }
-                    return {"ok": False, "action": "instinct_delegate", "error": f"{agent_name} returned {res.status_code}: {res.text[:300]}"}
+                    return {
+                        "ok": False,
+                        "action": "instinct_delegate",
+                        "error": f"{agent_name} returned {res.status_code}: {res.text[:300]}",
+                    }
 
                 # 3. Webhook mode (direct POST to exact URL)
                 if protocol == "webhook":
@@ -2576,7 +3256,12 @@ class HermesExtendedToolExecutor:
                         },
                     )
                     if res.status_code < 400:
-                        body_out = res.json() if "application/json" in (res.headers.get("content-type") or "") else res.text[:4000]
+                        body_out = (
+                            res.json()
+                            if "application/json"
+                            in (res.headers.get("content-type") or "")
+                            else res.text[:4000]
+                        )
                         return {
                             "ok": True,
                             "action": "instinct_delegate",
@@ -2585,14 +3270,24 @@ class HermesExtendedToolExecutor:
                             "protocol": "webhook",
                             "reply": body_out,
                         }
-                    return {"ok": False, "action": "instinct_delegate", "error": f"{agent_name} webhook returned {res.status_code}: {res.text[:300]}"}
+                    return {
+                        "ok": False,
+                        "action": "instinct_delegate",
+                        "error": f"{agent_name} webhook returned {res.status_code}: {res.text[:300]}",
+                    }
 
                 # 4. Auto / Open-Instinct (/chat -> fallback /v1/chat/completions)
-                chat_target = base_url if base_url.endswith("/chat") else f"{base_url}/chat"
+                chat_target = (
+                    base_url if base_url.endswith("/chat") else f"{base_url}/chat"
+                )
                 res = client.post(
                     chat_target,
                     headers=headers,
-                    json={"message": task_prompt, "prompt": task_prompt, "user": getattr(user, "username", "")},
+                    json={
+                        "message": task_prompt,
+                        "prompt": task_prompt,
+                        "user": getattr(user, "username", ""),
+                    },
                 )
                 if res.status_code == 404 and protocol == "auto":
                     res = client.post(
@@ -2605,14 +3300,24 @@ class HermesExtendedToolExecutor:
                         },
                     )
                 if res.status_code < 400:
-                    data = res.json() if "application/json" in (res.headers.get("content-type") or "") else {"reply": res.text[:4000]}
+                    data = (
+                        res.json()
+                        if "application/json" in (res.headers.get("content-type") or "")
+                        else {"reply": res.text[:4000]}
+                    )
                     reply = ""
                     if isinstance(data, dict):
                         reply = str(
                             data.get("reply")
                             or data.get("response")
                             or data.get("output")
-                            or ((data.get("choices") or [{}])[0].get("message", {}).get("content") if data.get("choices") else "")
+                            or (
+                                (data.get("choices") or [{}])[0]
+                                .get("message", {})
+                                .get("content")
+                                if data.get("choices")
+                                else ""
+                            )
                             or ""
                         )
                     return {
@@ -2623,6 +3328,14 @@ class HermesExtendedToolExecutor:
                         "protocol": protocol,
                         "reply": reply or str(data)[:4000],
                     }
-                return {"ok": False, "action": "instinct_delegate", "error": f"{agent_name} returned HTTP {res.status_code}: {res.text[:300]}"}
+                return {
+                    "ok": False,
+                    "action": "instinct_delegate",
+                    "error": f"{agent_name} returned HTTP {res.status_code}: {res.text[:300]}",
+                }
         except Exception as exc:
-            return {"ok": False, "action": "instinct_delegate", "error": f"Failed contacting {agent_name}: {exc}"}
+            return {
+                "ok": False,
+                "action": "instinct_delegate",
+                "error": f"Failed contacting {agent_name}: {exc}",
+            }

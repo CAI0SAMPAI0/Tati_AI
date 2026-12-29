@@ -51,13 +51,14 @@ class UserManager(BaseUserManager):
 DEFAULT_AVATAR_URL = "/images/default-avatar.png"
 
 
-
 class User(AbstractBaseUser):
     last_login = None
 
     username = models.CharField(primary_key=True, max_length=150, db_column="username")
     name = models.CharField(max_length=255, db_column="name", default="")
-    email = models.CharField(max_length=255, blank=True, null=True, db_column="email", db_index=True)
+    email = models.CharField(
+        max_length=255, blank=True, null=True, db_column="email", db_index=True
+    )
     password = models.CharField(max_length=255, db_column="password")
 
     role = models.CharField(
@@ -73,7 +74,7 @@ class User(AbstractBaseUser):
         blank=True,
     )
 
-    # JSONB columns nativas do Supabase
+    # Colunas JSONB do perfil e progresso do aluno
     profile = models.JSONField(default=dict, blank=True, null=True, db_column="profile")
     streak_data = models.JSONField(
         default=dict, blank=True, null=True, db_column="streak_data"
@@ -108,7 +109,7 @@ class User(AbstractBaseUser):
         max_length=100, blank=True, null=True, db_column="reset_token_expires"
     )
 
-    # Flags e campos auxiliares do Supabase
+    # Flags e campos auxiliares de acesso e plano
     temp_password = models.CharField(
         max_length=255, blank=True, null=True, db_column="temp_password"
     )
@@ -136,9 +137,9 @@ class User(AbstractBaseUser):
 
     class Meta:
         db_table = "users"
-        managed = False  # Usa a tabela existente do Supabase diretamente
-        verbose_name = "Usuário Supabase"
-        verbose_name_plural = "Usuários Supabase"
+        managed = False  # Preserva a tabela existente `users` no PostgreSQL
+        verbose_name = "Usuário"
+        verbose_name_plural = "Usuários"
 
     def __str__(self):
         return f"{self.username} ({self.role})"
@@ -259,7 +260,6 @@ class User(AbstractBaseUser):
             "programmer",
             "programador",
         )
-
 
     @is_superuser.setter
     def is_superuser(self, val: bool):

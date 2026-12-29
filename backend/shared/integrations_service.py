@@ -27,7 +27,13 @@ SECRET_FIELDS = (
 )
 
 VALID_MCP_TRANSPORTS = ("http", "sse", "stdio")
-VALID_INSTINCT_PROTOCOLS = ("auto", "open_instinct", "openai_compatible", "mcp_http", "webhook")
+VALID_INSTINCT_PROTOCOLS = (
+    "auto",
+    "open_instinct",
+    "openai_compatible",
+    "mcp_http",
+    "webhook",
+)
 VALID_CONTEXT_MODES = ("large", "compact")
 VALID_EXTENSION_AGENTS = ("hermes", "instinct", "teacher_tati")
 VALID_PLUGIN_TYPES = ("http_tool", "webhook", "prompt_extension", "hermes_package")
@@ -121,8 +127,13 @@ VALID_CEFR_CODES = ("A1", "A2", "B1", "B2", "C1", "C2")
 
 
 def _get_fernet() -> Fernet:
-    raw_secret = getattr(settings, "SECRET_KEY", "tati-ai-fallback-secret") or "tati-ai-fallback-secret"
-    digest = hashlib.sha256(f"tati-staff-integrations:{raw_secret}".encode("utf-8")).digest()
+    raw_secret = (
+        getattr(settings, "SECRET_KEY", "tati-ai-fallback-secret")
+        or "tati-ai-fallback-secret"
+    )
+    digest = hashlib.sha256(
+        f"tati-staff-integrations:{raw_secret}".encode("utf-8")
+    ).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
@@ -145,7 +156,9 @@ def decrypt_secret(stored: str) -> str:
     try:
         return _get_fernet().decrypt(raw[5:].encode("ascii")).decode("utf-8")
     except (InvalidToken, Exception):
-        logger.warning("[Integrations] Failed decrypting stored secret (SECRET_KEY changed or corrupted).")
+        logger.warning(
+            "[Integrations] Failed decrypting stored secret (SECRET_KEY changed or corrupted)."
+        )
         return ""
 
 
@@ -206,7 +219,11 @@ class StaffIntegrationsService:
     def _save_raw_store(cls, user, store: Dict[str, Any]) -> None:
         from shared.cache import invalidate_staff_config_cache
 
-        prof = dict(user.profile) if isinstance(getattr(user, "profile", None), dict) else {}
+        prof = (
+            dict(user.profile)
+            if isinstance(getattr(user, "profile", None), dict)
+            else {}
+        )
         prof[cls.PROFILE_KEY] = store
         user.profile = prof
         user.save(update_fields=["profile"])
@@ -222,7 +239,11 @@ class StaffIntegrationsService:
         role = str(getattr(user, "role", "") or "").lower().strip()
         return {
             "scope": "programmer_sandbox" if is_prog else "teacher_workspace",
-            "label": "Programmer Sandbox (Isolated Test Profile)" if is_prog else "Teacher Tatiana Workspace",
+            "label": (
+                "Programmer Sandbox (Isolated Test Profile)"
+                if is_prog
+                else "Teacher Tatiana Workspace"
+            ),
             "username": getattr(user, "username", ""),
             "name": getattr(user, "name", "") or getattr(user, "username", ""),
             "role": role,
@@ -233,7 +254,9 @@ class StaffIntegrationsService:
         if secret_name not in SECRET_FIELDS:
             return ""
         store = cls._get_raw_store(user)
-        secrets_map = store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
+        secrets_map = (
+            store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
+        )
         return decrypt_secret(secrets_map.get(secret_name, ""))
 
     @classmethod
@@ -272,13 +295,15 @@ class StaffIntegrationsService:
         return cleaned
 
     @classmethod
-    def get_selected_notion_page_ids(cls, notion_cfg: Optional[Dict[str, Any]]) -> List[str]:
+    def get_selected_notion_page_ids(
+        cls, notion_cfg: Optional[Dict[str, Any]]
+    ) -> List[str]:
         """Returns selected/enabled Notion root page/database IDs chosen by the user."""
         if not isinstance(notion_cfg, dict):
             return []
         ids: List[str] = []
         seen: set[str] = set()
-        for p in (notion_cfg.get("pages") or []):
+        for p in notion_cfg.get("pages") or []:
             if not isinstance(p, dict):
                 continue
             if p.get("enabled") is False:
@@ -291,7 +316,9 @@ class StaffIntegrationsService:
         return ids
 
     @classmethod
-    def _normalize_target_agents(cls, raw_agents: Any, default: Optional[List[str]] = None) -> List[str]:
+    def _normalize_target_agents(
+        cls, raw_agents: Any, default: Optional[List[str]] = None
+    ) -> List[str]:
         fallback = list(default or ["hermes"])
         if raw_agents is None:
             return fallback
@@ -299,7 +326,9 @@ class StaffIntegrationsService:
             low = raw_agents.strip().lower()
             if low in ("all", "todos", "*"):
                 return list(VALID_EXTENSION_AGENTS)
-            raw_list = [p.strip().lower() for p in re.split(r"[,;/|]+", low) if p.strip()]
+            raw_list = [
+                p.strip().lower() for p in re.split(r"[,;/|]+", low) if p.strip()
+            ]
         elif isinstance(raw_agents, (list, tuple, set)):
             raw_list = [str(x).strip().lower() for x in raw_agents if x]
         else:
@@ -342,7 +371,11 @@ class StaffIntegrationsService:
                 except Exception:
                     raw_headers = {}
             headers = (
-                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_headers.items() if str(k).strip()}
+                {
+                    str(k).strip()[:80]: str(v).strip()[:400]
+                    for k, v in raw_headers.items()
+                    if str(k).strip()
+                }
                 if isinstance(raw_headers, dict)
                 else {}
             )
@@ -353,7 +386,11 @@ class StaffIntegrationsService:
                 except Exception:
                     raw_env = {}
             env_map = (
-                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_env.items() if str(k).strip()}
+                {
+                    str(k).strip()[:80]: str(v).strip()[:400]
+                    for k, v in raw_env.items()
+                    if str(k).strip()
+                }
                 if isinstance(raw_env, dict)
                 else {}
             )
@@ -372,7 +409,9 @@ class StaffIntegrationsService:
                     "args": args,
                     "headers": headers,
                     "env": env_map,
-                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes", "instinct"]),
+                    "target_agents": cls._normalize_target_agents(
+                        item.get("target_agents"), default=["hermes", "instinct"]
+                    ),
                     "notes": str(item.get("notes") or "").strip()[:300],
                     "enabled": bool(item.get("enabled", True)),
                 }
@@ -398,9 +437,13 @@ class StaffIntegrationsService:
                 {
                     "id": str(item.get("id") or f"sk_{uuid.uuid4().hex[:8]}"),
                     "name": slug,
-                    "description": str(item.get("description") or f"Custom skill: {slug}").strip()[:300],
+                    "description": str(
+                        item.get("description") or f"Custom skill: {slug}"
+                    ).strip()[:300],
                     "content": content,
-                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes"]),
+                    "target_agents": cls._normalize_target_agents(
+                        item.get("target_agents"), default=["hermes"]
+                    ),
                     "enabled": bool(item.get("enabled", True)),
                 }
             )
@@ -422,13 +465,19 @@ class StaffIntegrationsService:
             ptype = str(item.get("plugin_type") or "prompt_extension").strip().lower()
             if ptype not in VALID_PLUGIN_TYPES:
                 ptype = "prompt_extension"
-            endpoint_url = str(item.get("endpoint_url") or item.get("url") or "").strip()[:500]
+            endpoint_url = str(
+                item.get("endpoint_url") or item.get("url") or ""
+            ).strip()[:500]
             method = str(item.get("method") or "POST").strip().upper()
             if method not in VALID_HTTP_METHODS:
                 method = "POST"
             package_ref = str(item.get("package_ref") or "").strip()[:240]
-            instructions = str(item.get("instructions") or item.get("content") or "").strip()[:8000]
-            description = str(item.get("description") or f"Custom plugin: {slug}").strip()[:300]
+            instructions = str(
+                item.get("instructions") or item.get("content") or ""
+            ).strip()[:8000]
+            description = str(
+                item.get("description") or f"Custom plugin: {slug}"
+            ).strip()[:300]
 
             raw_headers = item.get("headers")
             if isinstance(raw_headers, str) and raw_headers.strip():
@@ -437,7 +486,11 @@ class StaffIntegrationsService:
                 except Exception:
                     raw_headers = {}
             headers = (
-                {str(k).strip()[:80]: str(v).strip()[:400] for k, v in raw_headers.items() if str(k).strip()}
+                {
+                    str(k).strip()[:80]: str(v).strip()[:400]
+                    for k, v in raw_headers.items()
+                    if str(k).strip()
+                }
                 if isinstance(raw_headers, dict)
                 else {}
             )
@@ -470,14 +523,18 @@ class StaffIntegrationsService:
                     "package_ref": package_ref,
                     "config_json": config_json,
                     "instructions": instructions,
-                    "target_agents": cls._normalize_target_agents(item.get("target_agents"), default=["hermes"]),
+                    "target_agents": cls._normalize_target_agents(
+                        item.get("target_agents"), default=["hermes"]
+                    ),
                     "enabled": bool(item.get("enabled", True)),
                 }
             )
         return cleaned
 
     @classmethod
-    def get_active_agent_extensions(cls, agent_name: str = "teacher_tati") -> Dict[str, List[Dict[str, Any]]]:
+    def get_active_agent_extensions(
+        cls, agent_name: str = "teacher_tati"
+    ) -> Dict[str, List[Dict[str, Any]]]:
         """
         Aggregates enabled custom skills, plugins, and MCP servers assigned to `agent_name`
         (e.g. 'teacher_tati', 'hermes', 'instinct') across staff accounts (cached 60s).
@@ -505,31 +562,48 @@ class StaffIntegrationsService:
             ).only("profile")[:10]
             for staff in staff_users:
                 prof = staff.profile if isinstance(staff.profile, dict) else {}
-                store = prof.get(cls.PROFILE_KEY) if isinstance(prof.get(cls.PROFILE_KEY), dict) else {}
-                h_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
+                store = (
+                    prof.get(cls.PROFILE_KEY)
+                    if isinstance(prof.get(cls.PROFILE_KEY), dict)
+                    else {}
+                )
+                h_cfg = (
+                    store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
+                )
 
                 for sk in cls._normalize_custom_skills(h_cfg.get("custom_skills")):
-                    if sk.get("enabled") and target in (sk.get("target_agents") or []) and sk["name"] not in seen_sk:
+                    if (
+                        sk.get("enabled")
+                        and target in (sk.get("target_agents") or [])
+                        and sk["name"] not in seen_sk
+                    ):
                         seen_sk.add(sk["name"])
                         skills.append(sk)
                 for plg in cls._normalize_plugins(h_cfg.get("plugins")):
-                    if plg.get("enabled") and target in (plg.get("target_agents") or []) and plg["name"] not in seen_plg:
+                    if (
+                        plg.get("enabled")
+                        and target in (plg.get("target_agents") or [])
+                        and plg["name"] not in seen_plg
+                    ):
                         seen_plg.add(plg["name"])
                         plugins.append(plg)
                 for m in cls._normalize_mcp_servers(h_cfg.get("mcp_servers")):
-                    if m.get("enabled") and target in (m.get("target_agents") or []) and m["name"] not in seen_mcp:
+                    if (
+                        m.get("enabled")
+                        and target in (m.get("target_agents") or [])
+                        and m["name"] not in seen_mcp
+                    ):
                         seen_mcp.add(m["name"])
                         mcps.append(m)
         except Exception as exc:
-            logger.debug(f"[Integrations] get_active_agent_extensions({target}) skipped: {exc}")
+            logger.debug(
+                f"[Integrations] get_active_agent_extensions({target}) skipped: {exc}"
+            )
 
         out = {"skills": skills, "plugins": plugins, "mcp_servers": mcps}
         sync_cache_set(cache_key, out, ttl=60)
         return out
 
-    # ------------------------------------------------------------------
-    # SHARED SETUP TUTORIAL VIDEO (PROGRAMMER UPLOADS/EDITS -> TATIANA WATCHES)
-    # ------------------------------------------------------------------
 
     SETUP_VIDEO_CACHE_KEY = "dashboard_setup_tutorial_video_v1"
     ALLOWED_VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".m4v", ".ogg")
@@ -548,7 +622,12 @@ class StaffIntegrationsService:
         """
         url = str(raw_url or "").strip()
         if not url:
-            return {"video_url": "", "embed_url": "", "player_type": "video", "provider": "none"}
+            return {
+                "video_url": "",
+                "embed_url": "",
+                "player_type": "video",
+                "provider": "none",
+            }
 
         low = url.lower()
         # Direct video file or Cloudinary video asset
@@ -558,7 +637,12 @@ class StaffIntegrationsService:
             or "/video/upload/" in low
             or "/media/setup_videos/" in low
         ):
-            return {"video_url": url, "embed_url": url, "player_type": "video", "provider": "direct"}
+            return {
+                "video_url": url,
+                "embed_url": url,
+                "player_type": "video",
+                "provider": "direct",
+            }
 
         # YouTube (watch?v=, youtu.be/, shorts/, embed/)
         yt = re.search(
@@ -607,20 +691,31 @@ class StaffIntegrationsService:
                 "provider": "google_drive",
             }
 
-        return {"video_url": url, "embed_url": url, "player_type": "iframe", "provider": "embed"}
+        return {
+            "video_url": url,
+            "embed_url": url,
+            "player_type": "iframe",
+            "provider": "embed",
+        }
 
     ALLOWED_STDIO_COMMANDS = frozenset({"npx", "uvx"})
-    FORBIDDEN_STDIO_FLAGS = frozenset({"-e", "--eval", "-c", "--command", "--exec", "-p", "--print"})
+    FORBIDDEN_STDIO_FLAGS = frozenset(
+        {"-e", "--eval", "-c", "--command", "--exec", "-p", "--print"}
+    )
     SAFE_PACKAGE_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/@-]{0,120}$")
 
     @classmethod
-    def is_safe_stdio_command(cls, command: str, args: Optional[List[str]] = None) -> bool:
+    def is_safe_stdio_command(
+        cls, command: str, args: Optional[List[str]] = None
+    ) -> bool:
         cmd = (command or "").strip()
         if not cmd or cmd not in cls.ALLOWED_STDIO_COMMANDS:
             return False
-        for arg in (args or []):
+        for arg in args or []:
             s = str(arg or "").strip()
-            if not s or any(ch in s for ch in ("\r", "\n", "\x00", ";", "|", "&", "`", "$")):
+            if not s or any(
+                ch in s for ch in ("\r", "\n", "\x00", ";", "|", "&", "`", "$")
+            ):
                 return False
             if s.lower() in cls.FORBIDDEN_STDIO_FLAGS:
                 return False
@@ -653,9 +748,9 @@ class StaffIntegrationsService:
             from django.contrib.auth import get_user_model
 
             User = get_user_model()
-            for staff in User.objects.filter(
-                role__in=list(get_staff_roles())
-            ).order_by("username")[:10]:
+            for staff in User.objects.filter(role__in=list(get_staff_roles())).order_by(
+                "username"
+            )[:10]:
                 prof = staff.profile if isinstance(staff.profile, dict) else {}
                 saved = prof.get("learning_trail_access_policy")
                 if isinstance(saved, dict) and "require_payment" in saved:
@@ -665,7 +760,9 @@ class StaffIntegrationsService:
             pass
 
         if policy is None:
-            env_default = os.getenv("LEARNING_TRAIL_REQUIRES_PAYMENT", "false").strip().lower() in (
+            env_default = os.getenv(
+                "LEARNING_TRAIL_REQUIRES_PAYMENT", "false"
+            ).strip().lower() in (
                 "true",
                 "1",
                 "yes",
@@ -719,8 +816,12 @@ class StaffIntegrationsService:
 
             User = get_user_model()
             anchor = (
-                User.objects.filter(role__in=["programador", "admin"]).order_by("username").first()
-                or User.objects.filter(role__in=list(get_staff_roles())).order_by("username").first()
+                User.objects.filter(role__in=["programador", "admin"])
+                .order_by("username")
+                .first()
+                or User.objects.filter(role__in=list(get_staff_roles()))
+                .order_by("username")
+                .first()
             )
             if not anchor:
                 return
@@ -762,7 +863,9 @@ class StaffIntegrationsService:
                 from django.contrib.auth import get_user_model
 
                 User = get_user_model()
-                for staff in User.objects.filter(role__in=["programador", "admin"]).only("profile")[:5]:
+                for staff in User.objects.filter(
+                    role__in=["programador", "admin"]
+                ).only("profile")[:5]:
                     prof = staff.profile if isinstance(staff.profile, dict) else {}
                     mirrored = prof.get("shared_setup_video")
                     if isinstance(mirrored, dict) and mirrored.get("video_url"):
@@ -774,7 +877,10 @@ class StaffIntegrationsService:
         if data and data.get("video_url"):
             resolved = cls.resolve_setup_video_embed(data["video_url"])
             result = {
-                "title": str(data.get("title") or "Tutorial: Como configurar Notion & Hermes Agent").strip(),
+                "title": str(
+                    data.get("title")
+                    or "Tutorial: Como configurar Notion & Hermes Agent"
+                ).strip(),
                 "description": str(
                     data.get("description")
                     or "Assista a este vídeo rápido para conectar sua chave do Notion, escolher suas páginas e ativar o Hermes."
@@ -816,7 +922,8 @@ class StaffIntegrationsService:
         resolved = cls.resolve_setup_video_embed(clean_url)
         now_iso = datetime.now(timezone.utc).isoformat()
         payload = {
-            "title": str(title or "").strip()[:160] or "Tutorial: Como configurar Notion & Hermes Agent",
+            "title": str(title or "").strip()[:160]
+            or "Tutorial: Como configurar Notion & Hermes Agent",
             "description": str(description or "").strip()[:500]
             or "Assista a este vídeo rápido para conectar sua chave do Notion, escolher suas páginas e ativar o Hermes.",
             "video_url": resolved["video_url"],
@@ -835,7 +942,9 @@ class StaffIntegrationsService:
             with open(json_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
         except Exception as exc:
-            logger.warning(f"[Integrations] Failed writing setup video JSON ({json_path}): {exc}")
+            logger.warning(
+                f"[Integrations] Failed writing setup video JSON ({json_path}): {exc}"
+            )
 
         cls._mirror_setup_video_to_db(payload)
         sync_cache_delete(cls.SETUP_VIDEO_CACHE_KEY)
@@ -888,7 +997,9 @@ class StaffIntegrationsService:
         filename = getattr(uploaded_file, "name", "tutorial.mp4") or "tutorial.mp4"
         ext = os.path.splitext(filename)[1].lower() or ".mp4"
         if ext not in cls.ALLOWED_VIDEO_EXTENSIONS:
-            raise ValueError(f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V.")
+            raise ValueError(
+                f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V."
+            )
 
         media_root = str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
         out_dir = os.path.join(media_root, "setup_videos")
@@ -942,7 +1053,12 @@ class StaffIntegrationsService:
             and (os.getenv("CLOUDINARY_API_SECRET") or "").strip()
         )
         if has_cloudinary:
-            use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in ("1", "true", "yes", "on")
+            use_celery = str(os.getenv("USE_CELERY", "false")).strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
             uname = str(getattr(staff_user, "username", "") or "programador")
             try:
                 from apps.activities.tasks import upload_setup_video_to_cloudinary_task
@@ -956,13 +1072,21 @@ class StaffIntegrationsService:
 
                     threading.Thread(
                         target=upload_setup_video_to_cloudinary_task,
-                        args=(out_path, safe_name, saved["title"], saved["description"], uname),
+                        args=(
+                            out_path,
+                            safe_name,
+                            saved["title"],
+                            saved["description"],
+                            uname,
+                        ),
                         name="setup-video-cdn",
                         daemon=True,
                     ).start()
                 saved["cdn_sync_queued"] = True
             except Exception as bg_err:
-                logger.warning(f"[Integrations] Background Cloudinary setup video dispatch skipped: {bg_err}")
+                logger.warning(
+                    f"[Integrations] Background Cloudinary setup video dispatch skipped: {bg_err}"
+                )
 
         return saved
 
@@ -979,11 +1103,15 @@ class StaffIntegrationsService:
         if not file_bytes:
             raise ValueError("Empty video file.")
         if len(file_bytes) > cls.MAX_VIDEO_UPLOAD_BYTES:
-            raise ValueError("Video file exceeds the 150 MB upload limit. For larger videos, paste a YouTube/Loom/Drive link.")
+            raise ValueError(
+                "Video file exceeds the 150 MB upload limit. For larger videos, paste a YouTube/Loom/Drive link."
+            )
 
         ext = os.path.splitext(filename or "tutorial.mp4")[1].lower()
         if ext not in cls.ALLOWED_VIDEO_EXTENSIONS:
-            raise ValueError(f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V.")
+            raise ValueError(
+                f"Unsupported video format '{ext}'. Use MP4, WebM, MOV, or M4V."
+            )
 
         uploaded_url = ""
         try:
@@ -997,7 +1125,9 @@ class StaffIntegrationsService:
                     folder="tati_ai/setup_videos",
                 )
         except Exception as cloud_err:
-            logger.warning(f"[Integrations] Cloudinary setup video upload fallback to local media: {cloud_err}")
+            logger.warning(
+                f"[Integrations] Cloudinary setup video upload fallback to local media: {cloud_err}"
+            )
 
         if not uploaded_url:
             media_root = str(getattr(settings, "MEDIA_ROOT", "") or "/app/media")
@@ -1042,7 +1172,9 @@ class StaffIntegrationsService:
         """
         token = cls.get_decrypted_secret(user, "notion_api_key")
         store = cls._get_raw_store(user)
-        notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
+        notion_cfg = (
+            store.get("notion") if isinstance(store.get("notion"), dict) else {}
+        )
         selected_ids = cls.get_selected_notion_page_ids(notion_cfg)
 
         if not token:
@@ -1084,7 +1216,8 @@ class StaffIntegrationsService:
         raw_levels = src.get("cefr_levels")
         if isinstance(raw_levels, list):
             clean_levels = [
-                lvl for lvl in VALID_CEFR_CODES
+                lvl
+                for lvl in VALID_CEFR_CODES
                 if lvl in {str(x).strip().upper() for x in raw_levels if x}
             ]
         else:
@@ -1092,9 +1225,13 @@ class StaffIntegrationsService:
         if not clean_levels:
             clean_levels = list(base["cefr_levels"])
 
-        cap_src = src.get("capabilities") if isinstance(src.get("capabilities"), dict) else {}
+        cap_src = (
+            src.get("capabilities") if isinstance(src.get("capabilities"), dict) else {}
+        )
         capabilities = {
-            "orchestrate_cefr_materials": bool(cap_src.get("orchestrate_cefr_materials", True)),
+            "orchestrate_cefr_materials": bool(
+                cap_src.get("orchestrate_cefr_materials", True)
+            ),
             "prepare_exams_for_review": bool(
                 cap_src.get(
                     "prepare_exams_for_review",
@@ -1114,33 +1251,53 @@ class StaffIntegrationsService:
                     cap_src.get("nudge_inactive_students", True),
                 )
             ),
-            "generate_monthly_report": bool(cap_src.get("generate_monthly_report", True)),
+            "generate_monthly_report": bool(
+                cap_src.get("generate_monthly_report", True)
+            ),
         }
 
-        grd_src = src.get("guardrails") if isinstance(src.get("guardrails"), dict) else {}
+        grd_src = (
+            src.get("guardrails") if isinstance(src.get("guardrails"), dict) else {}
+        )
         guardrails = {
             # Hard safety guardrails stay True by default (can never be accidentally cleared)
-            "never_change_level_autonomously": bool(grd_src.get("never_change_level_autonomously", True)),
-            "never_discuss_pricing_or_payments": bool(grd_src.get("never_discuss_pricing_or_payments", True)),
-            "require_teacher_review_for_exams": bool(grd_src.get("require_teacher_review_for_exams", True)),
-            "preserve_manual_trails_and_edits": bool(grd_src.get("preserve_manual_trails_and_edits", True)),
+            "never_change_level_autonomously": bool(
+                grd_src.get("never_change_level_autonomously", True)
+            ),
+            "never_discuss_pricing_or_payments": bool(
+                grd_src.get("never_discuss_pricing_or_payments", True)
+            ),
+            "require_teacher_review_for_exams": bool(
+                grd_src.get("require_teacher_review_for_exams", True)
+            ),
+            "preserve_manual_trails_and_edits": bool(
+                grd_src.get("preserve_manual_trails_and_edits", True)
+            ),
             "require_teacher_review_for_new_content": bool(
                 grd_src.get("require_teacher_review_for_new_content", True)
             ),
         }
 
-        ks_src = src.get("knowledge_sources") if isinstance(src.get("knowledge_sources"), dict) else {}
+        ks_src = (
+            src.get("knowledge_sources")
+            if isinstance(src.get("knowledge_sources"), dict)
+            else {}
+        )
         knowledge_sources = {
             k: bool(ks_src.get(k, default_v))
             for k, default_v in base["knowledge_sources"].items()
         }
 
-        rules_src = src.get("trail_rules") if isinstance(src.get("trail_rules"), dict) else {}
+        rules_src = (
+            src.get("trail_rules") if isinstance(src.get("trail_rules"), dict) else {}
+        )
         cadence = str(rules_src.get("evaluation_cadence") or "monthly").strip().lower()
         if cadence not in ("weekly", "biweekly", "monthly", "quarterly"):
             cadence = "monthly"
         try:
-            inactivity_days = max(2, min(int(rules_src.get("inactivity_days_threshold") or 5), 30))
+            inactivity_days = max(
+                2, min(int(rules_src.get("inactivity_days_threshold") or 5), 30)
+            )
         except (TypeError, ValueError):
             inactivity_days = 5
         try:
@@ -1159,7 +1316,9 @@ class StaffIntegrationsService:
             ).strip()[:4000],
         }
 
-        raw_refs = src.get("refinements") if isinstance(src.get("refinements"), list) else []
+        raw_refs = (
+            src.get("refinements") if isinstance(src.get("refinements"), list) else []
+        )
         refinements: List[Dict[str, Any]] = []
         seen_ref_ids: set[str] = set()
         for item in raw_refs[:60]:
@@ -1175,11 +1334,15 @@ class StaffIntegrationsService:
             refinements.append(
                 {
                     "id": rid,
-                    "scenario": str(item.get("scenario") or "Ajuste geral").strip()[:160],
+                    "scenario": str(item.get("scenario") or "Ajuste geral").strip()[
+                        :160
+                    ],
                     "issue": str(item.get("issue") or "").strip()[:500],
                     "correction": correction,
                     "active": bool(item.get("active", True)),
-                    "created_at": str(item.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                    "created_at": str(
+                        item.get("created_at") or datetime.now(timezone.utc).isoformat()
+                    ),
                 }
             )
 
@@ -1201,15 +1364,21 @@ class StaffIntegrationsService:
 
         return {
             "agent_name": agent_name,
-            "brand_name": str(src.get("brand_name") or base["brand_name"]).strip()[:100] or base["brand_name"],
+            "brand_name": str(src.get("brand_name") or base["brand_name"]).strip()[:100]
+            or base["brand_name"],
             "objective": objective,
             "audience": "",
             "cefr_levels": clean_levels,
             "floating_widget_mode": widget_mode,
-            "proactive_cefr_review_enabled": bool(src.get("proactive_cefr_review_enabled", True)),
+            "proactive_cefr_review_enabled": bool(
+                src.get("proactive_cefr_review_enabled", True)
+            ),
             "tone_style": str(
-                src.get("tone_style") if src.get("tone_style") is not None else base["tone_style"]
-            ).strip()[:1500] or base["tone_style"],
+                src.get("tone_style")
+                if src.get("tone_style") is not None
+                else base["tone_style"]
+            ).strip()[:1500]
+            or base["tone_style"],
             "celebrate_progress": bool(src.get("celebrate_progress", True)),
             "pt_fallback_when_stuck": bool(src.get("pt_fallback_when_stuck", True)),
             "capabilities": capabilities,
@@ -1240,11 +1409,23 @@ class StaffIntegrationsService:
                 return out
 
         store = cls._get_raw_store(user)
-        secrets_map = store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
-        notion_cfg = store.get("notion") if isinstance(store.get("notion"), dict) else {}
-        hermes_cfg = store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
-        gcal_cfg = store.get("google_calendar") if isinstance(store.get("google_calendar"), dict) else {}
-        heygen_cfg = store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
+        secrets_map = (
+            store.get("secrets") if isinstance(store.get("secrets"), dict) else {}
+        )
+        notion_cfg = (
+            store.get("notion") if isinstance(store.get("notion"), dict) else {}
+        )
+        hermes_cfg = (
+            store.get("hermes") if isinstance(store.get("hermes"), dict) else {}
+        )
+        gcal_cfg = (
+            store.get("google_calendar")
+            if isinstance(store.get("google_calendar"), dict)
+            else {}
+        )
+        heygen_cfg = (
+            store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
+        )
 
         masked_secrets: Dict[str, Dict[str, Any]] = {}
         for field in SECRET_FIELDS:
@@ -1254,9 +1435,19 @@ class StaffIntegrationsService:
                 "masked": mask_secret(plain) if plain else "",
             }
 
-        default_profile = "programador" if getattr(user, "is_programmer", False) else "tatiana"
-        tg_cfg = hermes_cfg.get("telegram") if isinstance(hermes_cfg.get("telegram"), dict) else {}
-        instinct_cfg = hermes_cfg.get("instinct") if isinstance(hermes_cfg.get("instinct"), dict) else {}
+        default_profile = (
+            "programador" if getattr(user, "is_programmer", False) else "tatiana"
+        )
+        tg_cfg = (
+            hermes_cfg.get("telegram")
+            if isinstance(hermes_cfg.get("telegram"), dict)
+            else {}
+        )
+        instinct_cfg = (
+            hermes_cfg.get("instinct")
+            if isinstance(hermes_cfg.get("instinct"), dict)
+            else {}
+        )
 
         channel = str(hermes_cfg.get("channel") or "dashboard").strip().lower()
         if channel not in VALID_HERMES_CHANNELS:
@@ -1273,10 +1464,18 @@ class StaffIntegrationsService:
         result = {
             "account": cls.get_account_scope(user),
             "notion": {
-                "enabled": bool(notion_cfg.get("enabled", bool(masked_secrets["notion_api_key"]["configured"]))),
+                "enabled": bool(
+                    notion_cfg.get(
+                        "enabled", bool(masked_secrets["notion_api_key"]["configured"])
+                    )
+                ),
                 "workspace_name": str(notion_cfg.get("workspace_name") or ""),
-                "default_parent_page_id": str(notion_cfg.get("default_parent_page_id") or ""),
-                "default_parent_page_url": str(notion_cfg.get("default_parent_page_url") or ""),
+                "default_parent_page_id": str(
+                    notion_cfg.get("default_parent_page_id") or ""
+                ),
+                "default_parent_page_url": str(
+                    notion_cfg.get("default_parent_page_url") or ""
+                ),
                 "api_key_configured": masked_secrets["notion_api_key"]["configured"],
                 "api_key_masked": masked_secrets["notion_api_key"]["masked"],
                 "pages": cls._normalize_notion_pages(notion_cfg.get("pages")),
@@ -1289,34 +1488,51 @@ class StaffIntegrationsService:
                 "provider": str(hermes_cfg.get("provider") or "openrouter"),
                 "model": str(hermes_cfg.get("model") or "google/gemini-2.5-flash"),
                 "custom_base_url": str(hermes_cfg.get("custom_base_url") or ""),
-                "ai_api_key_configured": masked_secrets["hermes_ai_api_key"]["configured"],
+                "ai_api_key_configured": masked_secrets["hermes_ai_api_key"][
+                    "configured"
+                ],
                 "ai_api_key_masked": masked_secrets["hermes_ai_api_key"]["masked"],
                 "channel": channel,
                 "context_mode": context_mode,
                 "max_context_turns": max_ctx_turns,
                 "enable_tati_mcp": bool(hermes_cfg.get("enable_tati_mcp", True)),
-                "sync_notion_to_hermes": bool(hermes_cfg.get("sync_notion_to_hermes", True)),
+                "sync_notion_to_hermes": bool(
+                    hermes_cfg.get("sync_notion_to_hermes", True)
+                ),
                 "persona_instructions": str(
                     hermes_cfg.get("persona_instructions")
                     or "Help Teacher Tatiana and Programmer manage all Tati_AI activities, analyze student performance, create English CEFR materials, and organize Notion."
                 ),
-                "trail_agent": cls._normalize_trail_agent_config(hermes_cfg.get("trail_agent")),
-                "mcp_servers": cls._normalize_mcp_servers(hermes_cfg.get("mcp_servers")),
-                "custom_skills": cls._normalize_custom_skills(hermes_cfg.get("custom_skills")),
+                "trail_agent": cls._normalize_trail_agent_config(
+                    hermes_cfg.get("trail_agent")
+                ),
+                "mcp_servers": cls._normalize_mcp_servers(
+                    hermes_cfg.get("mcp_servers")
+                ),
+                "custom_skills": cls._normalize_custom_skills(
+                    hermes_cfg.get("custom_skills")
+                ),
                 "plugins": cls._normalize_plugins(hermes_cfg.get("plugins")),
                 "instinct": {
                     "enabled": bool(instinct_cfg.get("enabled", False)),
-                    "name": str(instinct_cfg.get("name") or "Instinct").strip()[:60] or "Instinct",
+                    "name": str(instinct_cfg.get("name") or "Instinct").strip()[:60]
+                    or "Instinct",
                     "api_url": str(instinct_cfg.get("api_url") or "").strip()[:400],
                     "protocol": inst_proto,
                     "model": str(instinct_cfg.get("model") or "").strip()[:120],
-                    "api_key_configured": masked_secrets["instinct_api_key"]["configured"],
+                    "api_key_configured": masked_secrets["instinct_api_key"][
+                        "configured"
+                    ],
                     "api_key_masked": masked_secrets["instinct_api_key"]["masked"],
                 },
                 "telegram": {
                     "release_enabled": bool(tg_cfg.get("release_enabled", False)),
-                    "voice_notes_enabled": bool(tg_cfg.get("voice_notes_enabled", True)),
-                    "bot_token_configured": masked_secrets["telegram_bot_token"]["configured"],
+                    "voice_notes_enabled": bool(
+                        tg_cfg.get("voice_notes_enabled", True)
+                    ),
+                    "bot_token_configured": masked_secrets["telegram_bot_token"][
+                        "configured"
+                    ],
                     "bot_token_masked": masked_secrets["telegram_bot_token"]["masked"],
                     "chat_id": str(tg_cfg.get("chat_id") or ""),
                     "allowed_users": str(tg_cfg.get("allowed_users") or ""),
@@ -1324,10 +1540,19 @@ class StaffIntegrationsService:
                 "last_synced_at": hermes_cfg.get("last_synced_at"),
             },
             "google_calendar": {
-                "enabled": bool(gcal_cfg.get("enabled", masked_secrets["google_calendar_ical_url"]["configured"])),
+                "enabled": bool(
+                    gcal_cfg.get(
+                        "enabled",
+                        masked_secrets["google_calendar_ical_url"]["configured"],
+                    )
+                ),
                 "calendar_name": str(gcal_cfg.get("calendar_name") or ""),
-                "pre_class_briefing_minutes": max(5, min(int(gcal_cfg.get("pre_class_briefing_minutes") or 15), 120)),
-                "ical_url_configured": masked_secrets["google_calendar_ical_url"]["configured"],
+                "pre_class_briefing_minutes": max(
+                    5, min(int(gcal_cfg.get("pre_class_briefing_minutes") or 15), 120)
+                ),
+                "ical_url_configured": masked_secrets["google_calendar_ical_url"][
+                    "configured"
+                ],
                 "ical_url_masked": masked_secrets["google_calendar_ical_url"]["masked"],
                 "last_tested_at": gcal_cfg.get("last_tested_at"),
                 "last_upcoming_count": int(gcal_cfg.get("last_upcoming_count") or 0),
@@ -1359,28 +1584,70 @@ class StaffIntegrationsService:
         Existing encrypted secrets are preserved unless explicitly replaced or cleared.
         """
         store = cls._get_raw_store(user)
-        secrets_map = dict(store.get("secrets") or {}) if isinstance(store.get("secrets"), dict) else {}
-        notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
-        hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
-        gcal_cfg = dict(store.get("google_calendar") or {}) if isinstance(store.get("google_calendar"), dict) else {}
-        heygen_cfg = dict(store.get("heygen") or {}) if isinstance(store.get("heygen"), dict) else {}
+        secrets_map = (
+            dict(store.get("secrets") or {})
+            if isinstance(store.get("secrets"), dict)
+            else {}
+        )
+        notion_cfg = (
+            dict(store.get("notion") or {})
+            if isinstance(store.get("notion"), dict)
+            else {}
+        )
+        hermes_cfg = (
+            dict(store.get("hermes") or {})
+            if isinstance(store.get("hermes"), dict)
+            else {}
+        )
+        gcal_cfg = (
+            dict(store.get("google_calendar") or {})
+            if isinstance(store.get("google_calendar"), dict)
+            else {}
+        )
+        heygen_cfg = (
+            dict(store.get("heygen") or {})
+            if isinstance(store.get("heygen"), dict)
+            else {}
+        )
 
         # 1. Update secrets safely
         clear_keys = set(payload.get("clear_secrets") or [])
-        incoming_secrets = dict(payload.get("secrets") or {}) if isinstance(payload.get("secrets"), dict) else {}
+        incoming_secrets = (
+            dict(payload.get("secrets") or {})
+            if isinstance(payload.get("secrets"), dict)
+            else {}
+        )
 
-        notion_in = payload.get("notion") if isinstance(payload.get("notion"), dict) else {}
-        hermes_in = payload.get("hermes") if isinstance(payload.get("hermes"), dict) else {}
-        gcal_in = payload.get("google_calendar") if isinstance(payload.get("google_calendar"), dict) else {}
-        heygen_in = payload.get("heygen") if isinstance(payload.get("heygen"), dict) else {}
+        notion_in = (
+            payload.get("notion") if isinstance(payload.get("notion"), dict) else {}
+        )
+        hermes_in = (
+            payload.get("hermes") if isinstance(payload.get("hermes"), dict) else {}
+        )
+        gcal_in = (
+            payload.get("google_calendar")
+            if isinstance(payload.get("google_calendar"), dict)
+            else {}
+        )
+        heygen_in = (
+            payload.get("heygen") if isinstance(payload.get("heygen"), dict) else {}
+        )
 
         if "api_key" in notion_in and notion_in.get("api_key") is not None:
             incoming_secrets["notion_api_key"] = notion_in.get("api_key")
         if "ai_api_key" in hermes_in and hermes_in.get("ai_api_key") is not None:
             incoming_secrets["hermes_ai_api_key"] = hermes_in.get("ai_api_key")
-        if isinstance(hermes_in.get("telegram"), dict) and hermes_in["telegram"].get("bot_token") is not None:
-            incoming_secrets["telegram_bot_token"] = hermes_in["telegram"].get("bot_token")
-        if isinstance(hermes_in.get("instinct"), dict) and hermes_in["instinct"].get("api_key") is not None:
+        if (
+            isinstance(hermes_in.get("telegram"), dict)
+            and hermes_in["telegram"].get("bot_token") is not None
+        ):
+            incoming_secrets["telegram_bot_token"] = hermes_in["telegram"].get(
+                "bot_token"
+            )
+        if (
+            isinstance(hermes_in.get("instinct"), dict)
+            and hermes_in["instinct"].get("api_key") is not None
+        ):
             incoming_secrets["instinct_api_key"] = hermes_in["instinct"].get("api_key")
         if "ical_url" in gcal_in and gcal_in.get("ical_url") is not None:
             incoming_secrets["google_calendar_ical_url"] = gcal_in.get("ical_url")
@@ -1402,96 +1669,162 @@ class StaffIntegrationsService:
             if "enabled" in notion_in:
                 notion_cfg["enabled"] = bool(notion_in.get("enabled"))
             if "workspace_name" in notion_in:
-                notion_cfg["workspace_name"] = str(notion_in.get("workspace_name") or "").strip()[:150]
+                notion_cfg["workspace_name"] = str(
+                    notion_in.get("workspace_name") or ""
+                ).strip()[:150]
             if "default_parent_page_url" in notion_in:
-                parent_url = str(notion_in.get("default_parent_page_url") or "").strip()[:500]
+                parent_url = str(
+                    notion_in.get("default_parent_page_url") or ""
+                ).strip()[:500]
                 notion_cfg["default_parent_page_url"] = parent_url
                 if parent_url and not notion_in.get("default_parent_page_id"):
                     notion_cfg["default_parent_page_id"] = extract_notion_id(parent_url)
             if "default_parent_page_id" in notion_in:
                 raw_pid = str(notion_in.get("default_parent_page_id") or "").strip()
-                notion_cfg["default_parent_page_id"] = extract_notion_id(raw_pid) if raw_pid else ""
+                notion_cfg["default_parent_page_id"] = (
+                    extract_notion_id(raw_pid) if raw_pid else ""
+                )
             if "pages" in notion_in and isinstance(notion_in.get("pages"), list):
-                notion_cfg["pages"] = cls._normalize_notion_pages(notion_in.get("pages"))
+                notion_cfg["pages"] = cls._normalize_notion_pages(
+                    notion_in.get("pages")
+                )
 
         # 3. Update Hermes Agent settings (provider, model, channel: whatsapp/telegram/dashboard)
         if hermes_in:
             if "enabled" in hermes_in:
                 hermes_cfg["enabled"] = bool(hermes_in.get("enabled"))
             if "provider" in hermes_in:
-                hermes_cfg["provider"] = str(hermes_in.get("provider") or "openrouter").strip().lower()[:60]
+                hermes_cfg["provider"] = (
+                    str(hermes_in.get("provider") or "openrouter").strip().lower()[:60]
+                )
             if "model" in hermes_in:
                 hermes_cfg["model"] = str(hermes_in.get("model") or "").strip()[:160]
             if "custom_base_url" in hermes_in:
-                hermes_cfg["custom_base_url"] = str(hermes_in.get("custom_base_url") or "").strip()[:300]
+                hermes_cfg["custom_base_url"] = str(
+                    hermes_in.get("custom_base_url") or ""
+                ).strip()[:300]
             if "channel" in hermes_in:
                 ch = str(hermes_in.get("channel") or "dashboard").strip().lower()
-                hermes_cfg["channel"] = ch if ch in VALID_HERMES_CHANNELS else "dashboard"
+                hermes_cfg["channel"] = (
+                    ch if ch in VALID_HERMES_CHANNELS else "dashboard"
+                )
             if "context_mode" in hermes_in:
                 cm = str(hermes_in.get("context_mode") or "large").strip().lower()
-                hermes_cfg["context_mode"] = cm if cm in VALID_CONTEXT_MODES else "large"
+                hermes_cfg["context_mode"] = (
+                    cm if cm in VALID_CONTEXT_MODES else "large"
+                )
             if "max_context_turns" in hermes_in:
                 try:
-                    hermes_cfg["max_context_turns"] = max(4, min(int(hermes_in.get("max_context_turns") or 20), 40))
+                    hermes_cfg["max_context_turns"] = max(
+                        4, min(int(hermes_in.get("max_context_turns") or 20), 40)
+                    )
                 except (TypeError, ValueError):
                     hermes_cfg["max_context_turns"] = 20
             if "enable_tati_mcp" in hermes_in:
                 hermes_cfg["enable_tati_mcp"] = bool(hermes_in.get("enable_tati_mcp"))
             if "sync_notion_to_hermes" in hermes_in:
-                hermes_cfg["sync_notion_to_hermes"] = bool(hermes_in.get("sync_notion_to_hermes"))
+                hermes_cfg["sync_notion_to_hermes"] = bool(
+                    hermes_in.get("sync_notion_to_hermes")
+                )
             if "persona_instructions" in hermes_in:
-                hermes_cfg["persona_instructions"] = str(hermes_in.get("persona_instructions") or "").strip()[:4000]
-            if "trail_agent" in hermes_in and isinstance(hermes_in.get("trail_agent"), dict):
-                merged_ta = cls._normalize_trail_agent_config(hermes_cfg.get("trail_agent"))
+                hermes_cfg["persona_instructions"] = str(
+                    hermes_in.get("persona_instructions") or ""
+                ).strip()[:4000]
+            if "trail_agent" in hermes_in and isinstance(
+                hermes_in.get("trail_agent"), dict
+            ):
+                merged_ta = cls._normalize_trail_agent_config(
+                    hermes_cfg.get("trail_agent")
+                )
                 ta_in = hermes_in["trail_agent"]
                 for k, v in ta_in.items():
-                    if k in ("capabilities", "guardrails", "knowledge_sources", "trail_rules") and isinstance(v, dict):
+                    if k in (
+                        "capabilities",
+                        "guardrails",
+                        "knowledge_sources",
+                        "trail_rules",
+                    ) and isinstance(v, dict):
                         merged_ta[k] = {**merged_ta.get(k, {}), **v}
                     else:
                         merged_ta[k] = v
                 hermes_cfg["trail_agent"] = cls._normalize_trail_agent_config(merged_ta)
-            if "mcp_servers" in hermes_in and isinstance(hermes_in.get("mcp_servers"), list):
-                hermes_cfg["mcp_servers"] = cls._normalize_mcp_servers(hermes_in.get("mcp_servers"))
-            if "custom_skills" in hermes_in and isinstance(hermes_in.get("custom_skills"), list):
-                hermes_cfg["custom_skills"] = cls._normalize_custom_skills(hermes_in.get("custom_skills"))
+            if "mcp_servers" in hermes_in and isinstance(
+                hermes_in.get("mcp_servers"), list
+            ):
+                hermes_cfg["mcp_servers"] = cls._normalize_mcp_servers(
+                    hermes_in.get("mcp_servers")
+                )
+            if "custom_skills" in hermes_in and isinstance(
+                hermes_in.get("custom_skills"), list
+            ):
+                hermes_cfg["custom_skills"] = cls._normalize_custom_skills(
+                    hermes_in.get("custom_skills")
+                )
             if "plugins" in hermes_in and isinstance(hermes_in.get("plugins"), list):
                 hermes_cfg["plugins"] = cls._normalize_plugins(hermes_in.get("plugins"))
             if isinstance(hermes_in.get("instinct"), dict):
                 inst_in = hermes_in["instinct"]
-                inst_cur = dict(hermes_cfg.get("instinct") or {}) if isinstance(hermes_cfg.get("instinct"), dict) else {}
+                inst_cur = (
+                    dict(hermes_cfg.get("instinct") or {})
+                    if isinstance(hermes_cfg.get("instinct"), dict)
+                    else {}
+                )
                 if "enabled" in inst_in:
                     inst_cur["enabled"] = bool(inst_in.get("enabled"))
                 if "name" in inst_in:
-                    inst_cur["name"] = str(inst_in.get("name") or "Instinct").strip()[:60] or "Instinct"
+                    inst_cur["name"] = (
+                        str(inst_in.get("name") or "Instinct").strip()[:60]
+                        or "Instinct"
+                    )
                 if "api_url" in inst_in:
-                    inst_cur["api_url"] = str(inst_in.get("api_url") or "").strip()[:400]
+                    inst_cur["api_url"] = str(inst_in.get("api_url") or "").strip()[
+                        :400
+                    ]
                 if "protocol" in inst_in:
                     pr = str(inst_in.get("protocol") or "auto").strip().lower()
-                    inst_cur["protocol"] = pr if pr in VALID_INSTINCT_PROTOCOLS else "auto"
+                    inst_cur["protocol"] = (
+                        pr if pr in VALID_INSTINCT_PROTOCOLS else "auto"
+                    )
                 if "model" in inst_in:
                     inst_cur["model"] = str(inst_in.get("model") or "").strip()[:120]
                 hermes_cfg["instinct"] = inst_cur
             # Programmers can optionally customize their test profile name; teacher stays on 'tatiana'
             if "profile_name" in hermes_in and getattr(user, "is_programmer", False):
-                clean_prof = re.sub(r"[^a-z0-9_\-]", "", str(hermes_in.get("profile_name") or "").lower().strip())[:32]
+                clean_prof = re.sub(
+                    r"[^a-z0-9_\-]",
+                    "",
+                    str(hermes_in.get("profile_name") or "").lower().strip(),
+                )[:32]
                 if clean_prof:
                     hermes_cfg["profile_name"] = clean_prof
 
             if isinstance(hermes_in.get("telegram"), dict):
                 tg_in = hermes_in["telegram"]
-                tg_cur = dict(hermes_cfg.get("telegram") or {}) if isinstance(hermes_cfg.get("telegram"), dict) else {}
+                tg_cur = (
+                    dict(hermes_cfg.get("telegram") or {})
+                    if isinstance(hermes_cfg.get("telegram"), dict)
+                    else {}
+                )
                 if "release_enabled" in tg_in and getattr(user, "is_programmer", False):
                     tg_cur["release_enabled"] = bool(tg_in.get("release_enabled"))
                 if "voice_notes_enabled" in tg_in:
-                    tg_cur["voice_notes_enabled"] = bool(tg_in.get("voice_notes_enabled"))
+                    tg_cur["voice_notes_enabled"] = bool(
+                        tg_in.get("voice_notes_enabled")
+                    )
                 if "chat_id" in tg_in:
                     tg_cur["chat_id"] = str(tg_in.get("chat_id") or "").strip()[:80]
                 if "allowed_users" in tg_in:
-                    tg_cur["allowed_users"] = str(tg_in.get("allowed_users") or "").strip()[:200]
+                    tg_cur["allowed_users"] = str(
+                        tg_in.get("allowed_users") or ""
+                    ).strip()[:200]
                 hermes_cfg["telegram"] = tg_cur
 
             # Guard: keep channel locked to 'dashboard' while Telegram is not yet released
-            tg_state = hermes_cfg.get("telegram") if isinstance(hermes_cfg.get("telegram"), dict) else {}
+            tg_state = (
+                hermes_cfg.get("telegram")
+                if isinstance(hermes_cfg.get("telegram"), dict)
+                else {}
+            )
             if not bool(tg_state.get("release_enabled", False)):
                 hermes_cfg["channel"] = "dashboard"
 
@@ -1503,11 +1836,14 @@ class StaffIntegrationsService:
             if "enabled" in gcal_in:
                 gcal_cfg["enabled"] = bool(gcal_in.get("enabled"))
             if "calendar_name" in gcal_in:
-                gcal_cfg["calendar_name"] = str(gcal_in.get("calendar_name") or "").strip()[:140]
+                gcal_cfg["calendar_name"] = str(
+                    gcal_in.get("calendar_name") or ""
+                ).strip()[:140]
             if "pre_class_briefing_minutes" in gcal_in:
                 try:
                     gcal_cfg["pre_class_briefing_minutes"] = max(
-                        5, min(int(gcal_in.get("pre_class_briefing_minutes") or 15), 120)
+                        5,
+                        min(int(gcal_in.get("pre_class_briefing_minutes") or 15), 120),
                     )
                 except (TypeError, ValueError):
                     gcal_cfg["pre_class_briefing_minutes"] = 15
@@ -1516,9 +1852,13 @@ class StaffIntegrationsService:
             if "enabled" in heygen_in:
                 heygen_cfg["enabled"] = bool(heygen_in.get("enabled"))
             if "avatar_id" in heygen_in:
-                heygen_cfg["avatar_id"] = str(heygen_in.get("avatar_id") or "").strip()[:180]
+                heygen_cfg["avatar_id"] = str(heygen_in.get("avatar_id") or "").strip()[
+                    :180
+                ]
             if "voice_id" in heygen_in:
-                heygen_cfg["voice_id"] = str(heygen_in.get("voice_id") or "").strip()[:180]
+                heygen_cfg["voice_id"] = str(heygen_in.get("voice_id") or "").strip()[
+                    :180
+                ]
 
         now_iso = datetime.now(timezone.utc).isoformat()
         store["secrets"] = secrets_map
@@ -1531,13 +1871,19 @@ class StaffIntegrationsService:
         store["updated_at"] = now_iso
 
         cls._save_raw_store(user, store)
-        logger.info(f"[Integrations] Updated Notion+Hermes config for '{user.username}' (role={user.role})")
+        logger.info(
+            f"[Integrations] Updated Notion+Hermes config for '{user.username}' (role={user.role})"
+        )
         return cls.get_public_config(user)
 
     @classmethod
     def mark_hermes_synced(cls, user, synced_at_iso: str) -> None:
         store = cls._get_raw_store(user)
-        hermes_cfg = dict(store.get("hermes") or {}) if isinstance(store.get("hermes"), dict) else {}
+        hermes_cfg = (
+            dict(store.get("hermes") or {})
+            if isinstance(store.get("hermes"), dict)
+            else {}
+        )
         hermes_cfg["last_synced_at"] = synced_at_iso
         store["hermes"] = hermes_cfg
         cls._save_raw_store(user, store)
@@ -1559,8 +1905,19 @@ class StaffIntegrationsService:
     ) -> List[Dict[str, Any]]:
         now_iso = datetime.now(timezone.utc).isoformat()
         store = cls._get_raw_store(user)
-        hist = list(store.get("hermes_chat_history") or []) if isinstance(store.get("hermes_chat_history"), list) else []
-        hist.append({"id": uuid.uuid4().hex[:10], "role": "user", "content": user_msg, "created_at": now_iso})
+        hist = (
+            list(store.get("hermes_chat_history") or [])
+            if isinstance(store.get("hermes_chat_history"), list)
+            else []
+        )
+        hist.append(
+            {
+                "id": uuid.uuid4().hex[:10],
+                "role": "user",
+                "content": user_msg,
+                "created_at": now_iso,
+            }
+        )
         assistant_entry: Dict[str, Any] = {
             "id": uuid.uuid4().hex[:10],
             "role": "assistant",
@@ -1581,7 +1938,9 @@ class StaffIntegrationsService:
                     "url": a.get("url"),
                 }
                 for a in actions
-                if isinstance(a, dict) and a.get("ok") and (a.get("dashboard_url") or a.get("url"))
+                if isinstance(a, dict)
+                and a.get("ok")
+                and (a.get("dashboard_url") or a.get("url"))
             ]
         hist.append(assistant_entry)
         hist = hist[-80:]
@@ -1608,7 +1967,9 @@ class StaffIntegrationsService:
         cls._save_raw_store(user, store)
 
     @classmethod
-    def clear_hermes_chat_history(cls, user, clear_active_session: bool = False) -> List[Dict[str, Any]]:
+    def clear_hermes_chat_history(
+        cls, user, clear_active_session: bool = False
+    ) -> List[Dict[str, Any]]:
         store = cls._get_raw_store(user)
         store["hermes_chat_history"] = []
         if clear_active_session:
@@ -1621,20 +1982,26 @@ class StaffIntegrationsService:
         if obj.get("object") == "database":
             title_arr = obj.get("title") or []
             if isinstance(title_arr, list):
-                txt = "".join(t.get("plain_text", "") for t in title_arr if isinstance(t, dict)).strip()
+                txt = "".join(
+                    t.get("plain_text", "") for t in title_arr if isinstance(t, dict)
+                ).strip()
                 if txt:
                     return txt
         props = obj.get("properties") if isinstance(obj.get("properties"), dict) else {}
         for prop_val in props.values():
             if isinstance(prop_val, dict) and prop_val.get("type") == "title":
                 title_arr = prop_val.get("title") or []
-                txt = "".join(t.get("plain_text", "") for t in title_arr if isinstance(t, dict)).strip()
+                txt = "".join(
+                    t.get("plain_text", "") for t in title_arr if isinstance(t, dict)
+                ).strip()
                 if txt:
                     return txt
         return "Untitled Notion Item"
 
     @classmethod
-    def test_notion_connection(cls, user, override_token: Optional[str] = None) -> Dict[str, Any]:
+    def test_notion_connection(
+        cls, user, override_token: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Tests the user's Notion integration token live against Notion API (/v1/users/me + /v1/search)
         and discovers pages & databases shared with the integration for 1-click import.
@@ -1674,8 +2041,14 @@ class StaffIntegrationsService:
                     }
 
                 me_data = me_res.json()
-                bot_info = me_data.get("bot") if isinstance(me_data.get("bot"), dict) else {}
-                workspace_name = bot_info.get("workspace_name") or me_data.get("name") or "Notion Workspace"
+                bot_info = (
+                    me_data.get("bot") if isinstance(me_data.get("bot"), dict) else {}
+                )
+                workspace_name = (
+                    bot_info.get("workspace_name")
+                    or me_data.get("name")
+                    or "Notion Workspace"
+                )
 
             # Paginate ALL accessible pages, databases & Wikis (including parent breadcrumbs)
             from shared.notion_client import NotionClient
@@ -1689,7 +2062,11 @@ class StaffIntegrationsService:
 
             try:
                 store = cls._get_raw_store(user)
-                notion_cfg = dict(store.get("notion") or {}) if isinstance(store.get("notion"), dict) else {}
+                notion_cfg = (
+                    dict(store.get("notion") or {})
+                    if isinstance(store.get("notion"), dict)
+                    else {}
+                )
                 notion_cfg["last_tested_at"] = now_iso
                 notion_cfg["last_test_status"] = "connected"
                 if not notion_cfg.get("workspace_name") and workspace_name:
@@ -1714,7 +2091,9 @@ class StaffIntegrationsService:
                 "discovered_pages": [],
             }
         except Exception as e:
-            logger.warning(f"[Integrations] Notion test error for '{user.username}': {e}")
+            logger.warning(
+                f"[Integrations] Notion test error for '{user.username}': {e}"
+            )
             return {
                 "ok": False,
                 "error": f"Connection error: {e}",
@@ -1741,12 +2120,18 @@ class StaffIntegrationsService:
                 "events": [],
             }
 
-        res = GoogleCalendarIcsService.fetch_upcoming_classes(url, days_ahead=days_ahead)
+        res = GoogleCalendarIcsService.fetch_upcoming_classes(
+            url, days_ahead=days_ahead
+        )
         if res.get("ok"):
             now_iso = datetime.now(timezone.utc).isoformat()
             try:
                 store = cls._get_raw_store(user)
-                gcal_cfg = dict(store.get("google_calendar") or {}) if isinstance(store.get("google_calendar"), dict) else {}
+                gcal_cfg = (
+                    dict(store.get("google_calendar") or {})
+                    if isinstance(store.get("google_calendar"), dict)
+                    else {}
+                )
                 gcal_cfg["last_tested_at"] = now_iso
                 gcal_cfg["last_upcoming_count"] = int(res.get("count") or 0)
                 if not gcal_cfg.get("calendar_name") and res.get("calendar_name"):
@@ -1758,13 +2143,23 @@ class StaffIntegrationsService:
         return res
 
     @classmethod
-    def get_upcoming_calendar_classes(cls, user, *, days_ahead: int = 7) -> Dict[str, Any]:
+    def get_upcoming_calendar_classes(
+        cls, user, *, days_ahead: int = 7
+    ) -> Dict[str, Any]:
         from shared.agent_phase2_service import GoogleCalendarIcsService
 
         url = cls.get_decrypted_secret(user, "google_calendar_ical_url")
         if not url:
-            return {"ok": True, "configured": False, "calendar_name": "", "count": 0, "events": []}
-        res = GoogleCalendarIcsService.fetch_upcoming_classes(url, days_ahead=days_ahead)
+            return {
+                "ok": True,
+                "configured": False,
+                "calendar_name": "",
+                "count": 0,
+                "events": [],
+            }
+        res = GoogleCalendarIcsService.fetch_upcoming_classes(
+            url, days_ahead=days_ahead
+        )
         res["configured"] = True
         return res
 
@@ -1774,7 +2169,9 @@ class StaffIntegrationsService:
         if user is None:
             return {"enabled": False, "api_key": "", "avatar_id": "", "voice_id": ""}
         store = cls._get_raw_store(user)
-        heygen_cfg = store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
+        heygen_cfg = (
+            store.get("heygen") if isinstance(store.get("heygen"), dict) else {}
+        )
         api_key = cls.get_decrypted_secret(user, "heygen_api_key")
         return {
             "enabled": bool(heygen_cfg.get("enabled", False)),
@@ -1817,7 +2214,11 @@ class StaffIntegrationsService:
             now_iso = datetime.now(timezone.utc).isoformat()
             try:
                 store = cls._get_raw_store(user)
-                heygen_cfg = dict(store.get("heygen") or {}) if isinstance(store.get("heygen"), dict) else {}
+                heygen_cfg = (
+                    dict(store.get("heygen") or {})
+                    if isinstance(store.get("heygen"), dict)
+                    else {}
+                )
                 heygen_cfg["last_tested_at"] = now_iso
                 heygen_cfg["last_test_status"] = f"ok ({len(avatars)} avatares)"
                 store["heygen"] = heygen_cfg
@@ -1830,7 +2231,9 @@ class StaffIntegrationsService:
                 "sample_avatars": [
                     {
                         "avatar_id": str(a.get("avatar_id") or ""),
-                        "avatar_name": str(a.get("avatar_name") or a.get("avatar_id") or ""),
+                        "avatar_name": str(
+                            a.get("avatar_name") or a.get("avatar_id") or ""
+                        ),
                     }
                     for a in avatars[:12]
                     if isinstance(a, dict)

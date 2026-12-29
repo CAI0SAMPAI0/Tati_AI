@@ -4,20 +4,19 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from groq import Groq
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.authentication.models import User
 from shared.ai_keys import get_groq_keys
 from shared.prompt_manager import PromptManager
 from ..models import Conversation, Message
-from ..schemas import ConversationOut, CreateConversationInput, MessageOut
 
 logger = logging.getLogger(__name__)
 
 
 class ConversationService:
     @staticmethod
-    def list_conversations(user: User) -> List[ConversationOut]:
+    def list_conversations(user: User) -> List[dict]:
         from shared.cache import sync_cache_get, sync_cache_set
 
         uname = str(getattr(user, "username", "") or "").strip().lower()
@@ -30,7 +29,9 @@ class ConversationService:
         convs = (
             Conversation.objects.filter(username=user.username)
             .order_by("-updated_at")
-            .only("id", "title", "model", "is_simulation", "created_at", "updated_at")[:50]
+            .only("id", "title", "model", "is_simulation", "created_at", "updated_at")[
+                :50
+            ]
         )
         res = [
             {
@@ -48,38 +49,37 @@ class ConversationService:
         return res
 
     @staticmethod
-    def create_conversation(
-        user: User, data: CreateConversationInput
-    ) -> ConversationOut:
+    def create_conversation(user: User, data: dict) -> dict:
         from shared.cache import invalidate_user_conversations_cache
 
         now_str = datetime.now(timezone.utc).isoformat()
         new_id = str(uuid.uuid4())
         sim_uuid = None
-        if data.simulation_id:
+        simulation_id = data.get("simulation_id")
+        if simulation_id:
             try:
-                sim_uuid = uuid.UUID(str(data.simulation_id).replace("cefr_sim_", ""))
+                sim_uuid = uuid.UUID(str(simulation_id).replace("cefr_sim_", ""))
             except Exception:
                 sim_uuid = None
         conv = Conversation.objects.create(
             id=new_id,
             username=user.username,
-            title=data.title or "Nova Conversa com a Teacher Tati",
-            model=data.model or "groq/openai/gpt-oss-20b",
-            is_simulation=data.is_simulation,
+            title=data.get("title") or "Nova Conversa com a Teacher Tati",
+            model=data.get("model") or "groq/openai/gpt-oss-20b",
+            is_simulation=bool(data.get("is_simulation", False)),
             simulation_id=sim_uuid,
             created_at=now_str,
             updated_at=now_str,
         )
         invalidate_user_conversations_cache(user.username)
-        return ConversationOut(
-            id=conv.id,
-            title=conv.title,
-            model=conv.model,
-            is_simulation=bool(conv.is_simulation),
-            created_at=conv.created_at,
-            updated_at=conv.updated_at,
-        )
+        return {
+            "id": conv.id,
+            "title": conv.title,
+            "model": conv.model,
+            "is_simulation": bool(conv.is_simulation),
+            "created_at": conv.created_at,
+            "updated_at": conv.updated_at,
+        }
 
     @staticmethod
     def _is_conv_owner(conv: Conversation, user: User) -> bool:
@@ -88,7 +88,7 @@ class ConversationService:
         return bool(conv_owner and req_owner and conv_owner == req_owner)
 
     @staticmethod
-    def get_messages(user: User, conversation_id: str) -> List[MessageOut]:
+    def get_messages(user: User, conversation_id: str) -> List[dict]:
         conv = Conversation.objects.filter(id=conversation_id).first()
         if not conv:
             raise HttpError(404, "Conversa não encontrada.")
@@ -97,14 +97,14 @@ class ConversationService:
 
         msgs = Message.objects.filter(session_id=conversation_id).order_by("created_at")
         return [
-            MessageOut(
-                id=m.id,
-                session_id=m.session_id,
-                role=m.role,
-                content=m.content,
-                audio_b64=m.audio_b64,
-                created_at=m.created_at.isoformat() if m.created_at else None,
-            )
+            {
+                "id": str(m.id),
+                "session_id": m.session_id,
+                "role": m.role,
+                "content": m.content,
+                "audio_b64": m.audio_b64,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            }
             for m in msgs
         ]
 
@@ -126,7 +126,9 @@ class ConversationService:
 
         try:
             msg_uuid = uuid.UUID(str(message_id))
-            msg = Message.objects.filter(session_id=conversation_id, id=msg_uuid).first()
+            msg = Message.objects.filter(
+                session_id=conversation_id, id=msg_uuid
+            ).first()
         except Exception:
             msg = None
 
@@ -134,9 +136,14 @@ class ConversationService:
             raise HttpError(404, "Mensagem não encontrada.")
 
         if msg.role != "user":
-            raise HttpError(400, "Apenas mensagens enviadas pelo aluno podem ser editadas.")
+            raise HttpError(
+                400, "Apenas mensagens enviadas pelo aluno podem ser editadas."
+            )
 
-        if str(getattr(msg, "username", "") or "").strip().lower() != str(getattr(user, "username", "") or "").strip().lower():
+        if (
+            str(getattr(msg, "username", "") or "").strip().lower()
+            != str(getattr(user, "username", "") or "").strip().lower()
+        ):
             raise HttpError(403, "Apenas o autor pode editar esta mensagem.")
 
         # 1. Atualiza a mensagem do aluno
@@ -177,13 +184,18 @@ class ConversationService:
         from shared.cache import invalidate_user_conversations_cache
 
         user_conv_ids = list(
-            Conversation.objects.filter(username=user.username).values_list("id", flat=True)
+            Conversation.objects.filter(username=user.username).values_list(
+                "id", flat=True
+            )
         )
         if user_conv_ids:
             Message.objects.filter(session_id__in=user_conv_ids).delete()
             Conversation.objects.filter(id__in=user_conv_ids).delete()
         invalidate_user_conversations_cache(user.username)
-        return {"ok": True, "message": "Todas as conversas foram removidas com sucesso."}
+        return {
+            "ok": True,
+            "message": "Todas as conversas foram removidas com sucesso.",
+        }
 
     @staticmethod
     def delete_conversation(user: User, conversation_id: str) -> dict:

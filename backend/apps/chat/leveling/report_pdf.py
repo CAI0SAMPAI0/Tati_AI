@@ -97,7 +97,9 @@ def generate_pdf_report(
     story.append(Paragraph("Teacher Tati AI • ENGLISH ACADEMY", subtitle_style))
     story.append(Spacer(1, 4))
     story.append(Paragraph("CEFR English Diagnostic Assessment Report", title_style))
-    story.append(Paragraph(f"Official Diagnostic Evaluation — {safe_date_str}", subtitle_style))
+    story.append(
+        Paragraph(f"Official Diagnostic Evaluation — {safe_date_str}", subtitle_style)
+    )
     story.append(Spacer(1, 14))
 
     # 2. Student Info & Level Card
@@ -113,7 +115,9 @@ def generate_pdf_report(
                 f"<b>Assigned Level</b><br/><br/>"
                 f"<font size=28 color='#7c3aed'><b>{safe_new_level}</b></font><br/><br/>"
                 f"<font size=8.5 color='#64748b'>CEFR Standard</font>",
-                ParagraphStyle("CenterLevel", parent=normal_style, alignment=TA_CENTER, leading=16),
+                ParagraphStyle(
+                    "CenterLevel", parent=normal_style, alignment=TA_CENTER, leading=16
+                ),
             ),
         ]
     ]
@@ -134,7 +138,15 @@ def generate_pdf_report(
 
     # 3. Score Breakdown by Level
     story.append(Paragraph("1. Level Performance Breakdown", section_title))
-    table_data = [["CEFR Level", "Questions Answered", "Correct Answers", "Proficiency Score", "Status"]]
+    table_data = [
+        [
+            "CEFR Level",
+            "Questions Answered",
+            "Correct Answers",
+            "Proficiency Score",
+            "Status",
+        ]
+    ]
 
     total_q = 0
     total_c = 0
@@ -145,7 +157,9 @@ def generate_pdf_report(
         total_q += tot
         total_c += corr
         pct = (corr / tot * 100) if tot > 0 else 0
-        status = "Mastered" if pct >= 80 else ("Competent" if pct >= 50 else "Developing")
+        status = (
+            "Mastered" if pct >= 80 else ("Competent" if pct >= 50 else "Developing")
+        )
         table_data.append(
             [
                 lvl,
@@ -189,7 +203,11 @@ def generate_pdf_report(
     story.append(Spacer(1, 16))
 
     # 4. Detailed Questions, Mistakes & Corrections
-    story.append(Paragraph("2. Detailed Answers, Mistakes & Pedagogical Corrections", section_title))
+    story.append(
+        Paragraph(
+            "2. Detailed Answers, Mistakes & Pedagogical Corrections", section_title
+        )
+    )
     story.append(
         Paragraph(
             "Below is the complete transcript of questions answered during the diagnostic assessment, "
@@ -215,29 +233,52 @@ def generate_pdf_report(
         )
 
         detail_flowables = [
-            Paragraph(f"<b>Question {idx} ({lvl})</b>: {q_text} — {status_tag}", bold_style),
+            Paragraph(
+                f"<b>Question {idx} ({lvl})</b>: {q_text} — {status_tag}", bold_style
+            ),
             Spacer(1, 2),
-            Paragraph(f"<b>Your Answer:</b> <i>\"{u_ans}\"</i>", normal_style),
+            Paragraph(f'<b>Your Answer:</b> <i>"{u_ans}"</i>', normal_style),
         ]
 
         if mistakes:
-            m_str = xml_escape("; ".join(str(x) for x in mistakes) if isinstance(mistakes, list) else str(mistakes))
+            m_str = xml_escape(
+                "; ".join(str(x) for x in mistakes)
+                if isinstance(mistakes, list)
+                else str(mistakes)
+            )
             detail_flowables.append(
-                Paragraph(f"<font color='#dc2626'><b>Mistake identified:</b></font> {m_str}", normal_style)
+                Paragraph(
+                    f"<font color='#dc2626'><b>Mistake identified:</b></font> {m_str}",
+                    normal_style,
+                )
             )
 
         if corrections:
-            c_str = xml_escape("; ".join(str(x) for x in corrections) if isinstance(corrections, list) else str(corrections))
+            c_str = xml_escape(
+                "; ".join(str(x) for x in corrections)
+                if isinstance(corrections, list)
+                else str(corrections)
+            )
             detail_flowables.append(
-                Paragraph(f"<font color='#16a34a'><b>Teacher Tati's Correction:</b></font> {c_str}", normal_style)
+                Paragraph(
+                    f"<font color='#16a34a'><b>Teacher Tati's Correction:</b></font> {c_str}",
+                    normal_style,
+                )
             )
 
         if feedback:
-            detail_flowables.append(Paragraph(f"<b>Feedback &amp; Tip:</b> {feedback}", normal_style))
+            detail_flowables.append(
+                Paragraph(f"<b>Feedback &amp; Tip:</b> {feedback}", normal_style)
+            )
 
         detail_flowables.append(Spacer(1, 6))
         detail_flowables.append(
-            HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceAfter=6)
+            HRFlowable(
+                width="100%",
+                thickness=0.5,
+                color=colors.HexColor("#e2e8f0"),
+                spaceAfter=6,
+            )
         )
 
         story.append(KeepTogether(detail_flowables))
@@ -256,7 +297,12 @@ def generate_pdf_report(
     story.append(
         Paragraph(
             "Teacher Tatiana Duarte • Teacher Tati AI",
-            ParagraphStyle("Sign", parent=normal_style, fontName="Helvetica-Bold", textColor=primary_color),
+            ParagraphStyle(
+                "Sign",
+                parent=normal_style,
+                fontName="Helvetica-Bold",
+                textColor=primary_color,
+            ),
         )
     )
 

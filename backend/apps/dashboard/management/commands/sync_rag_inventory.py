@@ -7,7 +7,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.stdout.write("Iniciando varredura de materiais existentes no RAG...")
-        result = ExistingMaterialsSyncService.sync_all(include_notion=False, broadcast=False)
+        result = ExistingMaterialsSyncService.sync_all(
+            include_notion=False, broadcast=False
+        )
         self.stdout.write(
             self.style.SUCCESS(
                 f"Sucesso! {result['imported_count']} materiais novos importados e "

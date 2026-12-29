@@ -4,7 +4,6 @@ from apps.authentication.models import User, UserRole
 from shared.prompt_manager import PromptManager
 from ..models import TrimestralExam
 
-
 # Lista opcional de usernames liberados além da equipe (role-based) — exclusivamente via ambiente.
 _env_allowed = {
     u.strip().lower()
@@ -15,12 +14,16 @@ _env_allowed = {
 ALLOWED_USERNAMES = set(_env_allowed)
 
 
-EXAMS_FOR_ALL = os.getenv("TRIMESTRAL_EXAMS_FOR_ALL", "false").strip().lower() in ("true", "1", "yes")
+EXAMS_FOR_ALL = os.getenv("TRIMESTRAL_EXAMS_FOR_ALL", "false").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
 
 
 CEFR_OFFICIAL_GUIDELINES_URL = (
     "https://rm.coe.int/CoERMPublicCommonSearchServices/DisplayDCTMContent?documentId=090000168045bb52",
-    "https://www.coe.int/en/web/common-european-framework-reference-languages/table-3-cefr-3.3-common-reference-levels-qualitative-aspects-of-spoken-language-use"
+    "https://www.coe.int/en/web/common-european-framework-reference-languages/table-3-cefr-3.3-common-reference-levels-qualitative-aspects-of-spoken-language-use",
 )
 
 
@@ -232,7 +235,8 @@ def is_user_authorized(user_or_username: Any) -> bool:
             or getattr(user, "is_superuser", False)
             or getattr(user, "is_teacher", False)
             or getattr(user, "is_programmer", False)
-            or str(getattr(user, "role", "")).strip().lower() in (
+            or str(getattr(user, "role", "")).strip().lower()
+            in (
                 UserRole.PROGRAMADOR,
                 UserRole.PROFESSOR,
                 "admin",

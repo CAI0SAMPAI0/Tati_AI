@@ -37,14 +37,18 @@ def _acquire_db_advisory_lock(lock_key: str) -> bool:
             row = cursor.fetchone()
             return bool(row and row[0])
     except (OperationalError, DatabaseError) as e:
-        logger.warning(f"[Scheduler] Conexão instável ao tentar obter advisory lock '{lock_key}': {e}")
+        logger.warning(
+            f"[Scheduler] Conexão instável ao tentar obter advisory lock '{lock_key}': {e}"
+        )
         try:
             connection.close()
         except Exception:
             pass
         return False
     except Exception as e:
-        logger.warning(f"[Scheduler] Erro ao tentar obter advisory lock '{lock_key}': {e}")
+        logger.warning(
+            f"[Scheduler] Erro ao tentar obter advisory lock '{lock_key}': {e}"
+        )
         return True
 
 
@@ -85,7 +89,11 @@ class BackgroundNotificationRunner:
             if _scheduler_started:
                 return
 
-            is_serverless = os.getenv("SERVERLESS", "false").lower() in ("true", "1", "yes")
+            is_serverless = os.getenv("SERVERLESS", "false").lower() in (
+                "true",
+                "1",
+                "yes",
+            )
             enable_scheduler = os.getenv(
                 "ENABLE_NOTIFICATION_SCHEDULER", "false" if is_serverless else "true"
             ).lower() in ("true", "1", "yes")
@@ -97,7 +105,9 @@ class BackgroundNotificationRunner:
 
             _scheduler_started = True
 
-        t = threading.Thread(target=cls._loop, name="TatiNotificationScheduler", daemon=True)
+        t = threading.Thread(
+            target=cls._loop, name="TatiNotificationScheduler", daemon=True
+        )
         t.start()
         logger.info("[Scheduler] TatiNotificationScheduler iniciado em background.")
 
@@ -140,7 +150,9 @@ class BackgroundNotificationRunner:
                     cls._run_cefr_schedules(now_brt)
 
             except Exception as e:
-                logger.error(f"[Scheduler] Erro no loop de agendamento: {e}", exc_info=True)
+                logger.error(
+                    f"[Scheduler] Erro no loop de agendamento: {e}", exc_info=True
+                )
             finally:
                 try:
                     close_old_connections()
@@ -199,7 +211,9 @@ class BackgroundNotificationRunner:
         def _job():
             from apps.notifications.services import NotificationSchedulerService
 
-            logger.info("[Scheduler] Zerando ofensivas expiradas na virada do dia (00h BRT)...")
+            logger.info(
+                "[Scheduler] Zerando ofensivas expiradas na virada do dia (00h BRT)..."
+            )
             return NotificationSchedulerService.run_midnight_streak_reset_job()
 
         cls._run_with_locks(lock_key, _job, "Reset de ofensivas")
@@ -216,7 +230,9 @@ class BackgroundNotificationRunner:
             from apps.notifications.services.waha_client import WahaService
 
             sess_name = os.getenv("WAHA_SESSION", "default")
-            logger.info(f"[Scheduler] Aquecendo sessão WAHA '{sess_name}' às 17h50 BRT...")
+            logger.info(
+                f"[Scheduler] Aquecendo sessão WAHA '{sess_name}' às 17h50 BRT..."
+            )
             return WahaService.start_session(sess_name)
 
         cls._run_with_locks(lock_key, _job, "Aquecimento WAHA")
@@ -229,7 +245,9 @@ class BackgroundNotificationRunner:
             from apps.notifications.services import NotificationSchedulerService
 
             logger.info("[Scheduler] Disparando lembretes de streak das 18:00 BRT...")
-            return NotificationSchedulerService.run_daily_streak_job(stop_waha_after=True)
+            return NotificationSchedulerService.run_daily_streak_job(
+                stop_waha_after=True
+            )
 
         cls._run_with_locks(lock_key, _job, "Streak")
 
@@ -252,7 +270,9 @@ class BackgroundNotificationRunner:
         def _job():
             from apps.notifications.services import NotificationSchedulerService
 
-            logger.info("[Scheduler] Disparando relatórios semanais de domingo às 19:00 BRT...")
+            logger.info(
+                "[Scheduler] Disparando relatórios semanais de domingo às 19:00 BRT..."
+            )
             return NotificationSchedulerService.run_weekly_reports_job()
 
         cls._run_with_locks(lock_key, _job, "Relatórios semanais")

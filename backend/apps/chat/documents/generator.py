@@ -38,7 +38,17 @@ class DocumentGeneratorMixin:
         """
         lower = (user_text or "").lower()
 
-        if any(k in lower for k in ["ppt", "pptx", "powerpoint", "slides", "apresentação", "apresentacao"]):
+        if any(
+            k in lower
+            for k in [
+                "ppt",
+                "pptx",
+                "powerpoint",
+                "slides",
+                "apresentação",
+                "apresentacao",
+            ]
+        ):
             return "pptx"
 
         if any(k in lower for k in ["word", "doc", "docx", "documento word"]):
@@ -47,7 +57,9 @@ class DocumentGeneratorMixin:
         return "pdf"
 
     @classmethod
-    def should_generate_document(cls, user_text: str, num_files: int = 0) -> Tuple[bool, str]:
+    def should_generate_document(
+        cls, user_text: str, num_files: int = 0
+    ) -> Tuple[bool, str]:
         """
         Determina se uma solicitação deve gerar um arquivo formatado para download e abertura no navegador.
         Retorna (deve_gerar: bool, formato_alvo: str).
@@ -56,15 +68,48 @@ class DocumentGeneratorMixin:
         lower = (user_text or "").lower()
 
         keywords = [
-            "crie um arquivo", "criar arquivo", "gerar arquivo", "gere um arquivo",
-            "crie um documento", "gerar documento", "gere documento", "criar documento",
-            "faça um resumo", "fazer resumo", "gerar resumo", "crie um resumo",
-            "crie slides", "gerar slides", "fazer slides", "apresentação", "apresentacao",
-            "em pdf", "em word", "em doc", "em docx", "em ppt", "em pptx",
-            "no formato", "salve em", "exportar", "baixe", "download",
-            "lista de exercícios", "exercicios", "apostila", "relatório", "relatorio",
-            "formate como", "gere um pdf", "crie um pdf", "gerar pdf", "criar pdf",
-            "arquivo formatado", "formate o arquivo", "leia e crie", "leia e gere",
+            "crie um arquivo",
+            "criar arquivo",
+            "gerar arquivo",
+            "gere um arquivo",
+            "crie um documento",
+            "gerar documento",
+            "gere documento",
+            "criar documento",
+            "faça um resumo",
+            "fazer resumo",
+            "gerar resumo",
+            "crie um resumo",
+            "crie slides",
+            "gerar slides",
+            "fazer slides",
+            "apresentação",
+            "apresentacao",
+            "em pdf",
+            "em word",
+            "em doc",
+            "em docx",
+            "em ppt",
+            "em pptx",
+            "no formato",
+            "salve em",
+            "exportar",
+            "baixe",
+            "download",
+            "lista de exercícios",
+            "exercicios",
+            "apostila",
+            "relatório",
+            "relatorio",
+            "formate como",
+            "gere um pdf",
+            "crie um pdf",
+            "gerar pdf",
+            "criar pdf",
+            "arquivo formatado",
+            "formate o arquivo",
+            "leia e crie",
+            "leia e gere",
         ]
 
         if any(k in lower for k in keywords):
@@ -95,7 +140,10 @@ class DocumentGeneratorMixin:
         )
 
         doc_title = structured_data.get("title") or "Material de Estudo Teacher Tati"
-        safe_title = re.sub(r"[^a-zA-Z0-9_\-]", "_", doc_title)[:35].strip("_") or "Teacher_Tati_Document"
+        safe_title = (
+            re.sub(r"[^a-zA-Z0-9_\-]", "_", doc_title)[:35].strip("_")
+            or "Teacher_Tati_Document"
+        )
         doc_uuid = uuid.uuid4().hex[:10]
         base_filename = f"{safe_title}_{doc_uuid}"
 
@@ -132,7 +180,11 @@ class DocumentGeneratorMixin:
         if actual_format == "pdf" and os.path.exists(file_path):
             with open(file_path, "rb") as pf:
                 pdf_b64 = base64.b64encode(pf.read()).decode("utf-8")
-        elif actual_format in ("docx", "pptx") and companion_pdf and os.path.exists(companion_pdf):
+        elif (
+            actual_format in ("docx", "pptx")
+            and companion_pdf
+            and os.path.exists(companion_pdf)
+        ):
             with open(companion_pdf, "rb") as pf:
                 pdf_b64 = base64.b64encode(pf.read()).decode("utf-8")
 
@@ -161,7 +213,7 @@ class DocumentGeneratorMixin:
         prompt = (
             f"You are Teacher Tatiana Duarte's pedagogical content assistant.\\n"
             f"The student '{student_name}' requested a formatted document in format: '{target_format.upper()}'.\\n"
-            f"Student's instruction: \"{user_text}\"\\n\\n"
+            f'Student\'s instruction: "{user_text}"\\n\\n'
             f"{safe_files_text}\\n\\n"
             f"Based on the files (if provided) and the student's instructions, create a comprehensive, highly organized educational document.\\n"
             f"Return a strict JSON object with:\\n"
@@ -209,7 +261,9 @@ class DocumentGeneratorMixin:
             "sections": [
                 {
                     "heading": "1. Overview and Core Concepts",
-                    "paragraphs": ["Review the core structures discussed in this practice session."],
+                    "paragraphs": [
+                        "Review the core structures discussed in this practice session."
+                    ],
                     "bullet_points": [
                         "Focus on natural everyday conversational patterns.",
                         "Pay attention to verb tenses and practical idioms.",
@@ -217,7 +271,9 @@ class DocumentGeneratorMixin:
                 },
                 {
                     "heading": "2. Practical Application & Examples",
-                    "paragraphs": ["Put the concepts into practice with consistent active recall."],
+                    "paragraphs": [
+                        "Put the concepts into practice with consistent active recall."
+                    ],
                     "bullet_points": [
                         "Practice reading aloud to improve pronunciation and confidence.",
                         "Formulate sentences reflecting your real-life daily routine.",
@@ -236,7 +292,13 @@ class DocumentGeneratorMixin:
         from reportlab.lib.colors import HexColor
         from reportlab.lib.pagesizes import letter
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-        from reportlab.platypus import HRFlowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
+        from reportlab.platypus import (
+            HRFlowable,
+            KeepTogether,
+            Paragraph,
+            SimpleDocTemplate,
+            Spacer,
+        )
 
         doc = SimpleDocTemplate(
             output_path,
@@ -316,9 +378,13 @@ class DocumentGeneratorMixin:
         story.append(Paragraph("Teacher Tati AI • PEDAGOGICAL MATERIAL", meta_style))
         title = strip_emojis(data.get("title") or "Material de Estudo")
         story.append(Paragraph(title, title_style))
-        subtitle = strip_emojis(data.get("subtitle") or f"Preparado especialmente para {student_name}")
+        subtitle = strip_emojis(
+            data.get("subtitle") or f"Preparado especialmente para {student_name}"
+        )
         story.append(Paragraph(subtitle, subtitle_style))
-        story.append(HRFlowable(width="100%", thickness=1.5, color=primary_color, spaceAfter=14))
+        story.append(
+            HRFlowable(width="100%", thickness=1.5, color=primary_color, spaceAfter=14)
+        )
 
         summary = strip_emojis(data.get("summary") or "")
         if summary:
@@ -347,7 +413,11 @@ class DocumentGeneratorMixin:
         takeaways = data.get("key_takeaways", [])
         if takeaways:
             story.append(Spacer(1, 6))
-            story.append(HRFlowable(width="100%", thickness=1, color=HexColor("#CBD5E1"), spaceAfter=10))
+            story.append(
+                HRFlowable(
+                    width="100%", thickness=1, color=HexColor("#CBD5E1"), spaceAfter=10
+                )
+            )
             story.append(Paragraph("Key Takeaways & Action Points", h1_style))
             for tk in takeaways:
                 clean_tk = strip_emojis(tk)
@@ -380,13 +450,17 @@ class DocumentGeneratorMixin:
         r_head.font.color.rgb = primary_rgb
 
         title_para = doc.add_heading(level=1)
-        r_title = title_para.add_run(strip_emojis(data.get("title") or "Material de Estudo"))
+        r_title = title_para.add_run(
+            strip_emojis(data.get("title") or "Material de Estudo")
+        )
         r_title.font.size = Pt(20)
         r_title.font.bold = True
         r_title.font.color.rgb = primary_rgb
 
         sub_para = doc.add_paragraph()
-        r_sub = sub_para.add_run(strip_emojis(data.get("subtitle") or f"Preparado para {student_name}"))
+        r_sub = sub_para.add_run(
+            strip_emojis(data.get("subtitle") or f"Preparado para {student_name}")
+        )
         r_sub.font.size = Pt(11)
         r_sub.font.italic = True
         r_sub.font.color.rgb = slate_rgb
@@ -451,7 +525,9 @@ class DocumentGeneratorMixin:
         bg_shape.fill.fore_color.rgb = dark_color
         bg_shape.line.color.rgb = dark_color
 
-        tx_box = slide1.shapes.add_textbox(Inches(1.2), Inches(2.2), Inches(11), Inches(3.2))
+        tx_box = slide1.shapes.add_textbox(
+            Inches(1.2), Inches(2.2), Inches(11), Inches(3.2)
+        )
         tf = tx_box.text_frame
         tf.word_wrap = True
 
@@ -470,7 +546,9 @@ class DocumentGeneratorMixin:
         p_title.space_after = Pt(12)
 
         p_sub = tf.add_paragraph()
-        p_sub.text = strip_emojis(data.get("subtitle") or f"Interactive Guide prepared for {student_name}")
+        p_sub.text = strip_emojis(
+            data.get("subtitle") or f"Interactive Guide prepared for {student_name}"
+        )
         p_sub.font.size = Pt(16)
         p_sub.font.color.rgb = RGBColor(203, 213, 225)
 
@@ -483,7 +561,9 @@ class DocumentGeneratorMixin:
             top_bar.fill.fore_color.rgb = primary_color
             top_bar.line.color.rgb = primary_color
 
-            h_box = slide.shapes.add_textbox(Inches(1.0), Inches(0.8), Inches(11.3), Inches(1.0))
+            h_box = slide.shapes.add_textbox(
+                Inches(1.0), Inches(0.8), Inches(11.3), Inches(1.0)
+            )
             h_tf = h_box.text_frame
             h_tf.word_wrap = True
             h_p = h_tf.paragraphs[0]
@@ -492,7 +572,9 @@ class DocumentGeneratorMixin:
             h_p.font.bold = True
             h_p.font.color.rgb = dark_color
 
-            c_box = slide.shapes.add_textbox(Inches(1.0), Inches(2.0), Inches(11.3), Inches(4.8))
+            c_box = slide.shapes.add_textbox(
+                Inches(1.0), Inches(2.0), Inches(11.3), Inches(4.8)
+            )
             c_tf = c_box.text_frame
             c_tf.word_wrap = True
 
@@ -521,7 +603,9 @@ class DocumentGeneratorMixin:
         takeaways = data.get("key_takeaways", [])
         if takeaways:
             slide_end = prs.slides.add_slide(blank_layout)
-            h_box = slide_end.shapes.add_textbox(Inches(1.0), Inches(1.0), Inches(11.3), Inches(1.0))
+            h_box = slide_end.shapes.add_textbox(
+                Inches(1.0), Inches(1.0), Inches(11.3), Inches(1.0)
+            )
             h_tf = h_box.text_frame
             h_p = h_tf.paragraphs[0]
             h_p.text = "Key Takeaways & Summary"
@@ -529,7 +613,9 @@ class DocumentGeneratorMixin:
             h_p.font.bold = True
             h_p.font.color.rgb = primary_color
 
-            c_box = slide_end.shapes.add_textbox(Inches(1.0), Inches(2.2), Inches(11.3), Inches(4.5))
+            c_box = slide_end.shapes.add_textbox(
+                Inches(1.0), Inches(2.2), Inches(11.3), Inches(4.5)
+            )
             c_tf = c_box.text_frame
             c_tf.word_wrap = True
             for i, tk in enumerate(takeaways):

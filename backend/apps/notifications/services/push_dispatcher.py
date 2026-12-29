@@ -11,7 +11,6 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from ..models import Notification, PushSubscription
-from ..schemas import NotificationOut, SubscribePushInput
 from .email_service import BrevoEmailService
 from .email_templates import build_new_activity_email_html
 from .eligibility import can_receive_system_notification
@@ -41,7 +40,9 @@ def is_streak_notification(category: str, title: str = "", body: str = "") -> bo
     if cat != "trophy":
         if "streak" in title_l or "ofensiva" in title_l:
             return True
-        if cat == "achievements" and ("days in a row" in title_l or "study streak" in body_l):
+        if cat == "achievements" and (
+            "days in a row" in title_l or "study streak" in body_l
+        ):
             return True
     return False
 
@@ -93,7 +94,9 @@ def resolve_notification_target_url(
         return "/vocab"
 
     if cat in ("payment", "purchase", "hub", "material", "premium"):
-        return "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+        return (
+            "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+        )
 
     if cat in ("new_activity", "activity", "correction", "ai_generation"):
         if any(k in text for k in ("exam", "prova", "simulado")):
@@ -113,39 +116,56 @@ def resolve_notification_target_url(
         return "/dashboard?tab=feedbacks" if is_staff else "/profile?tab=feedbacks"
     if any(k in text for k in ("competition", "competi", "ranking", "leaderboard")):
         return "/competitions"
-    if any(k in text for k in ("trophy", "troféu", "trofeu", "achievement", "conquista")):
+    if any(
+        k in text for k in ("trophy", "troféu", "trofeu", "achievement", "conquista")
+    ):
         return "/achievements"
     if any(k in text for k in ("exam", "prova", "trimestral")):
         return "/dashboard?tab=exams" if is_staff else "/exams"
     if any(k in text for k in ("report", "relatório", "relatorio")):
         return "/dashboard?tab=reports" if is_staff else "/progress"
-    if any(k in text for k in ("activity", "atividade", "flashcard", "grammar", "quiz", "lição", "licao")):
+    if any(
+        k in text
+        for k in (
+            "activity",
+            "atividade",
+            "flashcard",
+            "grammar",
+            "quiz",
+            "lição",
+            "licao",
+        )
+    ):
         return "/activities"
     if any(k in text for k in ("pronunciation", "pronúncia", "pronuncia")):
         return "/pronunciation"
     if any(k in text for k in ("material", "compra", "purchase", "hub")):
-        return "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+        return (
+            "/dashboard?tab=premium" if is_staff else "/activities/hub/meus-materiais"
+        )
 
     return "/dashboard" if is_staff else "/chat"
 
 
 class NotificationService:
     @staticmethod
-    def list_notifications(user: User) -> List[NotificationOut]:
-        is_staff = bool(getattr(user, "is_teacher", False) or getattr(user, "is_programmer", False))
+    def list_notifications(user: User) -> List[dict]:
+        is_staff = bool(
+            getattr(user, "is_teacher", False) or getattr(user, "is_programmer", False)
+        )
         notes = Notification.objects.filter(username=user.username)[:30]
         return [
-            NotificationOut(
-                id=n.id,
-                category=n.category,
-                title=n.title,
-                body=n.body,
-                is_read=n.is_read,
-                created_at=n.created_at.isoformat() if n.created_at else None,
-                target_url=resolve_notification_target_url(
+            {
+                "id": str(n.id),
+                "category": n.category,
+                "title": n.title,
+                "body": n.body,
+                "is_read": n.is_read,
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+                "target_url": resolve_notification_target_url(
                     n.category, n.title, n.body, is_staff=is_staff
                 ),
-            )
+            }
             for n in notes
         ]
 
@@ -170,20 +190,21 @@ class NotificationService:
         return {"ok": True, "message": "Notificação marcada como lida."}
 
     @staticmethod
-    def register_push_subscription(user: User, data: SubscribePushInput) -> dict:
-        p256dh = data.p256dh or ""
-        auth = data.auth or ""
-        if data.keys and isinstance(data.keys, dict):
-            p256dh = data.keys.get("p256dh", p256dh)
-            auth = data.keys.get("auth", auth)
+    def register_push_subscription(user: User, data: dict) -> dict:
+        p256dh = data.get("p256dh") or ""
+        auth = data.get("auth") or ""
+        keys = data.get("keys")
+        if keys and isinstance(keys, dict):
+            p256dh = keys.get("p256dh", p256dh)
+            auth = keys.get("auth", auth)
 
         PushSubscription.objects.update_or_create(
             username=user.username,
-            endpoint=data.endpoint,
+            endpoint=data["endpoint"],
             defaults={
                 "p256dh": p256dh,
                 "auth": auth,
-                "user_agent": data.user_agent or "",
+                "user_agent": data.get("user_agent") or "",
                 "is_active": True,
             },
         )
@@ -469,9 +490,12 @@ class NotificationDispatcher:
             try:
                 from ..realtime.websocket import notify_user
 
-                recipient_user = User.objects.filter(username=username).only("role").first()
+                recipient_user = (
+                    User.objects.filter(username=username).only("role").first()
+                )
                 recipient_is_staff = bool(
-                    recipient_user and (recipient_user.is_teacher or recipient_user.is_programmer)
+                    recipient_user
+                    and (recipient_user.is_teacher or recipient_user.is_programmer)
                 )
                 resolved_url = (
                     None
@@ -480,7 +504,10 @@ class NotificationDispatcher:
                         url
                         if (url and url != "/notifications")
                         else resolve_notification_target_url(
-                            notif.category, notif.title, notif.body, is_staff=recipient_is_staff
+                            notif.category,
+                            notif.title,
+                            notif.body,
+                            is_staff=recipient_is_staff,
                         )
                     )
                 )
@@ -529,7 +556,9 @@ class NotificationDispatcher:
             try:
                 target_user = User.objects.filter(username=username).first()
                 if target_user and getattr(target_user, "phone", None):
-                    clean_phone = "".join(c for c in str(target_user.phone) if c.isdigit())
+                    clean_phone = "".join(
+                        c for c in str(target_user.phone) if c.isdigit()
+                    )
                     if len(clean_phone) >= 10:
                         wa_msg = f"*{title}*\n\n{body}"
                         wa_res = WahaWhatsAppService.send_message(clean_phone, wa_msg)
@@ -583,7 +612,9 @@ class NotificationDispatcher:
         students = [
             s
             for s in list(students_qs)
-            if can_receive_system_notification(s, channel="in_app", category="new_activities")
+            if can_receive_system_notification(
+                s, channel="in_app", category="new_activities"
+            )
         ]
 
         if not students:
@@ -612,7 +643,9 @@ class NotificationDispatcher:
             first_name = (
                 (s.name or s.username or "Student").strip().split()[0].capitalize()
             )
-            target_level_str = "practice" if is_all_levels else f"your level ({level_tag})"
+            target_level_str = (
+                "practice" if is_all_levels else f"your level ({level_tag})"
+            )
             notif_body = (
                 f'Hello {first_name}! A new {activity_type} activity ("{title}") '
                 f"is now available for {target_level_str}. Come practice!"
@@ -640,7 +673,9 @@ class NotificationDispatcher:
                 )
                 sent_total += 1
             except Exception as e:
-                logger.error(f"[Notify Activity] Falha ao despachar push para {s.username}: {e}")
+                logger.error(
+                    f"[Notify Activity] Falha ao despachar push para {s.username}: {e}"
+                )
 
         if notifications_to_create:
             try:
@@ -671,12 +706,17 @@ class NotificationDispatcher:
                     except Exception:
                         pass
             except Exception as e:
-                logger.error(f"[Notify Activity] Erro no bulk_create de notificações: {e}")
+                logger.error(
+                    f"[Notify Activity] Erro no bulk_create de notificações: {e}"
+                )
 
-        def _send_activity_emails(recipients_list, act_type, act_title, target_lvl, act_url, is_all):
+        def _send_activity_emails(
+            recipients_list, act_type, act_title, target_lvl, act_url, is_all
+        ):
             email_category = (
                 "learning_trails"
-                if "trail" in str(act_url or "").lower() or "trail" in str(act_type or "").lower()
+                if "trail" in str(act_url or "").lower()
+                or "trail" in str(act_type or "").lower()
                 else "new_activities"
             )
             for rec in recipients_list:
@@ -688,7 +728,10 @@ class NotificationDispatcher:
                 if not rec_email or "@" not in rec_email:
                     continue
                 first_n = (
-                    (rec.name or rec.username or "Student").strip().split()[0].capitalize()
+                    (rec.name or rec.username or "Student")
+                    .strip()
+                    .split()[0]
+                    .capitalize()
                 )
                 try:
                     level_desc = "all levels" if is_all else target_lvl
@@ -742,7 +785,9 @@ class NotificationDispatcher:
         """
         Dispara alerta de ofensiva em risco para alunos que ainda não praticaram hoje (em inglês).
         """
-        if not can_receive_system_notification(user, channel="in_app", category="streaks"):
+        if not can_receive_system_notification(
+            user, channel="in_app", category="streaks"
+        ):
             return {
                 "success": True,
                 "skipped": True,
@@ -753,9 +798,7 @@ class NotificationDispatcher:
             (user.name or user.username or "Student").strip().split()[0].capitalize()
         )
         title = f"Your streak is at risk, {first_name}!"
-        body = (
-            f"You have a {streak_count}-day streak! Complete 1 quick exercise today to keep your streak alive."
-        )
+        body = f"You have a {streak_count}-day streak! Complete 1 quick exercise today to keep your streak alive."
 
         two_hours_ago = datetime.now(timezone.utc) - timedelta(hours=2)
         already_exists = Notification.objects.filter(

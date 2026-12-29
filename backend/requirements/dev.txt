@@ -1,0 +1,6 @@
+-r base.txt
+
+# Ferramentas de desenvolvimento, testes e carga
+django-debug-toolbar>=4.3.0
+watchfiles>=0.21.0
+locust>=2.46.5

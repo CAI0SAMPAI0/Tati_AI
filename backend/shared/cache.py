@@ -320,6 +320,7 @@ def invalidate_dashboard_reports_caches(username: Optional[str] = None) -> None:
     if username:
         invalidate_student_dashboard_caches(username)
 
+
 async def cache_get(key: str) -> Optional[Any]:
     """
     Obtém valor do cache do Django de forma assíncrona (não bloqueante).

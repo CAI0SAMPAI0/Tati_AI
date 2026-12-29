@@ -8,19 +8,9 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from ..models import UserOnboarding
-from ..schemas import (
-    StreakDataOut,
-    StreakRecordOut,
-    PurchaseFreezeOut,
-    GoalInput,
-    GoalOut,
-    XPOut,
-    OnboardingStatusOut,
-    AccessControlOut,
-)
 
 from shared.streak_utils import compute_effective_streak, get_local_today
 
@@ -56,13 +46,17 @@ class StreakService:
             try:
                 with transaction.atomic():
                     locked_user = (
-                        User.objects.select_for_update()
-                        .filter(pk=user.pk)
-                        .first()
+                        User.objects.select_for_update().filter(pk=user.pk).first()
                     )
                     target = locked_user or user
-                    st = dict(target.streak_data) if isinstance(target.streak_data, dict) else {}
-                    rechecked_eff, rechecked_expired = compute_effective_streak(st, eff_tz)
+                    st = (
+                        dict(target.streak_data)
+                        if isinstance(target.streak_data, dict)
+                        else {}
+                    )
+                    rechecked_eff, rechecked_expired = compute_effective_streak(
+                        st, eff_tz
+                    )
                     if rechecked_expired:
                         st["current_streak"] = 0
                         st["last_expired_at"] = datetime.now(timezone.utc).isoformat()
@@ -71,7 +65,9 @@ class StreakService:
                         user.streak_data = st
                     effective = rechecked_eff
             except Exception as err:
-                logger.warning(f"[Streak] Erro ao zerar streak expirado de {getattr(user, 'username', '?')}: {err}")
+                logger.warning(
+                    f"[Streak] Erro ao zerar streak expirado de {getattr(user, 'username', '?')}: {err}"
+                )
                 st = dict(user.streak_data)
                 st["current_streak"] = 0
                 user.streak_data = st
@@ -124,9 +120,11 @@ class StreakService:
     @staticmethod
     def get_streak_data(
         user: User, tz_name: str = "America/Sao_Paulo", *, include_trophies: bool = True
-    ) -> StreakDataOut:
+    ) -> dict:
         eff_tz = tz_name or (user.timezone if user else "America/Sao_Paulo")
-        current_streak = StreakService.sync_user_streak_if_expired(user, eff_tz, persist=True)
+        current_streak = StreakService.sync_user_streak_if_expired(
+            user, eff_tz, persist=True
+        )
         streak_data = user.streak_data if isinstance(user.streak_data, dict) else {}
         today = _get_local_today(eff_tz)
 
@@ -141,26 +139,29 @@ class StreakService:
         if include_trophies and user and isinstance(user, User):
             try:
                 from apps.activities.services import TrophyService
-                trophies_earned, total_trophies = TrophyService.get_unlocked_trophies_count(user)
-            except Exception as e:
-                logger.warning(f"Error computing trophies_earned in get_streak_data: {e}")
 
-        return StreakDataOut(
-            current_streak=current_streak,
-            longest_streak=streak_data.get("longest_streak", 0) or 0,
-            freeze_count=f_count,
-            streak_freeze_count=f_count,
-            last_activity_date=last_date_str,
-            study_dates=study_dates[-30:] if isinstance(study_dates, list) else [],
-            has_studied_today=has_studied,
-            trophies_earned=trophies_earned,
-            total_trophies=total_trophies,
-        )
+                trophies_earned, total_trophies = (
+                    TrophyService.get_unlocked_trophies_count(user)
+                )
+            except Exception as e:
+                logger.warning(
+                    f"Error computing trophies_earned in get_streak_data: {e}"
+                )
+
+        return {
+            "current_streak": current_streak,
+            "longest_streak": streak_data.get("longest_streak", 0) or 0,
+            "freeze_count": f_count,
+            "streak_freeze_count": f_count,
+            "last_activity_date": last_date_str,
+            "study_dates": study_dates[-30:] if isinstance(study_dates, list) else [],
+            "has_studied_today": has_studied,
+            "trophies_earned": trophies_earned,
+            "total_trophies": total_trophies,
+        }
 
     @classmethod
-    def record_activity(
-        cls, user: User, tz_name: str = "America/Sao_Paulo"
-    ) -> StreakRecordOut:
+    def record_activity(cls, user: User, tz_name: str = "America/Sao_Paulo") -> dict:
         today = _get_local_today(tz_name or user.timezone)
         today_str = today.isoformat()
         yesterday_str = (today - timedelta(days=1)).isoformat()
@@ -172,9 +173,7 @@ class StreakService:
 
         with transaction.atomic():
             locked_user = (
-                User.objects.select_for_update()
-                .filter(username=user.username)
-                .first()
+                User.objects.select_for_update().filter(username=user.username).first()
             )
             target_user = locked_user or user
             streak_data = (
@@ -198,7 +197,9 @@ class StreakService:
                 target_user.streak_data = streak_data
                 target_user.save(update_fields=["streak_data"])
                 user.streak_data = streak_data
-                early_message = "Atividade registrada! Você já manteve o streak de hoje."
+                early_message = (
+                    "Atividade registrada! Você já manteve o streak de hoje."
+                )
             elif last_date_str == yesterday_str:
                 current_streak += 1
                 extended = True
@@ -210,17 +211,23 @@ class StreakService:
                     last_d = date.fromisoformat(last_date_str[:10])
                     diff = (today - last_d).days
                     if diff <= 0:
-                        streak_data["last_study_at"] = datetime.now(timezone.utc).isoformat()
+                        streak_data["last_study_at"] = datetime.now(
+                            timezone.utc
+                        ).isoformat()
                         target_user.streak_data = streak_data
                         target_user.save(update_fields=["streak_data"])
                         user.streak_data = streak_data
                         current_streak = max(1, current_streak)
-                        early_message = "Atividade registrada! Seu streak foi preservado."
+                        early_message = (
+                            "Atividade registrada! Seu streak foi preservado."
+                        )
                     elif diff == 2 and freeze_count > 0 and current_streak > 0:
                         freeze_count -= 1
                         current_streak += 1
                         streak_data["freeze_count"] = freeze_count
-                        logger.info(f"[Streak] Freeze utilizado para {target_user.username}")
+                        logger.info(
+                            f"[Streak] Freeze utilizado para {target_user.username}"
+                        )
                         extended = True
                     else:
                         current_streak = 1
@@ -243,20 +250,28 @@ class StreakService:
                 user.streak_data = streak_data
 
         if early_message is not None:
-            return StreakRecordOut(
-                success=True,
-                current_streak=current_streak,
-                streak_extended=False,
-                message=early_message,
-            )
+            return {
+                "success": True,
+                "current_streak": current_streak,
+                "streak_extended": False,
+                "message": early_message,
+            }
 
         try:
-            from apps.notifications.realtime.websocket import notify_all_users, notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_all_users,
+                notify_teacher,
+                notify_user,
+            )
 
             notify_user(
                 user.username,
                 "streak_updated",
-                {"username": user.username, "current_streak": current_streak, "longest_streak": longest_streak},
+                {
+                    "username": user.username,
+                    "current_streak": current_streak,
+                    "longest_streak": longest_streak,
+                },
             )
             notify_all_users(
                 "competition_updated",
@@ -264,25 +279,27 @@ class StreakService:
             )
             notify_teacher(
                 "dashboard_updated",
-                {"section": "overview", "action": "student_activity", "username": user.username},
+                {
+                    "section": "overview",
+                    "action": "student_activity",
+                    "username": user.username,
+                },
             )
         except Exception:
             pass
 
-        return StreakRecordOut(
-            success=True,
-            current_streak=current_streak,
-            streak_extended=True,
-            message=f"🔥 Incrível! Você alcançou {current_streak} dias seguidos de estudo com a Teacher Tati!",
-        )
+        return {
+            "success": True,
+            "current_streak": current_streak,
+            "streak_extended": True,
+            "message": f"🔥 Incrível! Você alcançou {current_streak} dias seguidos de estudo com a Teacher Tati!",
+        }
 
     @classmethod
-    def purchase_freeze(cls, user: User) -> PurchaseFreezeOut:
+    def purchase_freeze(cls, user: User) -> dict:
         with transaction.atomic():
             locked_user = (
-                User.objects.select_for_update()
-                .filter(username=user.username)
-                .first()
+                User.objects.select_for_update().filter(username=user.username).first()
             )
             target_user = locked_user or user
             streak_data = (
@@ -294,7 +311,8 @@ class StreakService:
 
             if freeze_count >= 3:
                 raise HttpError(
-                    400, "Você já atingiu o limite máximo de 3 proteções de Streak Freeze."
+                    400,
+                    "Você já atingiu o limite máximo de 3 proteções de Streak Freeze.",
                 )
 
             xp_data = (
@@ -319,16 +337,16 @@ class StreakService:
             user.xp_data = xp_data
             user.streak_data = streak_data
 
-        return PurchaseFreezeOut(
-            success=True,
-            freeze_count=streak_data["freeze_count"],
-            user_xp=current_xp,
-        )
+        return {
+            "success": True,
+            "freeze_count": streak_data["freeze_count"],
+            "user_xp": current_xp,
+        }
 
 
 class XPService:
     @staticmethod
-    def get_xp(user: User) -> XPOut:
+    def get_xp(user: User) -> dict:
         xp_data = user.xp_data if isinstance(user.xp_data, dict) else {}
         total = xp_data.get("xp", 0) or 0
 
@@ -343,26 +361,24 @@ class XPService:
             else 0.0
         )
 
-        return XPOut(
-            total_xp=total,
-            level=user.level or "A1",
-            next_level_xp=next_threshold,
-            progress_percentage=round(progress, 1),
-        )
+        return {
+            "total_xp": total,
+            "level": user.level or "A1",
+            "next_level_xp": next_threshold,
+            "progress_percentage": round(progress, 1),
+        }
 
     @classmethod
     def award_xp(
         cls, user: User, amount: int, reason: str = "Atividade concluída"
-    ) -> XPOut:
+    ) -> dict:
         now_utc = datetime.now(timezone.utc)
         now_brt = now_utc.astimezone(ZoneInfo("America/Sao_Paulo"))
         current_month_key = f"{now_brt.year}-{now_brt.month:02d}"
 
         with transaction.atomic():
             locked_user = (
-                User.objects.select_for_update()
-                .filter(username=user.username)
-                .first()
+                User.objects.select_for_update().filter(username=user.username).first()
             )
             target_user = locked_user or user
             xp_data = (
@@ -378,7 +394,9 @@ class XPService:
                 if isinstance(xp_data.get("monthly_xp"), dict)
                 else {}
             )
-            monthly_xp[current_month_key] = int(monthly_xp.get(current_month_key, 0) or 0) + int(amount)
+            monthly_xp[current_month_key] = int(
+                monthly_xp.get(current_month_key, 0) or 0
+            ) + int(amount)
             xp_data["monthly_xp"] = monthly_xp
             xp_data["updated_at"] = now_utc.isoformat()
 
@@ -393,12 +411,21 @@ class XPService:
             pass
 
         try:
-            from apps.notifications.realtime.websocket import notify_all_users, notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_all_users,
+                notify_teacher,
+                notify_user,
+            )
 
             notify_user(
                 user.username,
                 "user_stats_updated",
-                {"username": user.username, "total_xp": current, "xp_delta": amount, "reason": reason},
+                {
+                    "username": user.username,
+                    "total_xp": current,
+                    "xp_delta": amount,
+                    "reason": reason,
+                },
             )
             notify_all_users(
                 "competition_updated",
@@ -406,7 +433,11 @@ class XPService:
             )
             notify_teacher(
                 "dashboard_updated",
-                {"section": "reports", "action": "xp_awarded", "username": user.username},
+                {
+                    "section": "reports",
+                    "action": "xp_awarded",
+                    "username": user.username,
+                },
             )
         except Exception:
             pass
@@ -416,16 +447,14 @@ class XPService:
     @classmethod
     def deduct_xp(
         cls, user: User, amount: int, reason: str = "Atividade revertida para pendente"
-    ) -> XPOut:
+    ) -> dict:
         now_utc = datetime.now(timezone.utc)
         now_brt = now_utc.astimezone(ZoneInfo("America/Sao_Paulo"))
         current_month_key = f"{now_brt.year}-{now_brt.month:02d}"
 
         with transaction.atomic():
             locked_user = (
-                User.objects.select_for_update()
-                .filter(username=user.username)
-                .first()
+                User.objects.select_for_update().filter(username=user.username).first()
             )
             target_user = locked_user or user
             xp_data = (
@@ -459,12 +488,21 @@ class XPService:
             pass
 
         try:
-            from apps.notifications.realtime.websocket import notify_all_users, notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_all_users,
+                notify_teacher,
+                notify_user,
+            )
 
             notify_user(
                 user.username,
                 "user_stats_updated",
-                {"username": user.username, "total_xp": current, "xp_delta": amount, "reason": reason},
+                {
+                    "username": user.username,
+                    "total_xp": current,
+                    "xp_delta": amount,
+                    "reason": reason,
+                },
             )
             notify_all_users(
                 "competition_updated",
@@ -472,7 +510,11 @@ class XPService:
             )
             notify_teacher(
                 "dashboard_updated",
-                {"section": "reports", "action": "xp_awarded", "username": user.username},
+                {
+                    "section": "reports",
+                    "action": "xp_awarded",
+                    "username": user.username,
+                },
             )
         except Exception:
             pass
@@ -524,6 +566,7 @@ class GoalService:
         A categoria News NÃO faz parte do Objetivo da Semana.
         """
         from apps.activities.models import ActivitySubmission
+
         cat_counts = defaultdict(int)
         week_start = cls.get_week_start(getattr(user, "timezone", "America/Sao_Paulo"))
 
@@ -545,26 +588,65 @@ class GoalService:
             if cat == "news" or "news" in act_type:
                 continue
 
-            if cat in ("grammar", "grammars") or "grammar" in act_type or "grammar" in cat:
+            if (
+                cat in ("grammar", "grammars")
+                or "grammar" in act_type
+                or "grammar" in cat
+            ):
                 cat_counts["grammar"] += 1
-            elif cat in ("vocabulary", "vocab", "vocabularies") or "vocab" in act_type or "vocab" in cat:
+            elif (
+                cat in ("vocabulary", "vocab", "vocabularies")
+                or "vocab" in act_type
+                or "vocab" in cat
+            ):
                 cat_counts["vocabulary"] += 1
-            elif cat in ("listening", "listenings", "podcast", "podcasts") or "listen" in act_type or "podcast" in act_type or "listen" in cat:
+            elif (
+                cat in ("listening", "listenings", "podcast", "podcasts")
+                or "listen" in act_type
+                or "podcast" in act_type
+                or "listen" in cat
+            ):
                 cat_counts["listening"] += 1
-            elif cat in ("reading", "readings") or "read" in act_type or "reading" in cat:
+            elif (
+                cat in ("reading", "readings") or "read" in act_type or "reading" in cat
+            ):
                 cat_counts["reading"] += 1
-            elif cat in ("music", "musics", "lingoclip", "lyrics") or "music" in act_type or "lingoclip" in act_type or "lyrics" in act_type or "music" in cat:
+            elif (
+                cat in ("music", "musics", "lingoclip", "lyrics")
+                or "music" in act_type
+                or "lingoclip" in act_type
+                or "lyrics" in act_type
+                or "music" in cat
+            ):
                 cat_counts["music"] += 1
-            elif cat in ("flashcard", "flashcards") or "flashcard" in act_type or "flashcard" in cat:
+            elif (
+                cat in ("flashcard", "flashcards")
+                or "flashcard" in act_type
+                or "flashcard" in cat
+            ):
                 cat_counts["flashcards"] += 1
-            elif cat in ("simulation", "simulations", "scenario", "roleplay", "interview") or "simul" in act_type or "scenario" in act_type or "roleplay" in act_type or "interview" in act_type or "simul" in cat:
+            elif (
+                cat
+                in ("simulation", "simulations", "scenario", "roleplay", "interview")
+                or "simul" in act_type
+                or "scenario" in act_type
+                or "roleplay" in act_type
+                or "interview" in act_type
+                or "simul" in cat
+            ):
                 cat_counts["simulations"] += 1
-            elif cat in ("game", "games", "wordwall") or "game" in act_type or "wordwall" in act_type or "game" in cat:
+            elif (
+                cat in ("game", "games", "wordwall")
+                or "game" in act_type
+                or "wordwall" in act_type
+                or "game" in cat
+            ):
                 cat_counts["games"] += 1
 
         # Flashcards adicionais revisados na semana
         try:
             from apps.activities.models import UserFlashcardProgress
+
             fc_prog = UserFlashcardProgress.objects.filter(
                 user_id=user.username,
                 reviewed_at__gte=week_start,
@@ -577,6 +659,7 @@ class GoalService:
         if cat_counts["simulations"] == 0:
             try:
                 from apps.chat.models import Conversation, Message
+
                 sim_msgs = Message.objects.filter(
                     username=user.username,
                     role="user",
@@ -592,12 +675,15 @@ class GoalService:
                             is_simulation=True,
                         ).values_list("id", flat=True)[:20]
                     )
-                    if sim_conv_ids and Message.objects.filter(
-                        username=user.username,
-                        role="user",
-                        created_at__gte=week_start,
-                        session_id__in=sim_conv_ids,
-                    ).exists():
+                    if (
+                        sim_conv_ids
+                        and Message.objects.filter(
+                            username=user.username,
+                            role="user",
+                            created_at__gte=week_start,
+                            session_id__in=sim_conv_ids,
+                        ).exists()
+                    ):
                         cat_counts["simulations"] = max(cat_counts["simulations"], 1)
             except Exception:
                 pass
@@ -619,7 +705,9 @@ class GoalService:
         """
         week_start = cls.get_week_start(getattr(user, "timezone", "America/Sao_Paulo"))
         counts = cls.get_weekly_category_counts(user)
-        completed_cats = [cat for cat in cls.WEEKLY_CATEGORIES if counts.get(cat, 0) >= 1]
+        completed_cats = [
+            cat for cat in cls.WEEKLY_CATEGORIES if counts.get(cat, 0) >= 1
+        ]
         is_completed = len(completed_cats) == len(cls.WEEKLY_CATEGORIES)
 
         categories_dict = {}
@@ -645,7 +733,9 @@ class GoalService:
 
         return {
             "week_start": week_start.isoformat(),
-            "week_key": cls.get_current_week_key(getattr(user, "timezone", "America/Sao_Paulo")),
+            "week_key": cls.get_current_week_key(
+                getattr(user, "timezone", "America/Sao_Paulo")
+            ),
             "total_categories": len(cls.WEEKLY_CATEGORIES),
             "completed_categories": len(completed_cats),
             "is_completed": is_completed,
@@ -655,10 +745,10 @@ class GoalService:
         }
 
     @classmethod
-    def list_goals(cls, user: User) -> list[GoalOut]:
+    def list_goals(cls, user: User) -> list[dict]:
         cache_key = f"user_goals_{user.username}"
         cached = cache.get(cache_key)
-        if cached is not None:
+        if cached is not None and (not cached or isinstance(cached[0], dict)):
             return cached
 
         counts = cls.get_weekly_category_counts(user)
@@ -736,16 +826,16 @@ class GoalService:
             prog = g["progress"]
             tgt = g["target"]
             results.append(
-                GoalOut(
-                    id=goal_uuid,
-                    type=g["type"],
-                    title=g["title"],
-                    description=g["description"],
-                    target=tgt,
-                    progress=prog,
-                    period=g["period"],
-                    is_completed=prog >= tgt,
-                )
+                {
+                    "id": str(goal_uuid),
+                    "type": g["type"],
+                    "title": g["title"],
+                    "description": g["description"],
+                    "target": tgt,
+                    "progress": prog,
+                    "period": g["period"],
+                    "is_completed": prog >= tgt,
+                }
             )
 
         cache.set(cache_key, results, 3600)
@@ -757,23 +847,32 @@ class GoalService:
         cache.delete(f"user_trail_{username}")
 
     @staticmethod
-    def create_goal(user: User, data: GoalInput) -> GoalOut:
+    def create_goal(user: User, data: dict) -> dict:
         # Criação de meta personalizada descontinuada; retorna a primeira meta de sistema correspondente
+        goal_type = data.get("type", "study_time")
+        target = int(data.get("target", 15))
+        period = data.get("period", "daily")
         goals = GoalService.list_goals(user)
         for g in goals:
-            if g.type == data.type:
+            if g["type"] == goal_type:
                 return g
-        return goals[0] if goals else GoalOut(
-            id=uuid.uuid4(),
-            type=data.type,
-            target=data.target,
-            progress=0,
-            period=data.period,
-            is_completed=False,
+        return (
+            goals[0]
+            if goals
+            else {
+                "id": str(uuid.uuid4()),
+                "type": goal_type,
+                "title": None,
+                "description": None,
+                "target": target,
+                "progress": 0,
+                "period": period,
+                "is_completed": False,
+            }
         )
 
     @staticmethod
-    def update_goal_progress(user: User, goal_id: str) -> GoalOut:
+    def update_goal_progress(user: User, goal_id: str) -> dict:
         goals_data = (
             list(user.study_goals or []) if isinstance(user.study_goals, list) else []
         )
@@ -793,14 +892,16 @@ class GoalService:
         user.save(update_fields=["study_goals"])
         GoalService.invalidate_user_goals(user.username)
 
-        return GoalOut(
-            id=uuid.UUID(target_item["id"]),
-            type=target_item.get("type", "study_time"),
-            target=target_item.get("target", 15),
-            progress=target_item.get("progress", 0),
-            period=target_item.get("period", "daily"),
-            is_completed=target_item.get("is_completed", False),
-        )
+        return {
+            "id": str(uuid.UUID(target_item["id"])),
+            "type": target_item.get("type", "study_time"),
+            "title": target_item.get("title"),
+            "description": target_item.get("description"),
+            "target": target_item.get("target", 15),
+            "progress": target_item.get("progress", 0),
+            "period": target_item.get("period", "daily"),
+            "is_completed": target_item.get("is_completed", False),
+        }
 
     @staticmethod
     def delete_goal(user: User, goal_id: str) -> dict:
@@ -818,10 +919,10 @@ class GoalService:
 
 class OnboardingService:
     @staticmethod
-    def get_status(user: User) -> OnboardingStatusOut:
+    def get_status(user: User) -> dict:
         onb = UserOnboarding.objects.filter(username=user.username).first()
         has_seen = onb.has_seen_onboarding if onb else False
-        return OnboardingStatusOut(has_seen_onboarding=bool(has_seen))
+        return {"has_seen_onboarding": bool(has_seen)}
 
     @staticmethod
     def mark_done(user: User, has_seen: bool = True, initial_level: str = "A1") -> dict:
@@ -854,23 +955,23 @@ class OnboardingService:
 
 class AccessControlService:
     @staticmethod
-    def get_access(user: User) -> AccessControlOut:
+    def get_access(user: User) -> dict:
         can_dash = user.is_teacher or user.is_programmer
         is_special = user.is_special_access or can_dash
-        return AccessControlOut(
-            full_access=True,
-            full=True,
-            can_access_activities=True,
-            activities=True,
-            free_mode=True,
-            can_access_dashboard=can_dash,
-            is_special_access=is_special,
-            is_exempt=is_special,
-            free_messages_remaining=999,
-            plan_type="full",
-            role=user.role or "student",
-            status="active",
-        )
+        return {
+            "full_access": True,
+            "full": True,
+            "can_access_activities": True,
+            "activities": True,
+            "free_mode": True,
+            "can_access_dashboard": can_dash,
+            "is_special_access": is_special,
+            "is_exempt": is_special,
+            "free_messages_remaining": 999,
+            "plan_type": "full",
+            "role": user.role or "student",
+            "status": "active",
+        }
 
 
 class ProgressReportService:
@@ -881,7 +982,7 @@ class ProgressReportService:
         report_data = ProgressReportGenerator.collect_student_report_data(user.username)
         now_brt = report_data["now_brt"]
         seven_days_ago = report_data["seven_days_ago"]
-        week_ago_date = (now_brt.date() - timedelta(days=6))
+        week_ago_date = now_brt.date() - timedelta(days=6)
 
         unified_7d = report_data["unified_7d"]
         msgs_7d = report_data["msgs_7d"]
@@ -930,7 +1031,9 @@ class ProgressReportService:
                 session_ids.add(f"{act.get('category')}_{d}_{act.get('title')}")
 
         for p in pron_7d:
-            phrase = getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            phrase = (
+                getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            )
             for w in phrase.split():
                 if len(w) > 2:
                     words_set.add(w.lower().strip(".,!?;:\"'()[]"))
@@ -938,16 +1041,10 @@ class ProgressReportService:
         exercises_completed = report_data["total_weekly_activities"]
         total_messages = report_data["msgs_count_7d"]
         study_time_minutes = (
-            (len(msgs_7d) * 2)
-            + (len(pron_7d) * 3)
-            + (exercises_completed * 5)
+            (len(msgs_7d) * 2) + (len(pron_7d) * 3) + (exercises_completed * 5)
         )
 
-        scores = [
-            act["score"]
-            for act in unified_7d
-            if act.get("score") is not None
-        ]
+        scores = [act["score"] for act in unified_7d if act.get("score") is not None]
         accuracy_rate = round(sum(scores) / len(scores), 1) if scores else 90.0
 
         streak = user.streak_count or 0
@@ -1038,15 +1135,16 @@ class ProgressReportService:
                 study_dates.add(dt.date())
 
         for p in pron_30d:
-            phrase = getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            phrase = (
+                getattr(p, "spoken_phrase", "") or getattr(p, "target_phrase", "") or ""
+            )
             for w in phrase.split():
                 if len(w) > 2:
                     words_set.add(w.lower().strip(".,!?;:\"'()[]"))
 
-        total_conversations = (
-            len(set(m.session_id for m in msgs if getattr(m, "session_id", None)))
-            + len(unified_30d)
-        )
+        total_conversations = len(
+            set(m.session_id for m in msgs if getattr(m, "session_id", None))
+        ) + len(unified_30d)
         unique_words_count = len(words_set) or (len(msgs) * 4)
         total_msgs_and_prons = len(msgs) + len(pron_30d)
 
@@ -1061,7 +1159,9 @@ class ProgressReportService:
             "study_days": len(study_dates),
             "unique_words_used": unique_words_count,
             "total_conversations": total_conversations,
-            "study_time_hours": round(((total_msgs_and_prons * 3) + (len(unified_30d) * 5)) / 60, 1),
+            "study_time_hours": round(
+                ((total_msgs_and_prons * 3) + (len(unified_30d) * 5)) / 60, 1
+            ),
             "total_exercises": len(unified_30d),
             "fluency_score": 85,
             "category_counts": report_data["category_counts_monthly"],

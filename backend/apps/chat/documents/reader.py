@@ -74,7 +74,18 @@ class DocumentReaderMixin:
             return cls._extract_from_pptx(raw_bytes)
         if ext == ".ppt":
             return cls._extract_from_ppt_legacy(filename, raw_bytes)
-        if ext in [".txt", ".md", ".csv", ".json", ".xml", ".html", ".py", ".js", ".ts", ".srt"]:
+        if ext in [
+            ".txt",
+            ".md",
+            ".csv",
+            ".json",
+            ".xml",
+            ".html",
+            ".py",
+            ".js",
+            ".ts",
+            ".srt",
+        ]:
             return cls._extract_from_text(raw_bytes)
         if ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]:
             return cls._extract_from_image(ext, raw_bytes)
@@ -136,7 +147,15 @@ class DocumentReaderMixin:
                 in_path = os.path.join(tmpdir, filename)
                 with open(in_path, "wb") as f:
                     f.write(raw_bytes)
-                cmd = [soffice, "--headless", "--convert-to", "docx", in_path, "--outdir", tmpdir]
+                cmd = [
+                    soffice,
+                    "--headless",
+                    "--convert-to",
+                    "docx",
+                    in_path,
+                    "--outdir",
+                    tmpdir,
+                ]
                 subprocess.run(cmd, capture_output=True, timeout=30)
                 out_name = os.path.splitext(filename)[0] + ".docx"
                 out_path = os.path.join(tmpdir, out_name)
@@ -176,7 +195,15 @@ class DocumentReaderMixin:
                 in_path = os.path.join(tmpdir, filename)
                 with open(in_path, "wb") as f:
                     f.write(raw_bytes)
-                cmd = [soffice, "--headless", "--convert-to", "pptx", in_path, "--outdir", tmpdir]
+                cmd = [
+                    soffice,
+                    "--headless",
+                    "--convert-to",
+                    "pptx",
+                    in_path,
+                    "--outdir",
+                    tmpdir,
+                ]
                 subprocess.run(cmd, capture_output=True, timeout=30)
                 out_name = os.path.splitext(filename)[0] + ".pptx"
                 out_path = os.path.join(tmpdir, out_name)

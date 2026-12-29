@@ -12,7 +12,15 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="ActivityStudentTarget",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 (
                     "activity_type",
                     models.CharField(
@@ -44,17 +52,48 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="ClonedVoiceProfile",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("accent_id", models.CharField(default="teacher_taty", max_length=64, unique=True)),
-                ("display_name", models.CharField(default="Teacher Taty", max_length=120)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                (
+                    "accent_id",
+                    models.CharField(
+                        default="teacher_taty", max_length=64, unique=True
+                    ),
+                ),
+                (
+                    "display_name",
+                    models.CharField(default="Teacher Taty", max_length=120),
+                ),
                 ("provider", models.CharField(default="omnivoice", max_length=40)),
-                ("remote_profile_id", models.CharField(blank=True, default="", max_length=180)),
-                ("reference_audio_path", models.CharField(blank=True, default="", max_length=500)),
+                (
+                    "remote_profile_id",
+                    models.CharField(blank=True, default="", max_length=180),
+                ),
+                (
+                    "reference_audio_path",
+                    models.CharField(blank=True, default="", max_length=500),
+                ),
                 ("reference_transcript", models.TextField(blank=True, default="")),
-                ("model_name", models.CharField(blank=True, default="omnivoice", max_length=120)),
-                ("language", models.CharField(blank=True, default="Auto", max_length=32)),
+                (
+                    "model_name",
+                    models.CharField(blank=True, default="omnivoice", max_length=120),
+                ),
+                (
+                    "language",
+                    models.CharField(blank=True, default="Auto", max_length=32),
+                ),
                 ("is_active", models.BooleanField(db_index=True, default=False)),
-                ("recorded_by", models.CharField(blank=True, default="", max_length=150)),
+                (
+                    "recorded_by",
+                    models.CharField(blank=True, default="", max_length=150),
+                ),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
             ],

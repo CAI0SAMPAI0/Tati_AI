@@ -103,11 +103,17 @@ class AICache:
         return val.decode("utf-8") if isinstance(val, bytes) else str(val)
 
     @classmethod
-    def set_llm_response(cls, key_or_prompt: str, response: str, ttl: Optional[int] = None):
+    def set_llm_response(
+        cls, key_or_prompt: str, response: str, ttl: Optional[int] = None
+    ):
         if not cls._is_enabled() or not response:
             return
         try:
-            default_ttl = getattr(settings, "AI_CACHE_TTL", 86400) if settings.configured else 86400
+            default_ttl = (
+                getattr(settings, "AI_CACHE_TTL", 86400)
+                if settings.configured
+                else 86400
+            )
         except Exception:
             default_ttl = int(os.getenv("AI_CACHE_TTL", "86400"))
         effective_ttl = ttl or default_ttl
@@ -132,7 +138,9 @@ class AICache:
             return None
 
     @classmethod
-    def set_embedding(cls, text: str, embedding: List[float], model_name: str = "", ttl: int = 604800):
+    def set_embedding(
+        cls, text: str, embedding: List[float], model_name: str = "", ttl: int = 604800
+    ):
         """Salva embedding com TTL padrão de 7 dias."""
         if not cls._is_enabled() or not embedding:
             return
@@ -155,7 +163,9 @@ class AICache:
     def invalidate_retrieval_cache(cls) -> None:
         cls._RETRIEVAL_VERSION += 1
         with cls._LOCK:
-            stale = [k for k in cls._MEMORY_STORE.keys() if k.startswith("ai:retrieval:")]
+            stale = [
+                k for k in cls._MEMORY_STORE.keys() if k.startswith("ai:retrieval:")
+            ]
             for k in stale:
                 cls._MEMORY_STORE.pop(k, None)
         try:
@@ -166,7 +176,9 @@ class AICache:
             pass
 
     @classmethod
-    def get_retrieval(cls, query: str, top_k: int = 4) -> Optional[List[Dict[str, Any]]]:
+    def get_retrieval(
+        cls, query: str, top_k: int = 4
+    ) -> Optional[List[Dict[str, Any]]]:
         if not cls._is_enabled():
             return None
         ver = cls._retrieval_version()
@@ -183,7 +195,9 @@ class AICache:
             return None
 
     @classmethod
-    def set_retrieval(cls, query: str, chunks: List[Dict[str, Any]], top_k: int = 4, ttl: int = 3600):
+    def set_retrieval(
+        cls, query: str, chunks: List[Dict[str, Any]], top_k: int = 4, ttl: int = 3600
+    ):
         """Salva resultados de busca semântica com TTL padrão de 1 hora."""
         if not cls._is_enabled() or not chunks:
             return
@@ -198,4 +212,3 @@ class AICache:
 
 
 ai_cache = AICache()
-

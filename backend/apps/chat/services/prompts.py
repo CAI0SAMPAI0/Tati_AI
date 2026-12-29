@@ -120,7 +120,11 @@ def get_tati_system_prompt(
         tz = ZoneInfo(tz_name)
         now_local = datetime.now(tz)
         hour = now_local.hour
-        period = "morning" if 5 <= hour < 12 else ("afternoon" if 12 <= hour < 18 else "evening")
+        period = (
+            "morning"
+            if 5 <= hour < 12
+            else ("afternoon" if 12 <= hour < 18 else "evening")
+        )
         if has_prior_turns:
             time_instruction = (
                 f"\n   - CONVERSA JÁ EM ANDAMENTO (TURNO SUBSEQUENTE — {now_local.strftime('%I:%M %p')}): "
@@ -191,10 +195,14 @@ Use estas informações com naturalidade de professora humana para personalizar 
         ext = StaffIntegrationsService.get_active_agent_extensions("teacher_tati")
         ext_blocks = []
         for sk in (ext.get("skills") or [])[:8]:
-            ext_blocks.append(f"[Skill: {sk.get('name')}] {str(sk.get('content') or '')[:1500]}")
+            ext_blocks.append(
+                f"[Skill: {sk.get('name')}] {str(sk.get('content') or '')[:1500]}"
+            )
         for plg in (ext.get("plugins") or [])[:8]:
             if plg.get("plugin_type") == "prompt_extension" and plg.get("instructions"):
-                ext_blocks.append(f"[Plugin: {plg.get('name')}] {str(plg.get('instructions') or '')[:1500]}")
+                ext_blocks.append(
+                    f"[Plugin: {plg.get('name')}] {str(plg.get('instructions') or '')[:1500]}"
+                )
         if ext_blocks:
             prompt = (
                 f"{prompt.strip()}\n\n=== SKILLS & PLUGINS ATIVOS PARA TEACHER TATI ===\n"
@@ -206,7 +214,9 @@ Use estas informações com naturalidade de professora humana para personalizar 
     return prompt.strip()
 
 
-def build_conversation_context(conversation_id: str, max_recent: int = 8) -> tuple[str, list]:
+def build_conversation_context(
+    conversation_id: str, max_recent: int = 8
+) -> tuple[str, list]:
     """
     Compressão e Retenção de Dados:
     - Retém os fatos e tópicos de mensagens anteriores para evitar o 'erro de esquecimento'.
@@ -222,7 +232,9 @@ def build_conversation_context(conversation_id: str, max_recent: int = 8) -> tup
         return "", []
 
     if len(all_msgs) <= max_recent:
-        return "", [{"role": m.role, "content": strip_emojis(m.content)} for m in all_msgs]
+        return "", [
+            {"role": m.role, "content": strip_emojis(m.content)} for m in all_msgs
+        ]
 
     older_msgs = all_msgs[:-max_recent]
     recent_msgs = all_msgs[-max_recent:]
@@ -238,6 +250,8 @@ def build_conversation_context(conversation_id: str, max_recent: int = 8) -> tup
                 memory_notes.append(f"Tati: {content_clean[:80]}")
 
     compressed_memory = " | ".join(memory_notes[-8:])
-    active_dialog = [{"role": m.role, "content": strip_emojis(m.content)} for m in recent_msgs]
+    active_dialog = [
+        {"role": m.role, "content": strip_emojis(m.content)} for m in recent_msgs
+    ]
 
     return compressed_memory, active_dialog

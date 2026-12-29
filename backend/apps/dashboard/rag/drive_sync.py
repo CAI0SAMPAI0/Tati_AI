@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 from django.db.models import Q
 
-from apps.dashboard.models import RagChunk, RagDriveConfig, RagMaterial, RagMaterialSource
+from apps.dashboard.models import (
+    RagChunk,
+    RagDriveConfig,
+    RagMaterial,
+    RagMaterialSource,
+)
 from shared.cache import (
     get_cache_version,
     invalidate_rag_materials_cache,
@@ -36,12 +41,15 @@ logger = logging.getLogger(__name__)
 
 def _get_rag_service():
     import apps.dashboard.rag as _rag_pkg
+
     return _rag_pkg._get_rag_service()
 
 
 class RagDriveSyncMixin:
     @classmethod
-    def _set_drive_sync_status(cls, status_dict: Dict[str, Any], broadcast: bool = True) -> Dict[str, Any]:
+    def _set_drive_sync_status(
+        cls, status_dict: Dict[str, Any], broadcast: bool = True
+    ) -> Dict[str, Any]:
         global _DRIVE_SYNC_IN_MEMORY_STATUS
         _DRIVE_SYNC_IN_MEMORY_STATUS = dict(status_dict)
         sync_cache_set(DRIVE_SYNC_STATUS_CACHE_KEY, status_dict, ttl=3600)
@@ -49,14 +57,12 @@ class RagDriveSyncMixin:
             _broadcast_rag_update("drive_sync_progress", {"drive_job": status_dict})
         return status_dict
 
-
     @classmethod
     def get_drive_sync_status(cls) -> Dict[str, Any]:
         cached = sync_cache_get(DRIVE_SYNC_STATUS_CACHE_KEY)
         if isinstance(cached, dict):
             return cached
         return dict(_DRIVE_SYNC_IN_MEMORY_STATUS)
-
 
     @classmethod
     def _get_or_create_drive_config(cls) -> RagDriveConfig:
@@ -76,7 +82,6 @@ class RagDriveSyncMixin:
         )
         return cfg
 
-
     @classmethod
     def get_drive_config(cls) -> Dict[str, Any]:
         cfg = cls._get_or_create_drive_config()
@@ -85,11 +90,12 @@ class RagDriveSyncMixin:
             "folder_url": cfg.folder_url,
             "selected_folder_ids": list(cfg.selected_folder_ids or []),
             "subfolders": list(cfg.cached_subfolders or []),
-            "last_synced_at": cfg.last_synced_at.isoformat() if cfg.last_synced_at else None,
+            "last_synced_at": (
+                cfg.last_synced_at.isoformat() if cfg.last_synced_at else None
+            ),
             "last_sync_summary": cfg.last_sync_summary or {},
             "job": cls.get_drive_sync_status(),
         }
-
 
     @classmethod
     def list_drive_subfolders(
@@ -97,7 +103,10 @@ class RagDriveSyncMixin:
         folder_url_or_id: Optional[str] = None,
         save_selection: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        from apps.chat.rag.drive_ingest import PublicDriveCrawler, extract_drive_folder_id
+        from apps.chat.rag.drive_ingest import (
+            PublicDriveCrawler,
+            extract_drive_folder_id,
+        )
 
         cfg = cls._get_or_create_drive_config()
         raw_input = (folder_url_or_id or "").strip()
@@ -110,14 +119,22 @@ class RagDriveSyncMixin:
 
         entries = PublicDriveCrawler.list_folder_entries(target_id)
         folder_entries = [e for e in entries if e["type"] == "folder"]
-        root_indexable_files = [e for e in entries if e["type"] == "file" and e["is_indexable"]]
+        root_indexable_files = [
+            e for e in entries if e["type"] == "file" and e["is_indexable"]
+        ]
 
         # Determina subpastas selecionadas (nunca permite selecionar PESSOAIS)
         allowed_ids = {e["id"] for e in folder_entries if not e["is_forbidden"]}
         if save_selection is not None:
-            selected = [fid for fid in save_selection if fid in allowed_ids or fid == "__ROOT__"]
+            selected = [
+                fid for fid in save_selection if fid in allowed_ids or fid == "__ROOT__"
+            ]
         elif cfg.folder_id == target_id and cfg.selected_folder_ids:
-            selected = [fid for fid in cfg.selected_folder_ids if fid in allowed_ids or fid == "__ROOT__"]
+            selected = [
+                fid
+                for fid in cfg.selected_folder_ids
+                if fid in allowed_ids or fid == "__ROOT__"
+            ]
         else:
             selected = [e["id"] for e in folder_entries if e["recommended"]]
             if root_indexable_files:
@@ -137,10 +154,13 @@ class RagDriveSyncMixin:
             "root_files_count": len(root_indexable_files),
             "selected_folder_ids": selected,
             "blocked_count": sum(1 for e in folder_entries if e["is_forbidden"]),
-            "media_skipped_count": sum(1 for e in folder_entries if e["is_media_only"] and not e["is_forbidden"]),
+            "media_skipped_count": sum(
+                1
+                for e in folder_entries
+                if e["is_media_only"] and not e["is_forbidden"]
+            ),
             "job": cls.get_drive_sync_status(),
         }
-
 
     @classmethod
     def run_drive_sync(
@@ -154,7 +174,10 @@ class RagDriveSyncMixin:
         Executa sincronização streaming do Google Drive (0 GB acumulados em disco,
         chunks gravados em `rag_chunks` / PostgreSQL pgvector com página exata do PDF).
         """
-        from apps.chat.rag.drive_ingest import PublicDriveCrawler, extract_drive_folder_id
+        from apps.chat.rag.drive_ingest import (
+            PublicDriveCrawler,
+            extract_drive_folder_id,
+        )
         from apps.chat.rag.ingestion import DocumentIngestion
 
         cfg = cls._get_or_create_drive_config()
@@ -192,6 +215,7 @@ class RagDriveSyncMixin:
         cls._set_drive_sync_status(state, broadcast=True)
 
         try:
+
             def _on_scan(msg: str) -> None:
                 state["current_file"] = msg
                 cls._set_drive_sync_status(state, broadcast=False)
@@ -218,12 +242,17 @@ class RagDriveSyncMixin:
                 title = os.path.splitext(fname)[0].strip()[:255] or fname[:255]
 
                 state["processed"] = idx - 1
-                state["current_file"] = f"[{idx}/{len(files)}] {item['folder_path']} / {fname}"
+                state["current_file"] = (
+                    f"[{idx}/{len(files)}] {item['folder_path']} / {fname}"
+                )
                 cls._set_drive_sync_status(state, broadcast=(idx == 1 or idx % 3 == 0))
 
                 existing = RagMaterial.objects.filter(source_identifier=sid).first()
                 if existing and not force_reindex:
-                    has_chunks = existing.chunk_count > 0 and RagChunk.objects.filter(material=existing).exists()
+                    has_chunks = (
+                        existing.chunk_count > 0
+                        and RagChunk.objects.filter(material=existing).exists()
+                    )
                     if has_chunks or not existing.is_active:
                         state["skipped_files"] += 1
                         state["processed"] = idx
@@ -231,7 +260,9 @@ class RagDriveSyncMixin:
 
                 tmp_path = None
                 try:
-                    tmp_path, file_size = PublicDriveCrawler.download_file_to_temp(fid, fname)
+                    tmp_path, file_size = PublicDriveCrawler.download_file_to_temp(
+                        fid, fname
+                    )
                     ext = item["extension"].lstrip(".") or "pdf"
 
                     # Detecta nível CEFR pelo nome do arquivo/pasta se presente
@@ -278,7 +309,9 @@ class RagDriveSyncMixin:
                     for c in doc_chunks:
                         c.source = sid
 
-                    saved_chunks = rag.vector_store.upsert_material_chunks_to_db(material, doc_chunks)
+                    saved_chunks = rag.vector_store.upsert_material_chunks_to_db(
+                        material, doc_chunks
+                    )
                     material.chunk_count = saved_chunks
                     material.save(update_fields=["chunk_count", "updated_at"])
 
@@ -314,11 +347,15 @@ class RagDriveSyncMixin:
                 "total_chunks_added": state["total_chunks_added"],
                 "finished_at": finished_iso,
             }
-            cfg.save(update_fields=["last_synced_at", "last_sync_summary", "updated_at"])
+            cfg.save(
+                update_fields=["last_synced_at", "last_sync_summary", "updated_at"]
+            )
 
             invalidate_rag_materials_cache()
             cls._set_drive_sync_status(state, broadcast=True)
-            _broadcast_rag_update("drive_sync_completed", {"summary": cfg.last_sync_summary})
+            _broadcast_rag_update(
+                "drive_sync_completed", {"summary": cfg.last_sync_summary}
+            )
             return state
         except Exception as exc:
             state["status"] = "error"
@@ -329,7 +366,6 @@ class RagDriveSyncMixin:
             state["errors"].append(str(exc)[:220])
             cls._set_drive_sync_status(state, broadcast=True)
             return state
-
 
     @classmethod
     def start_drive_sync_job(
@@ -358,7 +394,8 @@ class RagDriveSyncMixin:
                 "status": "running",
                 "running": True,
                 "phase": "queued",
-                "folder_id": folder_url_or_id or cls._get_or_create_drive_config().folder_id,
+                "folder_id": folder_url_or_id
+                or cls._get_or_create_drive_config().folder_id,
                 "total_discovered": 0,
                 "processed": 0,
                 "indexed_files": 0,
@@ -389,9 +426,12 @@ class RagDriveSyncMixin:
                     )
                     dispatched_celery = True
             except Exception as exc:
-                logger.info(f"[DriveRagSync] Celery indisponível ({exc}); executando em background thread.")
+                logger.info(
+                    f"[DriveRagSync] Celery indisponível ({exc}); executando em background thread."
+                )
 
         if not dispatched_celery:
+
             def _bg_worker():
                 from django.db import close_old_connections
 
@@ -418,7 +458,6 @@ class RagDriveSyncMixin:
             "message": "Sincronização streaming do Google Drive iniciada em segundo plano.",
             "job": cls.get_drive_sync_status(),
         }
-
 
     @classmethod
     def sync_all(
@@ -456,13 +495,18 @@ class RagDriveSyncMixin:
                 src_key = item["source"]
                 meta_in = item.get("metadata") or {}
                 existing_mid = meta_in.get("material_id")
-                if existing_mid and RagMaterial.objects.filter(id=existing_mid).exists():
+                if (
+                    existing_mid
+                    and RagMaterial.objects.filter(id=existing_mid).exists()
+                ):
                     continue
 
                 inferred_source = _infer_source_from_vector_path(src_key)
                 # Guarda snapshot do texto dos seeds para permitir pausar e reativar sem perder conteúdo
                 seed_texts = [
-                    c.text for c in rag.vector_store.chunks if c.source == src_key and c.text
+                    c.text
+                    for c in rag.vector_store.chunks
+                    if c.source == src_key and c.text
                 ]
                 defaults = {
                     "title": str(item["title"])[:255],
@@ -472,10 +516,18 @@ class RagDriveSyncMixin:
                     "chunk_count": int(item.get("chunk_count") or 0),
                     "metadata_info": {
                         **meta_in,
-                        "kind": "vector_store_seed" if src_key.startswith("materials/") else "vector_store_indexed",
+                        "kind": (
+                            "vector_store_seed"
+                            if src_key.startswith("materials/")
+                            else "vector_store_indexed"
+                        ),
                         "doc_type": item.get("doc_type") or "md",
                         "author": item.get("author") or "Teacher Tatiana Duarte",
-                        "seed_snapshot": "\n\n".join(seed_texts)[:12000] if src_key.startswith("materials/") else "",
+                        "seed_snapshot": (
+                            "\n\n".join(seed_texts)[:12000]
+                            if src_key.startswith("materials/")
+                            else ""
+                        ),
                     },
                 }
                 obj, created = RagMaterial.objects.get_or_create(
@@ -485,7 +537,9 @@ class RagDriveSyncMixin:
                 # Vincula material_id nos chunks existentes
                 touched_chunks = False
                 for c in rag.vector_store.chunks:
-                    if c.source == src_key and not (c.metadata or {}).get("material_id"):
+                    if c.source == src_key and not (c.metadata or {}).get(
+                        "material_id"
+                    ):
                         if not isinstance(c.metadata, dict):
                             c.metadata = {}
                         c.metadata["material_id"] = str(obj.id)
@@ -496,7 +550,9 @@ class RagDriveSyncMixin:
                 if created:
                     imported_count += 1
                     breakdown["vector_store"] += 1
-                elif obj.is_active and obj.chunk_count != int(item.get("chunk_count") or 0):
+                elif obj.is_active and obj.chunk_count != int(
+                    item.get("chunk_count") or 0
+                ):
                     obj.chunk_count = int(item.get("chunk_count") or 0)
                     obj.save(update_fields=["chunk_count", "updated_at"])
                     updated_count += 1
@@ -548,7 +604,11 @@ class RagDriveSyncMixin:
             for mod in Module.objects.all():
                 sid = f"cefr_module:{mod.id}"
                 cards = mod.flashcards if isinstance(mod.flashcards, list) else []
-                levels = mod.levels if isinstance(mod.levels, list) and mod.levels else ([mod.level] if mod.level else [])
+                levels = (
+                    mod.levels
+                    if isinstance(mod.levels, list) and mod.levels
+                    else ([mod.level] if mod.level else [])
+                )
                 level_label = ", ".join(str(lv) for lv in levels if lv)
                 obj, created = RagMaterial.objects.get_or_create(
                     source_identifier=sid,
@@ -569,7 +629,9 @@ class RagDriveSyncMixin:
                     },
                 )
                 if obj.is_active:
-                    existing_chunks = rag.vector_store.count_chunks(material_id=str(obj.id), source=sid)
+                    existing_chunks = rag.vector_store.count_chunks(
+                        material_id=str(obj.id), source=sid
+                    )
                     if existing_chunks == 0:
                         existing_chunks = cls._ingest_material_record(obj)
                     if obj.chunk_count != existing_chunks:
@@ -587,7 +649,9 @@ class RagDriveSyncMixin:
         # 4. Espelho local / downloads do Google Drive (respeitando rigorosamente filtro PESSOAIS)
         if include_drive:
             candidate_dirs: List[str] = []
-            env_mirror = getattr(settings, "RAG_DRIVE_MIRROR_PATH", None) or os.getenv("RAG_DRIVE_MIRROR_PATH")
+            env_mirror = getattr(settings, "RAG_DRIVE_MIRROR_PATH", None) or os.getenv(
+                "RAG_DRIVE_MIRROR_PATH"
+            )
             if env_mirror:
                 candidate_dirs.append(str(env_mirror))
             media_root = str(getattr(settings, "MEDIA_ROOT", "/app/media"))
@@ -610,7 +674,9 @@ class RagDriveSyncMixin:
 
                 for root, dirs, files in os.walk(real_dir):
                     # Proteção inviolável de privacidade: nunca entra em pastas PESSOAIS
-                    dirs[:] = [d for d in dirs if not DocumentIngestion.is_forbidden_path(d)]
+                    dirs[:] = [
+                        d for d in dirs if not DocumentIngestion.is_forbidden_path(d)
+                    ]
                     for fname in files:
                         ext = os.path.splitext(fname)[1].lower()
                         if ext not in ALLOWED_UPLOAD_EXTENSIONS:
@@ -639,7 +705,9 @@ class RagDriveSyncMixin:
                             },
                         )
                         if obj.is_active:
-                            existing_chunks = rag.vector_store.count_chunks(material_id=str(obj.id), source=fpath)
+                            existing_chunks = rag.vector_store.count_chunks(
+                                material_id=str(obj.id), source=fpath
+                            )
                             if existing_chunks == 0:
                                 existing_chunks = cls._ingest_material_record(obj)
                             if obj.chunk_count != existing_chunks:
@@ -657,13 +725,21 @@ class RagDriveSyncMixin:
                 from shared.integrations_service import StaffIntegrationsService
                 from shared.notion_client import NotionClient
 
-                notion_token = StaffIntegrationsService.get_decrypted_secret(user, "notion_api_key")
+                notion_token = StaffIntegrationsService.get_decrypted_secret(
+                    user, "notion_api_key"
+                )
                 if notion_token:
-                    pages_resp = StaffIntegrationsService.list_notion_pages(user, refresh=False)
+                    pages_resp = StaffIntegrationsService.list_notion_pages(
+                        user, refresh=False
+                    )
                     all_pages = pages_resp.get("pages") or []
                     selected_ids = set(pages_resp.get("selected_page_ids") or [])
                     target_pages = (
-                        [p for p in all_pages if p.get("selected") or p.get("id") in selected_ids]
+                        [
+                            p
+                            for p in all_pages
+                            if p.get("selected") or p.get("id") in selected_ids
+                        ]
                         if selected_ids
                         else all_pages
                     )
@@ -693,11 +769,19 @@ class RagDriveSyncMixin:
                             },
                         )
                         if obj.is_active:
-                            existing_chunks = rag.vector_store.count_chunks(material_id=str(obj.id), source=sid)
+                            existing_chunks = rag.vector_store.count_chunks(
+                                material_id=str(obj.id), source=sid
+                            )
                             if existing_chunks == 0:
                                 try:
-                                    page_data = NotionClient.read_page_content(notion_token, pid)
-                                    md_text = str(page_data.get("content") or page_data.get("markdown") or "").strip()
+                                    page_data = NotionClient.read_page_content(
+                                        notion_token, pid
+                                    )
+                                    md_text = str(
+                                        page_data.get("content")
+                                        or page_data.get("markdown")
+                                        or ""
+                                    ).strip()
                                     if md_text:
                                         existing_chunks = rag.ingest_text(
                                             text=md_text,
@@ -712,12 +796,23 @@ class RagDriveSyncMixin:
                                         )
                                         obj.file_size = len(md_text.encode("utf-8"))
                                 except Exception as p_exc:
-                                    logger.warning(f"[RagSync] Erro ao ler página Notion {pid}: {p_exc}")
-                            if obj.chunk_count != existing_chunks or (page_url and obj.file_url != page_url):
+                                    logger.warning(
+                                        f"[RagSync] Erro ao ler página Notion {pid}: {p_exc}"
+                                    )
+                            if obj.chunk_count != existing_chunks or (
+                                page_url and obj.file_url != page_url
+                            ):
                                 obj.chunk_count = existing_chunks
                                 if page_url:
                                     obj.file_url = page_url
-                                obj.save(update_fields=["chunk_count", "file_size", "file_url", "updated_at"])
+                                obj.save(
+                                    update_fields=[
+                                        "chunk_count",
+                                        "file_size",
+                                        "file_url",
+                                        "updated_at",
+                                    ]
+                                )
                                 if not created:
                                     updated_count += 1
                         if created:

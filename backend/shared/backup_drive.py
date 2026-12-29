@@ -1,18 +1,3 @@
-"""
-Serviço de Backup Offsite para o Google Drive (PostgreSQL 18 + Media Volume).
-
-Prioridade de autenticação:
-1. Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, ex: conta Google AI Pro 2 TB)
-   quando geradas com escopo `https://www.googleapis.com/auth/drive.file`.
-2. Service Account (`GOOGLE_SERVICE_ACCOUNT_PATH`).
-3. Modo local-only seguro caso credenciais de Drive não estejam disponíveis (registra status claro
-   sem falhar o backup local).
-
-Uso CLI (chamado por `scripts/backup_offsite.sh` dentro do container worker):
-  python -m shared.backup_drive upload --db /tmp/db.dump --media /tmp/media.tar.gz
-  python -m shared.backup_drive status
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -113,7 +98,9 @@ def _build_drive_client() -> Tuple[Optional[Any], str, Optional[str]]:
                     "adc_missing_scope",
                     "Credencial ADC sem escopo drive.file. Reautentique incluindo https://www.googleapis.com/auth/drive.file.",
                 )
-            logger.warning(f"[BackupDrive] ADC falhou ({exc}); tentando Service Account...")
+            logger.warning(
+                f"[BackupDrive] ADC falhou ({exc}); tentando Service Account..."
+            )
 
     # 2. Service Account (fallback legado)
     sa_path = os.getenv("GOOGLE_SERVICE_ACCOUNT_PATH", "").strip()
@@ -142,12 +129,19 @@ def _ensure_backup_folder(service: Any) -> str:
     )
     if configured:
         try:
-            service.files().get(fileId=configured, fields="id,name", supportsAllDrives=True).execute()
+            service.files().get(
+                fileId=configured, fields="id,name", supportsAllDrives=True
+            ).execute()
             return configured
         except Exception as exc:
-            logger.warning(f"[BackupDrive] Pasta configurada '{configured}' inacessível ({exc}); criando pasta padrão.")
+            logger.warning(
+                f"[BackupDrive] Pasta configurada '{configured}' inacessível ({exc}); criando pasta padrão."
+            )
 
-    folder_name = os.getenv("BACKUP_DRIVE_FOLDER_NAME", DEFAULT_BACKUP_FOLDER_NAME).strip() or DEFAULT_BACKUP_FOLDER_NAME
+    folder_name = (
+        os.getenv("BACKUP_DRIVE_FOLDER_NAME", DEFAULT_BACKUP_FOLDER_NAME).strip()
+        or DEFAULT_BACKUP_FOLDER_NAME
+    )
     query = (
         f"name = '{folder_name}' and mimeType = 'application/vnd.google-apps.folder' "
         "and trashed = false"
@@ -160,7 +154,10 @@ def _ensure_backup_folder(service: Any) -> str:
     created = (
         service.files()
         .create(
-            body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder"},
+            body={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder",
+            },
             fields="id",
         )
         .execute()
@@ -170,7 +167,9 @@ def _ensure_backup_folder(service: Any) -> str:
 
 def _prune_old_drive_backups(service: Any, folder_id: str, retention_days: int) -> int:
     """Remove backups antigos da pasta do Drive acima de `retention_days` dias."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, retention_days))).isoformat()
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=max(1, retention_days))
+    ).isoformat()
     query = (
         f"'{folder_id}' in parents and trashed = false "
         f"and name contains 'tati_' and createdTime < '{cutoff}'"
@@ -189,7 +188,9 @@ def _prune_old_drive_backups(service: Any, folder_id: str, retention_days: int) 
             except Exception:
                 pass
     except Exception as exc:
-        logger.warning(f"[BackupDrive] Falha ao rotacionar backups antigos no Drive: {exc}")
+        logger.warning(
+            f"[BackupDrive] Falha ao rotacionar backups antigos no Drive: {exc}"
+        )
     return deleted
 
 
@@ -204,7 +205,9 @@ def upload_backup_files(
     e persiste o relatório estruturado em `MEDIA_ROOT/.system_backup_status.json`.
     """
     now = datetime.now(timezone.utc)
-    retention_days = int(os.getenv("BACKUP_DRIVE_RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS)))
+    retention_days = int(
+        os.getenv("BACKUP_DRIVE_RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS))
+    )
 
     files_to_upload: List[Tuple[str, str, str]] = []
     db_size = 0
@@ -297,25 +300,35 @@ def upload_backup_files(
     except Exception as exc:
         err_msg = str(exc)
         status_payload["status"] = "local_ok_drive_error"
-        status_payload["message"] = f"Backup local OK, mas upload no Drive falhou: {err_msg[:300]}"
+        status_payload["message"] = (
+            f"Backup local OK, mas upload no Drive falhou: {err_msg[:300]}"
+        )
         write_backup_status(status_payload)
         try:
             from shared.colab_runner import send_colab_telegram_alert
 
-            send_colab_telegram_alert(f"[Backup] Falha no upload para Google Drive: {err_msg[:250]}")
+            send_colab_telegram_alert(
+                f"[Backup] Falha no upload para Google Drive: {err_msg[:250]}"
+            )
         except Exception:
             pass
         return status_payload
 
 
 def _main() -> int:
-    parser = argparse.ArgumentParser(description="Tati_AI Offsite Google Drive Backup CLI")
+    parser = argparse.ArgumentParser(
+        description="Tati_AI Offsite Google Drive Backup CLI"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    up = sub.add_parser("upload", help="Envia dump do PostgreSQL e tar de mídia para o Google Drive")
+    up = sub.add_parser(
+        "upload", help="Envia dump do PostgreSQL e tar de mídia para o Google Drive"
+    )
     up.add_argument("--db", default="", help="Caminho do arquivo pg_dump (.dump)")
     up.add_argument("--media", default="", help="Caminho do arquivo de mídia (.tar.gz)")
-    up.add_argument("--local-dir", default="", help="Diretório local de retenção na VPS")
+    up.add_argument(
+        "--local-dir", default="", help="Diretório local de retenção na VPS"
+    )
 
     sub.add_parser("status", help="Exibe JSON do último backup")
 

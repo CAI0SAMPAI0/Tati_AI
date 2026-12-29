@@ -28,7 +28,9 @@ HF_TOKEN_LLAMA = (
     or os.getenv("HUGGING_FACE_KEY")
 )
 LLAMA_MODEL_NAME = getattr(
-    settings, "LLM_MODEL", os.getenv("LLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct:novita")
+    settings,
+    "LLM_MODEL",
+    os.getenv("LLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct:novita"),
 )
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_1")
@@ -169,7 +171,9 @@ def call_meta_llama(
         if on_token:
             data["stream"] = True
             with httpx.Client(timeout=20.0) as http_client:
-                with http_client.stream("POST", url, headers=headers, json=data) as resp:
+                with http_client.stream(
+                    "POST", url, headers=headers, json=data
+                ) as resp:
                     if resp.status_code == 402:
                         _HF_CREDITS_DEPLETED_UNTIL = now + 3600
                         logger.warning(
@@ -187,7 +191,9 @@ def call_meta_llama(
                                 break
                             try:
                                 chunk_json = json.loads(data_str)
-                                delta = chunk_json.get("choices", [{}])[0].get("delta", {})
+                                delta = chunk_json.get("choices", [{}])[0].get(
+                                    "delta", {}
+                                )
                                 raw_c = delta.get("content", "")
                                 tok = EMOJI_REGEX.sub("", raw_c)
                                 if tok:
@@ -287,8 +293,12 @@ def call_groq_chat(
                                 provider="groq",
                                 model=g_model,
                                 latency_ms=(time.perf_counter() - _t0) * 1000.0,
-                                input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
-                                output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                                input_tokens=int(
+                                    getattr(usage, "prompt_tokens", 0) or 0
+                                ),
+                                output_tokens=int(
+                                    getattr(usage, "completion_tokens", 0) or 0
+                                ),
                                 ok=True,
                             )
                         except Exception:
@@ -298,7 +308,9 @@ def call_groq_chat(
                     if candidate:
                         if not record_feature:
                             print(f"[AI Model] Resposta gerada via Groq: {g_model}")
-                            logger.info(f"[AI Model] Resposta gerada via Groq: {g_model}")
+                            logger.info(
+                                f"[AI Model] Resposta gerada via Groq: {g_model}"
+                            )
                         return candidate, f"groq/{g_model}"
             except Exception as mod_err:
                 if not record_feature:
@@ -318,7 +330,7 @@ def call_gemini_chat(
     if not (GEMINI_API_KEY and genai):
         return "", ""
 
-    for gem_model in (models or DEFAULT_GEMINI_MODELS):
+    for gem_model in models or DEFAULT_GEMINI_MODELS:
         try:
             model = genai.GenerativeModel(gem_model)
             if on_token:
@@ -342,7 +354,9 @@ def call_gemini_chat(
                     if candidate:
                         if log_failures:
                             print(f"[AI Model] Resposta gerada via Gemini: {gem_model}")
-                            logger.info(f"[AI Model] Resposta gerada via Gemini: {gem_model}")
+                            logger.info(
+                                f"[AI Model] Resposta gerada via Gemini: {gem_model}"
+                            )
                         return candidate, f"gemini/{gem_model}"
         except Exception as e:
             if log_failures:
@@ -355,8 +369,7 @@ def resolve_provider_order(
 ) -> List[str]:
     """Define a ordem de fallback de provedores respeitando LLM_PROVIDER."""
     prov = (
-        provider
-        or getattr(settings, "LLM_PROVIDER", os.getenv("LLM_PROVIDER", "groq"))
+        provider or getattr(settings, "LLM_PROVIDER", os.getenv("LLM_PROVIDER", "groq"))
     ).lower()
     if prov == "groq":
         return ["groq", "gemini", "llama"]

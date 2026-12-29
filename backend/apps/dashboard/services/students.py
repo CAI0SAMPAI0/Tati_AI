@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
 from apps.activities.models import (
     ActivitySubmission,
@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 def _notify_dashboard_section(*args, **kwargs) -> None:
     import apps.dashboard.services as _pkg
+
     _pkg._notify_dashboard_section(*args, **kwargs)
 
 
@@ -71,12 +72,13 @@ class StudentsDashboardMixin:
             item["is_online"] = is_online
             if is_online:
                 item["is_using_now"] = True
-            if live_ts and (not item.get("last_active") or live_ts > str(item.get("last_active"))):
+            if live_ts and (
+                not item.get("last_active") or live_ts > str(item.get("last_active"))
+            ):
                 item["last_active"] = live_ts
                 item["last_activity"] = live_ts
             enriched.append(item)
         return enriched
-
 
     @staticmethod
     def get_students_list(search: str = None, level: str = None) -> list[dict]:
@@ -132,8 +134,7 @@ class StudentsDashboardMixin:
         if connection.vendor == "postgresql":
             try:
                 with connection.cursor() as cur:
-                    cur.execute(
-                        """
+                    cur.execute("""
                         SELECT 'msg' AS src, username AS uname, COUNT(id) AS cnt, MAX(created_at)::timestamptz AS last_dt
                         FROM messages
                         WHERE role = 'user'
@@ -154,8 +155,7 @@ class StudentsDashboardMixin:
                         SELECT 'pron' AS src, username AS uname, 0::bigint AS cnt, MAX(created_at)::timestamptz AS last_dt
                         FROM pronunciation_history
                         GROUP BY username
-                        """
-                    )
+                        """)
                     for src, uname, cnt, last_dt in cur.fetchall():
                         if not uname:
                             continue
@@ -284,11 +284,17 @@ class StudentsDashboardMixin:
                 wa_status = "active" if allow_wa else "disabled"
 
             wp = u.weekly_plan if isinstance(u.weekly_plan, dict) else {}
-            lt = wp.get("learning_trail") if isinstance(wp.get("learning_trail"), dict) else {}
+            lt = (
+                wp.get("learning_trail")
+                if isinstance(wp.get("learning_trail"), dict)
+                else {}
+            )
             trail_unlocked = bool(lt.get("is_unlocked_for_student", False))
             trail_phases_count = len(lt.get("phases") or [])
 
-            elapsed_delta = (now_utc - latest_dt.astimezone(timezone.utc)) if latest_dt else None
+            elapsed_delta = (
+                (now_utc - latest_dt.astimezone(timezone.utc)) if latest_dt else None
+            )
             days_inactive = (
                 max(0, elapsed_delta.days)
                 if elapsed_delta is not None
@@ -314,7 +320,11 @@ class StudentsDashboardMixin:
                     "is_exempt": bool(u.is_exempt),
                     "is_premium_active": bool(u.is_premium_active),
                     "is_online": is_online,
-                    "is_using_now": is_online or (elapsed_delta is not None and max(0, elapsed_delta.total_seconds()) < 300),
+                    "is_using_now": is_online
+                    or (
+                        elapsed_delta is not None
+                        and max(0, elapsed_delta.total_seconds()) < 300
+                    ),
                     "last_active": last_active_iso,
                     "last_activity": last_active_iso,
                     "messages_count": msg_counts.get(u.username, 0),
@@ -322,8 +332,13 @@ class StudentsDashboardMixin:
                     "msgs": msg_counts.get(u.username, 0),
                     "risk_level": (
                         "active"
-                        if (elapsed_delta is not None and days_inactive <= 2) or u.streak_count > 0
-                        else ("warning" if elapsed_delta is not None and days_inactive <= 6 else "inactive")
+                        if (elapsed_delta is not None and days_inactive <= 2)
+                        or u.streak_count > 0
+                        else (
+                            "warning"
+                            if elapsed_delta is not None and days_inactive <= 6
+                            else "inactive"
+                        )
                     ),
                     "days_inactive": days_inactive,
                     "created_at": created_iso or format_sp_date(created_at_dt),
@@ -341,7 +356,6 @@ class StudentsDashboardMixin:
             del r["_sort_dt"]
         sync_cache_set(cache_key, results, ttl=45)
         return results
-
 
     @staticmethod
     def get_student_detail(username: str) -> dict:
@@ -377,13 +391,14 @@ class StudentsDashboardMixin:
             "exercises_count": subs_count,
             "profile": u.profile or {},
             "study_goals": u.study_goals or [],
-            "custom_prompt": (u.profile or {}).get("custom_prompt", "")
-            if isinstance(u.profile, dict)
-            else "",
+            "custom_prompt": (
+                (u.profile or {}).get("custom_prompt", "")
+                if isinstance(u.profile, dict)
+                else ""
+            ),
         }
         sync_cache_set(cache_key, res, ttl=60)
         return res
-
 
     @staticmethod
     def get_student_detail_analytics(username: str) -> dict:
@@ -400,7 +415,11 @@ class StudentsDashboardMixin:
 
         usernames = [u.username, username, username.strip().lower()]
         if u.email:
-            same_email = list(User.objects.filter(email__iexact=u.email).values_list("username", flat=True))
+            same_email = list(
+                User.objects.filter(email__iexact=u.email).values_list(
+                    "username", flat=True
+                )
+            )
             usernames.extend(same_email)
         usernames = list(set([un for un in usernames if un]))
 
@@ -408,8 +427,9 @@ class StudentsDashboardMixin:
         modules = Module.objects.filter(is_published=True).order_by("order")
         submissions = list(
             ActivitySubmission.objects.filter(username__in=usernames).only(
-            "id", "module_id", "activity_type", "metadata"
-        ))
+                "id", "module_id", "activity_type", "metadata"
+            )
+        )
 
         completed_mod_keys = set()
         for sub in submissions:
@@ -429,10 +449,7 @@ class StudentsDashboardMixin:
             total_items = max(1, len(fc))
             is_done = (
                 1
-                if (
-                    str(m.id) in completed_mod_keys
-                    or m.title in completed_mod_keys
-                )
+                if (str(m.id) in completed_mod_keys or m.title in completed_mod_keys)
                 else 0
             )
             module_progress.append(
@@ -457,7 +474,9 @@ class StudentsDashboardMixin:
 
         daily_msgs = (
             Message.objects.filter(
-                username__in=usernames, role="user", created_at__date__gte=seven_days_ago
+                username__in=usernames,
+                role="user",
+                created_at__date__gte=seven_days_ago,
             )
             .annotate(day=TruncDate("created_at"))
             .values("day")
@@ -515,7 +534,7 @@ class StudentsDashboardMixin:
 
             total_study_minutes_weekly += day_study_min
             total_messages_weekly += day_msgs
-            total_activities_weekly += (day_acts + day_prons)
+            total_activities_weekly += day_acts + day_prons
 
         avg_daily = round(total_study_minutes_weekly / 7.0, 1)
 
@@ -558,7 +577,6 @@ class StudentsDashboardMixin:
         sync_cache_set(cache_key, res, ttl=60)
         return res
 
-
     @staticmethod
     def get_student_activity_progress(username: str) -> dict:
         cache_key = f"dashboard_student_progress_{str(username or '').strip().lower()}"
@@ -579,7 +597,15 @@ class StudentsDashboardMixin:
 
         subs = list(
             ActivitySubmission.objects.filter(username__in=usernames)
-            .only("id", "activity_type", "module_id", "score", "status", "metadata", "created_at")
+            .only(
+                "id",
+                "activity_type",
+                "module_id",
+                "score",
+                "status",
+                "metadata",
+                "created_at",
+            )
             .order_by("-created_at")[:200]
         )
 
@@ -599,14 +625,20 @@ class StudentsDashboardMixin:
         needed_sim_ids = set()
         for s in subs:
             meta = s.metadata if isinstance(s.metadata, dict) else {}
-            sid = meta.get("scenario_id") or meta.get("simulation_id") or meta.get("activity_id")
+            sid = (
+                meta.get("scenario_id")
+                or meta.get("simulation_id")
+                or meta.get("activity_id")
+            )
             if sid:
                 needed_sim_ids.add(str(sid))
 
         scenario_name_map = {}
         if needed_sim_ids:
             try:
-                for sc in SimulationScenario.objects.filter(id__in=needed_sim_ids).only("id", "name"):
+                for sc in SimulationScenario.objects.filter(id__in=needed_sim_ids).only(
+                    "id", "name"
+                ):
                     scenario_name_map[str(sc.id)] = sc.name
             except Exception:
                 pass
@@ -615,7 +647,12 @@ class StudentsDashboardMixin:
         mapped_submissions = []
         for s in subs:
             meta = s.metadata if isinstance(s.metadata, dict) else {}
-            key = meta.get("url") or meta.get("slug") or meta.get("activity_id") or str(s.id)
+            key = (
+                meta.get("url")
+                or meta.get("slug")
+                or meta.get("activity_id")
+                or str(s.id)
+            )
             if key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -659,7 +696,9 @@ class StudentsDashboardMixin:
                         or meta.get("activity_id")
                     )
                     if sim_id:
-                        title = scenario_name_map.get(str(sim_id), "Conversational Simulation")
+                        title = scenario_name_map.get(
+                            str(sim_id), "Conversational Simulation"
+                        )
                     else:
                         title = "Conversational Simulation"
                 else:
@@ -697,7 +736,9 @@ class StudentsDashboardMixin:
             leveling_list = list(prof.get("leveling_history") or [])
             alt_usernames = [u for u in usernames if u != username]
             if alt_usernames:
-                for alt_user in User.objects.filter(username__in=alt_usernames).only("username", "profile"):
+                for alt_user in User.objects.filter(username__in=alt_usernames).only(
+                    "username", "profile"
+                ):
                     if isinstance(alt_user.profile, dict):
                         for item in alt_user.profile.get("leveling_history") or []:
                             if item not in leveling_list:
@@ -746,6 +787,7 @@ class StudentsDashboardMixin:
 
         # Incorpora histórico de pronúncias (frases prontas, escritas e livres) nas atividades
         from apps.activities.models import PronunciationHistory
+
         try:
             pron_qs = PronunciationHistory.objects.filter(
                 Q(username__in=usernames) | Q(username__iexact=username)
@@ -753,7 +795,12 @@ class StudentsDashboardMixin:
             counts["pronunciation"] = pron_qs.count()
             prons = list(
                 pron_qs.only(
-                    "id", "mode", "target_phrase", "spoken_phrase", "score", "created_at"
+                    "id",
+                    "mode",
+                    "target_phrase",
+                    "spoken_phrase",
+                    "score",
+                    "created_at",
                 ).order_by("-created_at")[:100]
             )
             for p in prons:
@@ -771,7 +818,9 @@ class StudentsDashboardMixin:
                         "title": f"🗣️ {display_phrase}",
                         "url": "",
                         "score": round(p.score, 1) if p.score is not None else 85,
-                        "status": "completed" if (p.score and p.score >= 70) else "practiced",
+                        "status": (
+                            "completed" if (p.score and p.score >= 70) else "practiced"
+                        ),
                         "created_at": p.created_at.isoformat() if p.created_at else "",
                         "mode": p.mode or "preset",
                         "spoken_phrase": p.spoken_phrase or "",
@@ -780,9 +829,7 @@ class StudentsDashboardMixin:
         except Exception as e:
             logger.warning(f"Erro ao incluir pronúncias em activity_progress: {e}")
 
-        mapped_submissions.sort(
-            key=lambda x: x.get("created_at") or "", reverse=True
-        )
+        mapped_submissions.sort(key=lambda x: x.get("created_at") or "", reverse=True)
 
         res = {
             "summary": counts,
@@ -812,7 +859,6 @@ class StudentsDashboardMixin:
         sync_cache_set(cache_key, res, ttl=60)
         return res
 
-
     @staticmethod
     def update_student(username: str, data: dict) -> dict:
         u = (
@@ -838,14 +884,23 @@ class StudentsDashboardMixin:
         if "custom_prompt" in data:
             prof["custom_prompt"] = data["custom_prompt"]
         if "whatsapp_number" in data or "phone" in data:
-            raw_phone = data.get("whatsapp_number") if "whatsapp_number" in data else data.get("phone")
+            raw_phone = (
+                data.get("whatsapp_number")
+                if "whatsapp_number" in data
+                else data.get("phone")
+            )
             clean = "".join(c for c in str(raw_phone or "") if c.isdigit())
             if len(clean) in (10, 11) and not clean.startswith("55"):
                 clean = f"55{clean}"
             prof["whatsapp_number"] = clean
             u.phone = clean
-        if "allow_whatsapp_notifications" in data and data["allow_whatsapp_notifications"] is not None:
-            prof["allow_whatsapp_notifications"] = bool(data["allow_whatsapp_notifications"])
+        if (
+            "allow_whatsapp_notifications" in data
+            and data["allow_whatsapp_notifications"] is not None
+        ):
+            prof["allow_whatsapp_notifications"] = bool(
+                data["allow_whatsapp_notifications"]
+            )
         u.profile = prof
         u.save()
 
@@ -865,9 +920,12 @@ class StudentsDashboardMixin:
         if clean_wa:
             wa_status = "active" if allow_wa else "disabled"
 
-        _notify_dashboard_section("students", "updated", {"username": u.username, "level": u.level})
+        _notify_dashboard_section(
+            "students", "updated", {"username": u.username, "level": u.level}
+        )
         try:
             from apps.notifications.realtime import notify_user
+
             notify_user(
                 u.username,
                 "user_profile_updated",
@@ -884,7 +942,6 @@ class StudentsDashboardMixin:
             "allow_whatsapp_notifications": allow_wa,
             "whatsapp_status": wa_status,
         }
-
 
     @staticmethod
     def get_whatsapp_students(
@@ -979,7 +1036,6 @@ class StudentsDashboardMixin:
         sync_cache_set(cache_key, res, ttl=120)
         return res
 
-
     @staticmethod
     def send_test_whatsapp_to_student(
         username: str, sender_user: Optional[User] = None
@@ -1004,7 +1060,9 @@ class StudentsDashboardMixin:
 
         first_name = (u.name or u.username or "Student").strip().split()[0].capitalize()
         chat_url = get_frontend_url("/chat")
-        practice_line = f"Practice now: {chat_url}" if chat_url else "Practice now on the platform!"
+        practice_line = (
+            f"Practice now: {chat_url}" if chat_url else "Practice now on the platform!"
+        )
         test_msg = (
             f"*Teacher Tatiana*\n\n"
             f"Hello *{first_name}*! This is a test notification from Teacher Tati.\n\n"
@@ -1030,7 +1088,6 @@ class StudentsDashboardMixin:
             "phone": phone,
             "message": f"Mensagem de teste enviada com sucesso para {u.name or u.username} ({phone})!",
         }
-
 
     @staticmethod
     def delete_student(username: str) -> dict:

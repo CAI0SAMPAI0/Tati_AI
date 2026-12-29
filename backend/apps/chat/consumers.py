@@ -3,7 +3,14 @@ import logging
 import re
 import urllib.parse
 from asgiref.sync import sync_to_async
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
+
+
+def _safe_close_old_connections():
+    if not connection.in_atomic_block:
+        close_old_connections()
+
+
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from apps.authentication.security import decode_token
 from apps.chat.services import AIService
@@ -60,7 +67,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             or payload.get("token_type") == "hub_page_view"
             or payload.get("type") == "refresh"
         ):
-            logger.warning("[ChatWS] Conexão rejeitada: Token inválido ou escopo não permitido.")
+            logger.warning(
+                "[ChatWS] Conexão rejeitada: Token inválido ou escopo não permitido."
+            )
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
@@ -69,12 +78,14 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         try:
             self.user = await aget_user_by_username(self.username)
         finally:
-            await sync_to_async(close_old_connections)()
+            await sync_to_async(_safe_close_old_connections)()
 
         from apps.authentication.security import _is_token_version_valid
 
         if not self.user or not _is_token_version_valid(self.user, payload):
-            logger.warning(f"[ChatWS] Conexão rejeitada: usuário ausente ou token revogado ({self.username}).")
+            logger.warning(
+                f"[ChatWS] Conexão rejeitada: usuário ausente ou token revogado ({self.username})."
+            )
             await self.accept(subprotocol=subprotocol)
             await self.close(code=4001)
             return
@@ -92,7 +103,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         # Não cancela tarefas ativas em andamento para garantir que a geração e persistência no banco
         # continuem até o fim (satisfaz requisito 12.2.1). send_json já se torna no-op via self._disconnected.
         try:
-            await sync_to_async(close_old_connections)()
+            await sync_to_async(_safe_close_old_connections)()
         except Exception:
             pass
 
@@ -109,7 +120,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                 "ConnectionClosedError",
             ):
                 self._disconnected = True
-                logger.info(f"[ChatWS] Cliente desconectou ao enviar mensagem ({e.__class__.__name__})")
+                logger.info(
+                    f"[ChatWS] Cliente desconectou ao enviar mensagem ({e.__class__.__name__})"
+                )
                 return
             raise
 
@@ -117,7 +130,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         try:
             await self._handle_receive_json(content)
         finally:
-            await sync_to_async(close_old_connections)()
+            await sync_to_async(_safe_close_old_connections)()
 
     async def _handle_receive_json(self, content):
         msg_type = content.get("type", "message")
@@ -136,9 +149,22 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             conv_id = str(conv.id)
         else:
             conv_id = str(conv_id)
-            existing_conv = await Conversation.objects.filter(id=conv_id).only("id", "username").afirst()
-            if existing_conv and existing_conv.username != self.username and not getattr(self.user, "is_teacher", False):
-                await self.send_json({"type": "error", "message": "Acesso não autorizado a esta conversa."})
+            existing_conv = (
+                await Conversation.objects.filter(id=conv_id)
+                .only("id", "username")
+                .afirst()
+            )
+            if (
+                existing_conv
+                and existing_conv.username != self.username
+                and not getattr(self.user, "is_teacher", False)
+            ):
+                await self.send_json(
+                    {
+                        "type": "error",
+                        "message": "Acesso não autorizado a esta conversa.",
+                    }
+                )
                 return
 
         # 2. Processamento de Áudio, Arquivos ou Texto
@@ -221,7 +247,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                     self.user.profile["accent"] = accent
                     await sync_to_async(self.user.save)(update_fields=["profile"])
                 except Exception as save_pref_err:
-                    logger.warning(f"[ChatWS] Error syncing accent to user profile: {save_pref_err}")
+                    logger.warning(
+                        f"[ChatWS] Error syncing accent to user profile: {save_pref_err}"
+                    )
 
             origin = content.get("origin") or ("voice" if is_audio else "chat")
 
@@ -260,7 +288,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                     )
                     queue_event({"type": "done", "result": result})
                 except Exception as err:
-                    logger.error(f"[ChatWS] Erro na thread de geração: {err}", exc_info=True)
+                    logger.error(
+                        f"[ChatWS] Erro na thread de geração: {err}", exc_info=True
+                    )
                     queue_event({"type": "error", "error": err})
                 finally:
                     close_old_connections()
@@ -274,9 +304,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             # Geração de título contextual em background (não bloqueia stream/TTS)
             async def generate_title_async():
                 try:
-                    generated_title = await sync_to_async(AIService.generate_conversation_title)(
-                        conv_id, text_content, user=self.user
-                    )
+                    generated_title = await sync_to_async(
+                        AIService.generate_conversation_title
+                    )(conv_id, text_content, user=self.user)
                     if generated_title and not getattr(self, "_disconnected", False):
                         await self.send_json(
                             {
@@ -286,7 +316,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                             }
                         )
                 except Exception as t_err:
-                    logger.debug(f"[ChatWS] Erro ao gerar título em background: {t_err}")
+                    logger.debug(
+                        f"[ChatWS] Erro ao gerar título em background: {t_err}"
+                    )
 
             title_task = asyncio.create_task(generate_title_async())
             self._active_tasks.add(title_task)
@@ -315,7 +347,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                             "filename": doc_item.get("filename"),
                             "format": doc_item.get("format"),
                             "url": doc_item.get("url"),
-                            "preview_url": doc_item.get("preview_url", doc_item.get("url")),
+                            "preview_url": doc_item.get(
+                                "preview_url", doc_item.get("url")
+                            ),
                             "size": doc_item.get("size"),
                             "pdf_b64": doc_item.get("pdf_b64", ""),
                         }
@@ -330,7 +364,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
             reply_text = res.get("reply") if isinstance(res, dict) else str(res)
             audio_b64 = res.get("audio_b64") if isinstance(res, dict) else ""
-            model_used = res.get("model", "unknown") if isinstance(res, dict) else "unknown"
+            model_used = (
+                res.get("model", "unknown") if isinstance(res, dict) else "unknown"
+            )
 
             print(
                 f"[ChatWS] Resposta concluída para '{self.username}' | Modelo: {model_used} | Modo: {origin}"
@@ -344,16 +380,24 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
             # 2. Se não tiver áudio gerado e a origem for voz ou se solicitado, gera áudio via Edge TTS
             if not audio_b64 and origin == "voice":
-                clean_reply_text = re.sub(r"\[ATTACHED_DOCUMENT:.*?\]", "", reply_text, flags=re.DOTALL).strip()
+                clean_reply_text = re.sub(
+                    r"\[ATTACHED_DOCUMENT:.*?\]", "", reply_text, flags=re.DOTALL
+                ).strip()
                 audio_b64 = await AudioService.text_to_speech_async(
                     clean_reply_text, accent=accent
                 )
                 if audio_b64:
+
                     def _update_audio():
-                        msg_to_update = Message.objects.filter(session_id=conv_id, role="assistant").order_by("-created_at").first()
+                        msg_to_update = (
+                            Message.objects.filter(session_id=conv_id, role="assistant")
+                            .order_by("-created_at")
+                            .first()
+                        )
                         if msg_to_update and not msg_to_update.audio_b64:
                             msg_to_update.audio_b64 = audio_b64
                             msg_to_update.save(update_fields=["audio_b64"])
+
                     await sync_to_async(_update_audio)()
 
             # 3. Envia o áudio para a mensagem recém-criada
@@ -370,20 +414,25 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             # 4. Envia atualização de streak e troféus em tempo real para o topbar
             try:
                 from apps.users.services import StreakService
+
                 fresh_user = await aget_user_by_username(self.username)
                 if fresh_user:
-                    streak_info = await sync_to_async(StreakService.get_streak_data)(fresh_user)
+                    streak_info = await sync_to_async(StreakService.get_streak_data)(
+                        fresh_user
+                    )
                     await self.send_json(
                         {
                             "type": "streak_update",
-                            "current_streak": streak_info.current_streak,
-                            "longest_streak": streak_info.longest_streak,
-                            "trophies_earned": streak_info.trophies_earned,
-                            "total_trophies": streak_info.total_trophies,
+                            "current_streak": streak_info["current_streak"],
+                            "longest_streak": streak_info["longest_streak"],
+                            "trophies_earned": streak_info["trophies_earned"],
+                            "total_trophies": streak_info["total_trophies"],
                         }
                     )
             except Exception as streak_sync_err:
-                logger.warning(f"[ChatWS] Error syncing streak to client: {streak_sync_err}")
+                logger.warning(
+                    f"[ChatWS] Error syncing streak to client: {streak_sync_err}"
+                )
 
         except asyncio.CancelledError:
             raise
@@ -395,7 +444,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                 "ConnectionClosedError",
             ):
                 self._disconnected = True
-                logger.info(f"[ChatWS] Cliente desconectou durante processamento ({e.__class__.__name__})")
+                logger.info(
+                    f"[ChatWS] Cliente desconectou durante processamento ({e.__class__.__name__})"
+                )
                 return
             logger.error("[ChatWS] Erro ao processar mensagem", exc_info=True)
             if not self._disconnected:
@@ -407,5 +458,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                         }
                     )
                 except Exception:
-                    logger.debug("[ChatWS] Não foi possível enviar erro ao cliente", exc_info=True)
-
+                    logger.debug(
+                        "[ChatWS] Não foi possível enviar erro ao cliente",
+                        exc_info=True,
+                    )

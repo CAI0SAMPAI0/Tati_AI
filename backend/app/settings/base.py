@@ -1,12 +1,17 @@
 import os
 import warnings
 from pathlib import Path
+from urllib.parse import parse_qs, quote_plus, urlparse
 
 import dj_database_url
+from celery.schedules import crontab
+from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
-# Suprime aviso de descontinuação da biblioteca legada google-generativeai
-warnings.filterwarnings("ignore", category=FutureWarning, message=r"(?s).*google\.generativeai.*")
+# Suprime aviso de descontinuação da biblioteca legada google-generativeai (mantida até migração total para google-genai)
+warnings.filterwarnings(
+    "ignore", category=FutureWarning, message=r"(?s).*google\.generativeai.*"
+)
 
 # Carrega variáveis de ambiente do .env na raiz do projeto
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -22,14 +27,13 @@ for _pg_var in ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPORT"):
     if _val and ("${" in _val or "}" in _val or _val.strip() in ("}", "{")):
         os.environ.pop(_pg_var, None)
 
-from urllib.parse import urlparse
-
 _INSECURE_DEFAULT_SECRET_KEY = "django-insecure-change-me-in-production"
 SECRET_KEY = (
     os.getenv("JWT_SECRET_KEY")
     or os.getenv("SECRET_KEY")
     or _INSECURE_DEFAULT_SECRET_KEY
 )
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "t")
 
 
@@ -53,9 +57,15 @@ def _build_allowed_hosts() -> list[str]:
         if h and h != "*" and h not in hosts:
             hosts.append(h)
 
-    # Always allow internal Docker/loopback hosts for container healthchecks (/health -> localhost:8000),
-    # internal Swarm/Hermes service calls, and Prometheus DNS-SD container IP scrapes.
-    for internal_h in ("localhost", "127.0.0.1", "app", "backend", "tati_ai_app"):
+    # Hosts internos Docker/loopback para healthchecks, chamadas internas Swarm/Hermes e Prometheus
+    for internal_h in (
+        "localhost",
+        "127.0.0.1",
+        "app",
+        "backend",
+        "backend_2",
+        "tati_ai_app",
+    ):
         if internal_h not in hosts:
             hosts.append(internal_h)
 
@@ -73,11 +83,10 @@ def _build_allowed_hosts() -> list[str]:
 
 ALLOWED_HOSTS = _build_allowed_hosts()
 
-#    INSTALLED APPS                                                    
 INSTALLED_APPS = [
-    # Daphne deve vir antes de django.contrib.staticfiles para ASGI WebSockets
+    # Daphne antes de staticfiles para suporte ASGI WebSockets
     "daphne",
-    # Núcleo do Django
+    # Núcleo Django
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -85,12 +94,14 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.postgres",
-    # Aplicativos de terceiros
+    # Terceiros
     "corsheaders",
+    "rest_framework",
+    "drf_spectacular",
     "channels",
     "django_celery_results",
     "django_celery_beat",
-    # Aplicativos locais
+    # Domínio local (preserva exatamente os mesmos app_labels e histórico de migrations)
     "apps.authentication",
     "apps.users",
     "apps.activities",
@@ -102,7 +113,56 @@ INSTALLED_APPS = [
 
 AUTH_USER_MODEL = "authentication.User"
 
-#    MIDDLEWARE                                                         
+REST_FRAMEWORK = {
+    # Sem SessionAuthentication para nunca disparar CSRF em SPAs, mobile, Hermes e webhooks
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "apps.authentication.authentication.JWTAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.AllowAny",
+    ],
+    # Sem paginação global — preservação estrita dos contratos legados (listas puras e envelopes próprios)
+    "DEFAULT_PAGINATION_CLASS": None,
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+    ],
+    "DEFAULT_PARSER_CLASSES": [
+        "rest_framework.parsers.JSONParser",
+        "rest_framework.parsers.FormParser",
+        "rest_framework.parsers.MultiPartParser",
+    ],
+    "DEFAULT_SCHEMA_CLASS": "app.schema.TatiAutoSchema",
+    "EXCEPTION_HANDLER": "app.exceptions.custom_exception_handler",
+    "NON_FIELD_ERRORS_KEY": "detail",
+    "UNAUTHENTICATED_USER": "django.contrib.auth.models.AnonymousUser",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Teacher Tati AI API",
+    "DESCRIPTION": "API RESTful padronizada em Django REST Framework (DRF) para Teacher Tati AI",
+    "VERSION": "2.2.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SWAGGER_UI_SETTINGS": {
+        "persistAuthorization": True,
+    },
+    "SECURITY": [{"BearerAuth": []}],
+    "APPEND_COMPONENTS": {
+        "securitySchemes": {
+            "BearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT",
+            },
+            "HermesKeyAuth": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Hermes-Key",
+            },
+        }
+    },
+}
+
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "app.middleware.NormalizePathMiddleware",
@@ -118,23 +178,28 @@ MIDDLEWARE = [
     "app.middleware.StructuredLoggingMiddleware",
 ]
 
+# Evita redirects 301 automáticos em rotas POST/PUT/PATCH sem barra final (compatibilidade total com frontend/Hermes)
+APPEND_SLASH = False
 
-# Ativa debug_toolbar somente em desenvolvimento (DEBUG=True) quando explicitamente habilitado
-_enable_debug_toolbar = DEBUG and (
-    os.getenv("ENABLE_DEBUG_TOOLBAR", "false").lower() in ("true", "1")
+import importlib.util as _importlib_util
+
+_enable_debug_toolbar = (
+    DEBUG
+    and os.getenv("ENABLE_DEBUG_TOOLBAR", "false").lower() in ("true", "1")
+    and _importlib_util.find_spec("debug_toolbar") is not None
 )
-
 if _enable_debug_toolbar:
     INSTALLED_APPS.append("debug_toolbar")
     MIDDLEWARE.insert(2, "debug_toolbar.middleware.DebugToolbarMiddleware")
     INTERNAL_IPS = ["127.0.0.1", "localhost", "172.18.0.1", "172.17.0.1", "172.19.0.1"]
     DEBUG_TOOLBAR_CONFIG = {
-        "SHOW_TOOLBAR_CALLBACK": lambda req: DEBUG and req.META.get("REMOTE_ADDR") in INTERNAL_IPS,
+        "SHOW_TOOLBAR_CALLBACK": lambda req: DEBUG
+        and req.META.get("REMOTE_ADDR") in INTERNAL_IPS,
         "RENDER_PANELS": True,
     }
 
 ROOT_URLCONF = "app.urls"
-# Silencia aviso de namespace duplicado pois a api é montada em /api/v1/, /api/ e / para compatibilidade legada
+# Silencia aviso de namespace duplicado pois a API é montada em /api/v1/, /api/ e /
 SILENCED_SYSTEM_CHECKS = ["urls.W005"]
 
 TEMPLATES = [
@@ -156,7 +221,7 @@ TEMPLATES = [
 WSGI_APPLICATION = "app.wsgi.application"
 ASGI_APPLICATION = "app.asgi.application"
 
-#    BANCO DE DADOS                                                     
+
 def _clean_db_url(url: str | None) -> str | None:
     if not url:
         return None
@@ -164,6 +229,7 @@ def _clean_db_url(url: str | None) -> str | None:
     if "${" in cleaned or "}" in cleaned or "@}:" in cleaned:
         return None
     return cleaned
+
 
 def _resolve_postgres_url() -> str | None:
     pg_host = (os.getenv("POSTGRES_HOST") or "").strip()
@@ -173,19 +239,21 @@ def _resolve_postgres_url() -> str | None:
     pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
     pg_user = os.getenv("POSTGRES_USER", "tati_user")
     pg_db = os.getenv("POSTGRES_DB", "tati_ai")
-    quoted_pass = __import__("urllib.parse").parse.quote_plus(pg_pass)
+    quoted_pass = quote_plus(pg_pass)
 
-    # Quando 'db' não resolve fora do Docker (ex: rodando manage.py runserver na máquina local),
-    # conecta ao PostgreSQL local isolado em 127.0.0.1 em vez do servidor de produção.
     if pg_host == "db":
         import socket
+
         try:
             socket.gethostbyname("db")
         except OSError:
             local_host = os.getenv("LOCAL_DB_HOST", "127.0.0.1")
-            return f"postgresql://{pg_user}:{quoted_pass}@{local_host}:{pg_port}/{pg_db}"
+            return (
+                f"postgresql://{pg_user}:{quoted_pass}@{local_host}:{pg_port}/{pg_db}"
+            )
 
     return f"postgresql://{pg_user}:{quoted_pass}@{pg_host}:{pg_port}/{pg_db}"
+
 
 _RESOLVED_PG_URL = _resolve_postgres_url()
 
@@ -195,20 +263,20 @@ DATABASE_URL = (
     or _RESOLVED_PG_URL
     or _clean_db_url(os.getenv("POSTGRES_URL"))
 )
-if os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes") and _RESOLVED_PG_URL:
+if (
+    os.getenv("USE_LOCAL_DB", "false").lower() in ("true", "1", "yes")
+    and _RESOLVED_PG_URL
+):
     DATABASE_URL = _RESOLVED_PG_URL
 
 if DATABASE_URL:
     os.environ["DATABASE_URL"] = DATABASE_URL
     conn_max_age = int(os.getenv("DB_CONN_MAX_AGE", "0"))
-    conn_health_checks = True
-
     db_config = dj_database_url.parse(
         DATABASE_URL,
         conn_max_age=conn_max_age,
-        conn_health_checks=conn_health_checks,
+        conn_health_checks=True,
     )
-
     db_options = db_config.setdefault("OPTIONS", {})
     db_options["connect_timeout"] = 10
     db_options["keepalives"] = 1
@@ -226,12 +294,8 @@ else:
         }
     }
 
-#    CACHE (REDIS / DJANGO CACHE BACKEND)                              
 REDIS_URL = os.getenv("REDIS_URL")
 
-# Valida rigorosamente se a URL do Redis é válida, tem hostname/port corretos e não contém
-# templates não resolvidos (ex: ${{REDISHOST}} ou resíduos como 'redis://}:}@}:}')
-from urllib.parse import urlparse
 
 def _validate_redis_url(url: str | None) -> bool:
     if not url or not isinstance(url, str):
@@ -248,6 +312,7 @@ def _validate_redis_url(url: str | None) -> bool:
             return False
         if parsed.hostname in ("localhost", "127.0.0.1"):
             import socket
+
             try:
                 with socket.create_connection((parsed.hostname, port), timeout=0.25):
                     return True
@@ -257,9 +322,9 @@ def _validate_redis_url(url: str | None) -> bool:
     except Exception:
         return False
 
+
 IS_VALID_REDIS_URL = _validate_redis_url(REDIS_URL)
 
-# Ativa Redis automaticamente se uma URL válida for fornecida, exceto se desativado explicitamente
 USE_REDIS_CACHE_ENV = os.getenv("USE_REDIS_CACHE")
 if USE_REDIS_CACHE_ENV is not None:
     SHOULD_USE_REDIS_CACHE = USE_REDIS_CACHE_ENV.lower() in ("true", "1")
@@ -291,8 +356,6 @@ else:
         }
     }
 
-# Celery e tarefas em segundo plano
-from celery.schedules import crontab
 
 def _validate_broker_url(url: str | None) -> bool:
     if not url or not isinstance(url, str):
@@ -309,6 +372,7 @@ def _validate_broker_url(url: str | None) -> bool:
             return False
         if parsed.hostname in ("localhost", "127.0.0.1"):
             import socket
+
             try:
                 with socket.create_connection((parsed.hostname, port), timeout=0.25):
                     return True
@@ -317,6 +381,7 @@ def _validate_broker_url(url: str | None) -> bool:
         return True
     except Exception:
         return False
+
 
 _RAW_CELERY_BROKER = (
     os.getenv("CELERY_BROKER_URL")
@@ -327,14 +392,20 @@ if _RAW_CELERY_BROKER and _validate_broker_url(_RAW_CELERY_BROKER):
     CELERY_BROKER_URL = _RAW_CELERY_BROKER
 elif IS_VALID_REDIS_URL:
     CELERY_BROKER_URL = REDIS_URL
-elif _RAW_CELERY_BROKER and _RAW_CELERY_BROKER.strip().startswith(("redis://", "rediss://", "amqp://", "amqps://")):
-    # Em produção, mantém a URL configurada para retry do worker em vez de ativar ALWAYS_EAGER por falha transitória no boot
+elif _RAW_CELERY_BROKER and _RAW_CELERY_BROKER.strip().startswith(
+    ("redis://", "rediss://", "amqp://", "amqps://")
+):
     CELERY_BROKER_URL = _RAW_CELERY_BROKER.strip()
 else:
     CELERY_BROKER_URL = "memory://"
-    if DEBUG or os.getenv("CELERY_TASK_ALWAYS_EAGER", "").strip().lower() in ("true", "1", "yes"):
+    if DEBUG or os.getenv("CELERY_TASK_ALWAYS_EAGER", "").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    ):
         CELERY_TASK_ALWAYS_EAGER = True
         CELERY_TASK_EAGER_PROPAGATES = True
+
 CELERY_RESULT_BACKEND = "django-db"
 CELERY_CACHE_BACKEND = "django-cache"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
@@ -356,49 +427,42 @@ CELERY_BEAT_SCHEDULE = {
     },
     "run-cefr-schedules-periodic": {
         "task": "apps.activities.tasks.run_cefr_schedules_task",
-        "schedule": 900.0,  # A cada 15 minutos checa e executa agendamentos CEFR
+        "schedule": 900.0,
     },
     "hermes-autonomous-cefr-review-every-30-mins": {
         "task": "apps.activities.tasks.hermes_autonomous_cefr_review_task",
-        "schedule": 1800.0,  # A cada 30 minutos Hermes audita e melhora materiais CEFR (respeitando edições manuais)
+        "schedule": 1800.0,
     },
     "midnight-streak-reset-00h05": {
         "task": "apps.notifications.tasks.reset_expired_streaks_task",
-        "schedule": crontab(hour=0, minute=5),  # 00:05 Horário de Brasília
+        "schedule": crontab(hour=0, minute=5),
     },
     "daily-streak-reminders-18h": {
         "task": "apps.notifications.tasks.send_daily_streak_reminders_task",
-        "schedule": crontab(hour=18, minute=0),  # 18:00 Horário de Brasília
+        "schedule": crontab(hour=18, minute=0),
     },
     "weekly-progress-reports-sunday-19h": {
         "task": "apps.notifications.tasks.send_weekly_progress_reports_task",
-        "schedule": crontab(
-            hour=19, minute=0, day_of_week=0
-        ),  # Domingo 19:00 Horário de Brasília
+        "schedule": crontab(hour=19, minute=0, day_of_week=0),
     },
     "inactivity-nudges-14h": {
         "task": "apps.notifications.tasks.send_inactivity_nudges_task",
-        "schedule": crontab(hour=14, minute=0),  # 14:00 Horário de Brasília
+        "schedule": crontab(hour=14, minute=0),
     },
     "monthly-competition-reset-day-1": {
         "task": "apps.notifications.tasks.close_monthly_competition_task",
-        "schedule": crontab(
-            hour=9, minute=0, day_of_month=1
-        ),  # Todo dia 1 às 09:00 Horário de Brasília
+        "schedule": crontab(hour=9, minute=0, day_of_month=1),
     },
     "check-waha-health-every-30-mins": {
         "task": "apps.notifications.tasks.check_waha_health_task",
-        "schedule": 1800.0,  # A cada 30 min verifica Evolution/WAHA, tenta auto-restart e notifica a Tatiana no sistema se cair
+        "schedule": 1800.0,
     },
     "run-whatsapp-monthly-schedules-every-15-mins": {
         "task": "apps.notifications.tasks.run_whatsapp_monthly_schedules_task",
-        "schedule": 900.0,  # A cada 15 min verifica agendamentos mensais de WhatsApp (com regra de dia útil)
+        "schedule": 900.0,
     },
 }
 
-# Django Channels e camada de WebSockets
-# Usa RedisChannelLayer automaticamente sempre que houver um Redis valido (multi-worker & Celery safe),
-# exceto quando USE_REDIS_CHANNELS=false for definido explicitamente.
 _USE_REDIS_CHANNELS_ENV = os.getenv("USE_REDIS_CHANNELS")
 if _USE_REDIS_CHANNELS_ENV is not None:
     _ENABLE_REDIS_CHANNELS = _USE_REDIS_CHANNELS_ENV.lower() in ("true", "1", "yes")
@@ -429,7 +493,7 @@ else:
         },
     }
 
-#    CORS & CSRF HEADERS (100% dirigidos por ambiente, sem URLs hardcoded)
+
 def _normalize_origin(raw: str) -> str:
     val = (raw or "").strip().rstrip("/")
     if not val:
@@ -466,6 +530,8 @@ if DEBUG:
         "http://localhost:3001",
         "http://127.0.0.1:8000",
         "http://localhost:8000",
+        "http://127.0.0.1:8001",
+        "http://localhost:8001",
         "http://127.0.0.1:8080",
         "http://localhost:8080",
         "capacitor://localhost",
@@ -476,9 +542,6 @@ if DEBUG:
 
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-
-from corsheaders.defaults import default_headers
-
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "accept-encoding",
     "accept-language",
@@ -498,6 +561,9 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-timezone",
     "x-cron-secret",
     "x-cron-token",
+    "x-hermes-key",
+    "x-hermes-profile",
+    "x-idempotency-key",
     "sentry-trace",
     "baggage",
     "cache-control",
@@ -507,10 +573,8 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-request-id",
     "x-load-test-secret",
 ]
-
 CORS_EXPOSE_HEADERS = ["x-request-id", "content-disposition", "content-type"]
 
-# Regexes de CORS somente via ambiente (e localhost em DEBUG), nunca wildcard genérico de subdomínios Vercel
 CORS_ALLOWED_ORIGIN_REGEXES = [
     rx.strip()
     for rx in os.getenv("CORS_ALLOWED_ORIGIN_REGEXES", "").split(",")
@@ -531,7 +595,11 @@ for _raw_csrf in (
     + os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
 ):
     _norm_csrf = _normalize_origin(_raw_csrf)
-    if _norm_csrf and _norm_csrf.startswith(("http://", "https://")) and _norm_csrf not in CSRF_TRUSTED_ORIGINS:
+    if (
+        _norm_csrf
+        and _norm_csrf.startswith(("http://", "https://"))
+        and _norm_csrf not in CSRF_TRUSTED_ORIGINS
+    ):
         CSRF_TRUSTED_ORIGINS.append(_norm_csrf)
 
 if DEBUG:
@@ -543,7 +611,6 @@ _domain_origin = _normalize_origin(os.getenv("DOMAIN", ""))
 if _domain_origin and _domain_origin not in CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS.append(_domain_origin)
 
-#    INTERNACIONALIZAÇÃO & TEMPO                                        
 LANGUAGE_CODE = "pt-br"
 TIME_ZONE = "America/Sao_Paulo"
 USE_I18N = True
@@ -557,18 +624,13 @@ MEDIA_ROOT = os.getenv("MEDIA_ROOT", str(_default_media))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-#    SEGURANÇA E ADMINS (RBAC)                                          
 SUPERADMIN_EMAILS = [
     e.strip().lower()
-    for e in os.getenv(
-        "SUPERADMIN_EMAILS", ""
-    ).split(",")
+    for e in os.getenv("SUPERADMIN_EMAILS", "").split(",")
     if e.strip()
 ]
 PROGRAMMER_USERNAMES = [
-    u.strip()
-    for u in os.getenv("PROGRAMMER_USERNAMES", "").split(",")
-    if u.strip()
+    u.strip() for u in os.getenv("PROGRAMMER_USERNAMES", "").split(",") if u.strip()
 ]
 PLANS_BETA_USERNAMES = [
     u.strip().lower()
@@ -576,21 +638,18 @@ PLANS_BETA_USERNAMES = [
     if u.strip()
 ]
 ADMIN_USERNAMES = [
-    u.strip()
-    for u in os.getenv("ADMIN_USERNAMES", "").split(",")
-    if u.strip()
+    u.strip() for u in os.getenv("ADMIN_USERNAMES", "").split(",") if u.strip()
 ]
 LEARNING_TRAILS_ALLOWED_USERS = os.getenv("LEARNING_TRAILS_ALLOWED_USERS", "").strip()
 
-#    MODELAGEM DE IA E PROVEDORES                                       
 LLM_MODEL = os.getenv("LLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct:novita")
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq")  # groq, meta_llama, gemini
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-large-en-v1.5")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 AI_CACHE_ENABLED = os.getenv("AI_CACHE_ENABLED", "true").lower() in ("true", "1", "yes")
 AI_CACHE_TTL = int(os.getenv("AI_CACHE_TTL", "86400"))
 
-#    NOTIFICAÇÕES, SMTP (GMAIL PRIMÁRIO) & BREVO FALLBACK              
+
 def _normalize_email_host(raw: str) -> str:
     host = (raw or "").strip().strip('"').strip("'")
     if not host:
@@ -599,7 +658,7 @@ def _normalize_email_host(raw: str) -> str:
         host = host[3:]
     for prefix in ("smtp://", "smtps://", "http://", "https://"):
         if host.lower().startswith(prefix):
-            host = host[len(prefix):]
+            host = host[len(prefix) :]
     host = host.strip().strip("/")
     if host.lower() == "gmail.com":
         return "smtp.gmail.com"
@@ -615,24 +674,21 @@ EMAIL_BACKEND = (
     .strip('"')
     .strip("'")
 )
-EMAIL_HOST = _normalize_email_host(os.getenv("EMAIL_HOST") or os.getenv("SMTP_HOST", ""))
-EMAIL_PORT = int((os.getenv("EMAIL_PORT") or os.getenv("SMTP_PORT") or "587").strip().strip('"').strip("'"))
-EMAIL_USE_SSL = (
-    os.getenv("EMAIL_USE_SSL", "True" if EMAIL_PORT == 465 else "False")
+EMAIL_HOST = _normalize_email_host(
+    os.getenv("EMAIL_HOST") or os.getenv("SMTP_HOST", "")
+)
+EMAIL_PORT = int(
+    (os.getenv("EMAIL_PORT") or os.getenv("SMTP_PORT") or "587")
     .strip()
     .strip('"')
     .strip("'")
-    .lower()
-    in ("true", "1", "yes", "t")
 )
-EMAIL_USE_TLS = (
-    os.getenv("EMAIL_USE_TLS", "True" if EMAIL_PORT == 587 and not EMAIL_USE_SSL else "False")
-    .strip()
-    .strip('"')
-    .strip("'")
-    .lower()
-    in ("true", "1", "yes", "t")
-)
+EMAIL_USE_SSL = os.getenv(
+    "EMAIL_USE_SSL", "True" if EMAIL_PORT == 465 else "False"
+).strip().strip('"').strip("'").lower() in ("true", "1", "yes", "t")
+EMAIL_USE_TLS = os.getenv(
+    "EMAIL_USE_TLS", "True" if EMAIL_PORT == 587 and not EMAIL_USE_SSL else "False"
+).strip().strip('"').strip("'").lower() in ("true", "1", "yes", "t")
 if EMAIL_USE_SSL and EMAIL_USE_TLS:
     EMAIL_USE_TLS = False
 EMAIL_HOST_USER = (
@@ -655,14 +711,16 @@ DEFAULT_FROM_EMAIL = (
     .strip("'")
 )
 
-#    GOOGLE OAUTH & REDIRECTS                                           
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID") or os.getenv(
     "NEXT_PUBLIC_GOOGLE_CLIENT_ID", ""
 )
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
-USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "true").lower() in ("true", "1", "yes")
+USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "true").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 
-#    LOGGING E MONITORAMENTO                                           
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 LOGGING = {
@@ -684,79 +742,36 @@ LOGGING = {
             "formatter": "standard",
         },
     },
-    "root": {
-        "handlers": ["console"],
-        "level": LOG_LEVEL,
-    },
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
     "loggers": {
-        "django": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "django.server": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "apps": {
-            "handlers": ["console"],
-            "level": LOG_LEVEL,
-            "propagate": False,
-        },
-        "performance": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "http": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "django.server": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "apps": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+        "performance": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "http": {"handlers": ["console"], "level": "INFO", "propagate": False},
         "structured_json": {
             "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },
-        "audit": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "httpx": {
-            "handlers": ["console"],
-            "level": "WARNING",
-            "propagate": False,
-        },
-        "httpcore": {
-            "handlers": ["console"],
-            "level": "WARNING",
-            "propagate": False,
-        },
-        "urllib3": {
-            "handlers": ["console"],
-            "level": "WARNING",
-            "propagate": False,
-        },
+        "audit": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "httpx": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+        "httpcore": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+        "urllib3": {"handlers": ["console"], "level": "WARNING", "propagate": False},
     },
 }
 
-#    POLÍTICA DE COBRANÇAS E MENSALIDADES                               
-# Conforme modelo de negócio, mensalidades/assinaturas só serão cobradas após fevereiro de 2027.
-# Por padrão, início configurado para 01/03/2027 (ajustável via SUBSCRIPTION_BILLING_START_DATE).
-# Materiais do Hub cadastrados pela professora Tatiana continuam disponíveis com os preços do catálogo.
 SUBSCRIPTION_BILLING_START_DATE = os.getenv(
     "SUBSCRIPTION_BILLING_START_DATE", "2027-03-01"
 )
 SUBSCRIPTION_BILLING_ENABLED = os.getenv(
     "SUBSCRIPTION_BILLING_ENABLED", "false"
-).lower() in ("true", "1", "yes")
-MP_SANDBOX_MODE = os.getenv("MP_SANDBOX_MODE", "false").lower() in (
+).lower() in (
     "true",
     "1",
     "yes",
 )
+MP_SANDBOX_MODE = os.getenv("MP_SANDBOX_MODE", "false").lower() in ("true", "1", "yes")
 MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN", "")
 MP_PUBLIC_KEY = os.getenv("MP_PUBLIC_KEY", "")
 MP_WEBHOOK_SECRET = os.getenv("MP_WEBHOOK_SECRET", "")
@@ -766,6 +781,3 @@ MP_PUBLIC_KEY_SANDBOX = os.getenv("MP_PUBLIC_KEY_SANDBOX", "")
 MP_WEBHOOK_SECRET_SANDBOX = os.getenv("MP_WEBHOOK_SECRET_SANDBOX", "")
 WEBHOOK_MP_SANDBOX = os.getenv("WEBHOOK_MP_SANDBOX", "")
 MP_SANDBOX_PAYER_EMAIL = os.getenv("MP_SANDBOX_PAYER_EMAIL", "")
-
-
-

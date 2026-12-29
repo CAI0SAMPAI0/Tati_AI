@@ -13,17 +13,15 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
-from ninja.errors import HttpError
+from shared.exceptions import DomainHttpError as HttpError
 
-from shared.app_config import get_frontend_host, get_frontend_url, is_plans_beta_user, is_staff_user
-from .models import Order, PremiumPurchase, Subscription
-from .schemas import (
-    CreatePixInput,
-    CreatePreferenceInput,
-    PaymentStatusOut,
-    PixPaymentOut,
-    PreferenceOut,
+from shared.app_config import (
+    get_frontend_host,
+    get_frontend_url,
+    is_plans_beta_user,
+    is_staff_user,
 )
+from .models import Order, PremiumPurchase, Subscription
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -107,9 +105,8 @@ class MercadoPagoService:
     def _get_access_token(cls, sandbox: bool = False) -> str:
         if sandbox:
             return cls._env_or_setting("MP_ACCESS_TOKEN_SANDBOX")
-        return (
-            cls._env_or_setting("MP_ACCESS_TOKEN")
-            or cls._env_or_setting("MERCADOPAGO_ACCESS_TOKEN")
+        return cls._env_or_setting("MP_ACCESS_TOKEN") or cls._env_or_setting(
+            "MERCADOPAGO_ACCESS_TOKEN"
         )
 
     @classmethod
@@ -227,9 +224,13 @@ class MercadoPagoService:
 
         if not secret:
             if not getattr(settings, "DEBUG", False):
-                logger.error(f"[MercadoPago] {secret_name} não configurado em produção.")
+                logger.error(
+                    f"[MercadoPago] {secret_name} não configurado em produção."
+                )
                 return False
-            logger.warning(f"[MercadoPago] {secret_name} ausente (permitido apenas em DEBUG=True).")
+            logger.warning(
+                f"[MercadoPago] {secret_name} ausente (permitido apenas em DEBUG=True)."
+            )
             return True
 
         if not x_signature:
@@ -372,14 +373,24 @@ class MercadoPagoService:
 
     @classmethod
     def _save_user_subscription_pref(
-        cls, user: User, *, preferred_due_day: Optional[int] = None, meta_updates: Optional[dict] = None
+        cls,
+        user: User,
+        *,
+        preferred_due_day: Optional[int] = None,
+        meta_updates: Optional[dict] = None,
     ) -> None:
-        locked_user = User.objects.select_for_update().filter(username=user.username).first()
+        locked_user = (
+            User.objects.select_for_update().filter(username=user.username).first()
+        )
         if not locked_user:
             return
-        prof = dict(locked_user.profile) if isinstance(locked_user.profile, dict) else {}
+        prof = (
+            dict(locked_user.profile) if isinstance(locked_user.profile, dict) else {}
+        )
         if preferred_due_day is not None:
-            prof["subscription_preferred_due_day"] = cls._validate_due_day(preferred_due_day)
+            prof["subscription_preferred_due_day"] = cls._validate_due_day(
+                preferred_due_day
+            )
         if meta_updates:
             sub_meta = dict(prof.get("subscription_meta") or {})
             sub_meta.update(meta_updates)
@@ -392,12 +403,17 @@ class MercadoPagoService:
     def get_subscription_details(cls, user: User) -> dict:
         now = datetime.now(timezone.utc)
         prof = user.profile if isinstance(getattr(user, "profile", None), dict) else {}
-        sub_meta = prof.get("subscription_meta") if isinstance(prof.get("subscription_meta"), dict) else {}
+        sub_meta = (
+            prof.get("subscription_meta")
+            if isinstance(prof.get("subscription_meta"), dict)
+            else {}
+        )
 
         # Uma única query no banco para obter assinatura ativa e mais recente
         subs = list(
-            Subscription.objects.filter(username=user.username)
-            .order_by("-expires_at", "-created_at")[:5]
+            Subscription.objects.filter(username=user.username).order_by(
+                "-expires_at", "-created_at"
+            )[:5]
         )
         latest_sub = subs[0] if subs else None
         active_sub = None
@@ -433,9 +449,7 @@ class MercadoPagoService:
             purchased_at = purchased_at.replace(tzinfo=timezone.utc)
 
         refund_deadline = (
-            purchased_at + timedelta(days=REFUND_WINDOW_DAYS)
-            if purchased_at
-            else None
+            purchased_at + timedelta(days=REFUND_WINDOW_DAYS) if purchased_at else None
         )
         refund_eligible = False
         refund_days_remaining = 0
@@ -463,7 +477,11 @@ class MercadoPagoService:
             if (active_sub and active_sub.expires_at)
             else (
                 latest_sub.expires_at.isoformat()
-                if (latest_sub and latest_sub.expires_at and effective_status == "cancelled")
+                if (
+                    latest_sub
+                    and latest_sub.expires_at
+                    and effective_status == "cancelled"
+                )
                 else None
             )
         )
@@ -473,7 +491,11 @@ class MercadoPagoService:
             "is_premium": has_sub,
             "is_special_access": bool(getattr(user, "is_special_access", False)),
             "role": getattr(user, "role", None) or "student",
-            "plan_type": (active_sub or latest_sub).plan_type if (active_sub or latest_sub) else None,
+            "plan_type": (
+                (active_sub or latest_sub).plan_type
+                if (active_sub or latest_sub)
+                else None
+            ),
             "auto_renew": bool(active_sub and active_sub.status == "active"),
             "preferred_due_day": due_day,
             "next_renewal_date": (
@@ -509,16 +531,21 @@ class MercadoPagoService:
     ) -> dict:
         cls.require_plans_beta_access(user)
         clean_day = cls._validate_due_day(preferred_due_day)
-        cached = cls._get_cached_idempotency(user.username, "renewal_day", idempotency_key)
+        cached = cls._get_cached_idempotency(
+            user.username, "renewal_day", idempotency_key
+        )
         if cached is not None:
             return cached
 
         with cls._payment_action_lock(user.username, "renewal_day"):
             with transaction.atomic():
                 cls._save_user_subscription_pref(user, preferred_due_day=clean_day)
-                active_sub = Subscription.objects.select_for_update().filter(
-                    username=user.username, status__in=("active", "cancelled")
-                ).order_by("-expires_at", "-created_at").first()
+                active_sub = (
+                    Subscription.objects.select_for_update()
+                    .filter(username=user.username, status__in=("active", "cancelled"))
+                    .order_by("-expires_at", "-created_at")
+                    .first()
+                )
                 if active_sub:
                     active_sub.preferred_due_day = clean_day
                     active_sub.save(update_fields=["preferred_due_day"])
@@ -529,7 +556,9 @@ class MercadoPagoService:
             "message": f"Dia preferencial de renovação atualizado para todo dia {clean_day}.",
             **details,
         }
-        cls._store_cached_idempotency(user.username, "renewal_day", idempotency_key, result)
+        cls._store_cached_idempotency(
+            user.username, "renewal_day", idempotency_key, result
+        )
         return result
 
     @classmethod
@@ -542,7 +571,9 @@ class MercadoPagoService:
     ) -> dict:
         cls.require_plans_beta_access(user)
         action_name = "refund" if request_refund else "cancel"
-        cached = cls._get_cached_idempotency(user.username, action_name, idempotency_key)
+        cached = cls._get_cached_idempotency(
+            user.username, action_name, idempotency_key
+        )
         if cached is not None:
             return cached
 
@@ -653,16 +684,16 @@ class MercadoPagoService:
                             "auto_renew": False,
                             "refund_id": str(refund_body.get("id") or ""),
                             "refunded_at": now.isoformat(),
-                            "cancel_reason": (reason or "Arrependimento em 7 dias")[:240],
+                            "cancel_reason": (reason or "Arrependimento em 7 dias")[
+                                :240
+                            ],
                         }
                     )
                     if locked_user:
                         prof["subscription_meta"] = sub_meta
                         locked_user.profile = prof
                         locked_user.is_premium_active = False
-                        locked_user.save(
-                            update_fields=["profile", "is_premium_active"]
-                        )
+                        locked_user.save(update_fields=["profile", "is_premium_active"])
                         user.profile = prof
                         user.is_premium_active = False
 
@@ -687,7 +718,9 @@ class MercadoPagoService:
                     sub_meta.update(
                         {
                             "auto_renew": False,
-                            "cancel_reason": (reason or "Cancelamento pelo aluno")[:240],
+                            "cancel_reason": (reason or "Cancelamento pelo aluno")[
+                                :240
+                            ],
                         }
                     )
                     if locked_user:
@@ -704,7 +737,9 @@ class MercadoPagoService:
                         **cls.get_subscription_details(user),
                     }
 
-        cls._store_cached_idempotency(user.username, action_name, idempotency_key, result)
+        cls._store_cached_idempotency(
+            user.username, action_name, idempotency_key, result
+        )
         return result
 
     @classmethod
@@ -773,33 +808,47 @@ class MercadoPagoService:
                 price = float(item.price_buyers or item.price or 0.0)
 
             if price <= 0:
-                raise HttpError(400, "Material não possui preço configurado para venda.")
+                raise HttpError(
+                    400, "Material não possui preço configurado para venda."
+                )
             return price
 
         raise HttpError(400, "Tipo de cobrança inválido.")
 
     @classmethod
-    def create_pix_payment(cls, user: User, data: CreatePixInput) -> PixPaymentOut:
-        normalized_type = cls._normalize_target_type(data.target_type)
+    def create_pix_payment(cls, user: User, data: dict) -> dict:
+        normalized_type = cls._normalize_target_type(
+            data.get("target_type") or "subscription"
+        )
         if normalized_type != "hub":
             cls.require_plans_beta_access(user)
-        sandbox = cls.resolve_sandbox(user, getattr(data, "sandbox", False))
+        sandbox = cls.resolve_sandbox(user, bool(data.get("sandbox", False)))
         clean_target_id = cls._validate_target_id(
-            data.target_id, required=(normalized_type == "hub")
+            data.get("target_id"), required=(normalized_type == "hub")
         )
-        idem_key = cls._clean_idempotency_key(getattr(data, "idempotency_key", None))
-        action_id = f"pix:{normalized_type}:{clean_target_id or 'monthly'}:{int(sandbox)}"
+        idem_key = cls._clean_idempotency_key(data.get("idempotency_key"))
+        action_id = (
+            f"pix:{normalized_type}:{clean_target_id or 'monthly'}:{int(sandbox)}"
+        )
         cached_res = cls._get_cached_idempotency(user.username, action_id, idem_key)
         if isinstance(cached_res, dict):
-            return PixPaymentOut(**cached_res)
+            return dict(cached_res)
 
         with cls._payment_action_lock(user.username, f"checkout:{normalized_type}"):
             if normalized_type == "subscription":
                 with transaction.atomic():
-                    locked_user = User.objects.select_for_update().filter(username=user.username).first()
-                    existing_active = Subscription.objects.filter(
-                        username=user.username, status="active"
-                    ).order_by("-expires_at").first()
+                    locked_user = (
+                        User.objects.select_for_update()
+                        .filter(username=user.username)
+                        .first()
+                    )
+                    existing_active = (
+                        Subscription.objects.filter(
+                            username=user.username, status="active"
+                        )
+                        .order_by("-expires_at")
+                        .first()
+                    )
                     if existing_active:
                         exp = existing_active.expires_at
                         if exp and exp.tzinfo is None:
@@ -810,9 +859,11 @@ class MercadoPagoService:
                                 "Você já possui uma assinatura ativa. Gerencie ou cancele no seu Perfil antes de assinar novamente.",
                             )
                     due_day = cls._validate_due_day(
-                        getattr(data, "preferred_due_day", None),
+                        data.get("preferred_due_day"),
                         default=int(
-                            (locked_user.profile or {}).get("subscription_preferred_due_day", 5)
+                            (locked_user.profile or {}).get(
+                                "subscription_preferred_due_day", 5
+                            )
                             if (locked_user and isinstance(locked_user.profile, dict))
                             else 5
                         ),
@@ -820,14 +871,21 @@ class MercadoPagoService:
                     cls._save_user_subscription_pref(
                         user,
                         preferred_due_day=due_day,
-                        meta_updates={"sandbox": sandbox, "pending_plan": clean_target_id or "monthly"},
+                        meta_updates={
+                            "sandbox": sandbox,
+                            "pending_plan": clean_target_id or "monthly",
+                        },
                     )
 
             server_price = cls.resolve_server_price(
-                user, normalized_type, clean_target_id or None, data.amount, sandbox=sandbox
+                user,
+                normalized_type,
+                clean_target_id or None,
+                float(data.get("amount") or 0.0),
+                sandbox=sandbox,
             )
             sdk = cls._get_sdk(sandbox=sandbox)
-            data.amount = server_price
+            amount_val = float(server_price)
 
             external_reference = (
                 f"PLAN:{user.username}:{clean_target_id or 'monthly'}"
@@ -846,9 +904,14 @@ class MercadoPagoService:
                 if sandbox_payer_override:
                     payer_email = sandbox_payer_override
                 elif payer_email.endswith(".invalid"):
-                    safe_slug = "".join(
-                        ch for ch in str(user.username or "buyer").lower() if ch.isalnum()
-                    ) or "buyer"
+                    safe_slug = (
+                        "".join(
+                            ch
+                            for ch in str(user.username or "buyer").lower()
+                            if ch.isalnum()
+                        )
+                        or "buyer"
+                    )
                     payer_email = f"test_buyer_{safe_slug}@testuser.com"
 
             payer_data: dict = {
@@ -856,9 +919,11 @@ class MercadoPagoService:
                 "first_name": first_name[:60],
                 "last_name": last_name[:60],
             }
-            prof = user.profile if isinstance(getattr(user, "profile", None), dict) else {}
+            prof = (
+                user.profile if isinstance(getattr(user, "profile", None), dict) else {}
+            )
             raw_doc = (
-                getattr(data, "cpf", None)
+                data.get("cpf")
                 or getattr(user, "cpf", "")
                 or getattr(user, "cpf_cnpj", "")
                 or prof.get("cpf", "")
@@ -875,8 +940,8 @@ class MercadoPagoService:
 
             webhook_url = cls._resolve_webhook_url(sandbox=sandbox)
             payment_data = {
-                "transaction_amount": float(data.amount),
-                "description": data.description,
+                "transaction_amount": amount_val,
+                "description": data.get("description") or "Pagamento Teacher Tati AI",
                 "payment_method_id": "pix",
                 "external_reference": external_reference,
                 "payer": payer_data,
@@ -888,7 +953,9 @@ class MercadoPagoService:
                 req_opts = RequestOptions(
                     custom_headers={"x-idempotency-key": base_idem}
                 )
-                payment_response = sdk.payment().create(payment_data, request_options=req_opts)
+                payment_response = sdk.payment().create(
+                    payment_data, request_options=req_opts
+                )
                 payment = payment_response.get("response", {}) or {}
 
                 # No Sandbox, se o email logado coincidir com o vendedor (collector), tenta automaticamente @testuser.com
@@ -898,9 +965,14 @@ class MercadoPagoService:
                         tok in err_blob
                         for tok in ("collector", "same", "payer", "testuser", "invalid")
                     ):
-                        safe_slug = "".join(
-                            ch for ch in str(user.username or "buyer").lower() if ch.isalnum()
-                        ) or "buyer"
+                        safe_slug = (
+                            "".join(
+                                ch
+                                for ch in str(user.username or "buyer").lower()
+                                if ch.isalnum()
+                            )
+                            or "buyer"
+                        )
                         retry_payload = {
                             **payment_data,
                             "payer": {
@@ -919,14 +991,20 @@ class MercadoPagoService:
                 if payment_response.get("status") not in (200, 201):
                     logger.error(f"[MercadoPago] Erro ao criar PIX: {payment_response}")
                     mp_msg = str(payment.get("message") or "").strip()
-                    causes = payment.get("cause") if isinstance(payment.get("cause"), list) else []
+                    causes = (
+                        payment.get("cause")
+                        if isinstance(payment.get("cause"), list)
+                        else []
+                    )
                     cause_desc = ""
                     if causes and isinstance(causes[0], dict):
                         cause_desc = str(
                             causes[0].get("description") or causes[0].get("code") or ""
                         ).strip()
                     detail_parts = [p for p in (mp_msg, cause_desc) if p]
-                    detail_suffix = f" ({' - '.join(detail_parts)})" if detail_parts else ""
+                    detail_suffix = (
+                        f" ({' - '.join(detail_parts)})" if detail_parts else ""
+                    )
                     raise HttpError(
                         400,
                         f"Não foi possível gerar o PIX no Mercado Pago{detail_suffix}.",
@@ -935,16 +1013,16 @@ class MercadoPagoService:
                 point_of_interaction = payment.get("point_of_interaction", {})
                 transaction_data = point_of_interaction.get("transaction_data", {})
 
-                out = PixPaymentOut(
-                    payment_id=str(payment.get("id")),
-                    qr_code=transaction_data.get("qr_code", ""),
-                    qr_code_base64=transaction_data.get("qr_code_base64"),
-                    ticket_url=transaction_data.get("ticket_url"),
-                    amount=float(payment.get("transaction_amount", data.amount)),
-                    status=payment.get("status", "pending"),
-                    sandbox=sandbox,
-                )
-                cls._store_cached_idempotency(user.username, action_id, idem_key, out.model_dump())
+                out = {
+                    "payment_id": str(payment.get("id")),
+                    "qr_code": transaction_data.get("qr_code", ""),
+                    "qr_code_base64": transaction_data.get("qr_code_base64"),
+                    "ticket_url": transaction_data.get("ticket_url"),
+                    "amount": float(payment.get("transaction_amount", amount_val)),
+                    "status": payment.get("status", "pending"),
+                    "sandbox": sandbox,
+                }
+                cls._store_cached_idempotency(user.username, action_id, idem_key, out)
                 return out
             except HttpError:
                 raise
@@ -953,29 +1031,39 @@ class MercadoPagoService:
                 raise HttpError(500, "Falha na comunicação com o Mercado Pago.")
 
     @classmethod
-    def create_preference(
-        cls, user: User, data: CreatePreferenceInput
-    ) -> PreferenceOut:
-        normalized_type = cls._normalize_target_type(data.target_type)
+    def create_preference(cls, user: User, data: dict) -> dict:
+        normalized_type = cls._normalize_target_type(
+            data.get("target_type") or "subscription"
+        )
         if normalized_type != "hub":
             cls.require_plans_beta_access(user)
-        sandbox = cls.resolve_sandbox(user, getattr(data, "sandbox", False))
+        sandbox = cls.resolve_sandbox(user, bool(data.get("sandbox", False)))
         clean_target_id = cls._validate_target_id(
-            data.target_id, required=(normalized_type == "hub")
+            data.get("target_id"), required=(normalized_type == "hub")
         )
-        idem_key = cls._clean_idempotency_key(getattr(data, "idempotency_key", None))
-        action_id = f"pref:{normalized_type}:{clean_target_id or 'monthly'}:{int(sandbox)}"
+        idem_key = cls._clean_idempotency_key(data.get("idempotency_key"))
+        action_id = (
+            f"pref:{normalized_type}:{clean_target_id or 'monthly'}:{int(sandbox)}"
+        )
         cached_res = cls._get_cached_idempotency(user.username, action_id, idem_key)
         if isinstance(cached_res, dict):
-            return PreferenceOut(**cached_res)
+            return dict(cached_res)
 
         with cls._payment_action_lock(user.username, f"checkout:{normalized_type}"):
             if normalized_type == "subscription":
                 with transaction.atomic():
-                    locked_user = User.objects.select_for_update().filter(username=user.username).first()
-                    existing_active = Subscription.objects.filter(
-                        username=user.username, status="active"
-                    ).order_by("-expires_at").first()
+                    locked_user = (
+                        User.objects.select_for_update()
+                        .filter(username=user.username)
+                        .first()
+                    )
+                    existing_active = (
+                        Subscription.objects.filter(
+                            username=user.username, status="active"
+                        )
+                        .order_by("-expires_at")
+                        .first()
+                    )
                     if existing_active:
                         exp = existing_active.expires_at
                         if exp and exp.tzinfo is None:
@@ -986,9 +1074,11 @@ class MercadoPagoService:
                                 "Você já possui uma assinatura ativa. Gerencie ou cancele no seu Perfil antes de assinar novamente.",
                             )
                     due_day = cls._validate_due_day(
-                        getattr(data, "preferred_due_day", None),
+                        data.get("preferred_due_day"),
                         default=int(
-                            (locked_user.profile or {}).get("subscription_preferred_due_day", 5)
+                            (locked_user.profile or {}).get(
+                                "subscription_preferred_due_day", 5
+                            )
                             if (locked_user and isinstance(locked_user.profile, dict))
                             else 5
                         ),
@@ -996,14 +1086,21 @@ class MercadoPagoService:
                     cls._save_user_subscription_pref(
                         user,
                         preferred_due_day=due_day,
-                        meta_updates={"sandbox": sandbox, "pending_plan": clean_target_id or "monthly"},
+                        meta_updates={
+                            "sandbox": sandbox,
+                            "pending_plan": clean_target_id or "monthly",
+                        },
                     )
 
             server_price = cls.resolve_server_price(
-                user, normalized_type, clean_target_id or None, data.amount, sandbox=sandbox
+                user,
+                normalized_type,
+                clean_target_id or None,
+                float(data.get("amount") or 0.0),
+                sandbox=sandbox,
             )
             sdk = cls._get_sdk(sandbox=sandbox)
-            data.amount = server_price
+            amount_val = float(server_price)
 
             external_reference = (
                 f"PLAN:{user.username}:{clean_target_id or 'monthly'}"
@@ -1019,9 +1116,9 @@ class MercadoPagoService:
             preference_data = {
                 "items": [
                     {
-                        "title": data.title,
-                        "quantity": max(1, int(data.quantity or 1)),
-                        "unit_price": float(data.amount),
+                        "title": data.get("title") or "Pagamento Teacher Tati AI",
+                        "quantity": max(1, int(data.get("quantity") or 1)),
+                        "unit_price": amount_val,
                         "currency_id": "BRL",
                     }
                 ],
@@ -1048,21 +1145,23 @@ class MercadoPagoService:
             try:
                 preference_response = sdk.preference().create(preference_data)
                 if preference_response.get("status") not in (200, 201):
-                    logger.error(f"[MercadoPago] Erro ao criar preferência: {preference_response}")
+                    logger.error(
+                        f"[MercadoPago] Erro ao criar preferência: {preference_response}"
+                    )
                     raise HttpError(400, "Erro ao gerar checkout do Mercado Pago.")
                 pref = preference_response.get("response", {})
 
-                out = PreferenceOut(
-                    preference_id=pref.get("id", ""),
-                    init_point=(
+                out = {
+                    "preference_id": pref.get("id", ""),
+                    "init_point": (
                         pref.get("sandbox_init_point") or pref.get("init_point", "")
                         if sandbox
                         else pref.get("init_point", "")
                     ),
-                    sandbox_init_point=pref.get("sandbox_init_point"),
-                    sandbox=sandbox,
-                )
-                cls._store_cached_idempotency(user.username, action_id, idem_key, out.model_dump())
+                    "sandbox_init_point": pref.get("sandbox_init_point"),
+                    "sandbox": sandbox,
+                }
+                cls._store_cached_idempotency(user.username, action_id, idem_key, out)
                 return out
             except HttpError:
                 raise
@@ -1073,34 +1172,36 @@ class MercadoPagoService:
     @classmethod
     def get_payment_status(
         cls, payment_id: str, sandbox: Optional[bool] = None
-    ) -> PaymentStatusOut:
+    ) -> dict:
         use_sandbox = cls.is_sandbox_env_enabled() if sandbox is None else sandbox
         sdk = cls._get_sdk(sandbox=use_sandbox)
         try:
             res = sdk.payment().get(payment_id)
             payment = res.get("response", {})
             status = payment.get("status", "pending")
-            return PaymentStatusOut(
-                payment_id=str(payment.get("id", payment_id)),
-                status=status,
-                is_approved=(status == "approved"),
-                paid_amount=payment.get("transaction_amount"),
-                external_reference=payment.get("external_reference"),
-                sandbox=use_sandbox,
-            )
+            return {
+                "payment_id": str(payment.get("id", payment_id)),
+                "status": status,
+                "is_approved": (status == "approved"),
+                "paid_amount": payment.get("transaction_amount"),
+                "external_reference": payment.get("external_reference"),
+                "sandbox": use_sandbox,
+            }
         except Exception as e:
             logger.error(f"[MercadoPago] Erro ao consultar pagamento {payment_id}: {e}")
-            return PaymentStatusOut(
-                payment_id=payment_id,
-                status="unknown",
-                is_approved=False,
-                sandbox=use_sandbox,
-            )
+            return {
+                "payment_id": payment_id,
+                "status": "unknown",
+                "is_approved": False,
+                "paid_amount": None,
+                "external_reference": None,
+                "sandbox": use_sandbox,
+            }
 
     @classmethod
     def get_payment_status_for_user(
         cls, user: User, payment_id: str, sandbox: bool = False
-    ) -> PaymentStatusOut:
+    ) -> dict:
         """
         Consulta o status de pagamento garantindo isolamento de titularidade (anti-IDOR).
         """
@@ -1109,35 +1210,43 @@ class MercadoPagoService:
         if is_staff_user(user):
             return status_data
 
-        ext_ref = status_data.external_reference or ""
+        ext_ref = status_data.get("external_reference") or ""
         ref_parts = ext_ref.split(":")
         owner_from_ref = ref_parts[1] if len(ref_parts) >= 2 else ""
 
         if owner_from_ref and owner_from_ref == user.username:
-            if status_data.is_approved:
+            if status_data.get("is_approved"):
                 try:
                     cls._apply_approved_payment_status(
                         status_data, use_sandbox=resolved_sandbox
                     )
                 except Exception as exc:
-                    logger.warning(f"[MercadoPago] Sync status->subscription falhou: {exc}")
+                    logger.warning(
+                        f"[MercadoPago] Sync status->subscription falhou: {exc}"
+                    )
             return status_data
 
         owns_locally = (
-            Order.objects.filter(asaas_id=str(payment_id), username=user.username).exists()
-            or Subscription.objects.filter(payment_id=str(payment_id), username=user.username).exists()
+            Order.objects.filter(
+                asaas_id=str(payment_id), username=user.username
+            ).exists()
+            or Subscription.objects.filter(
+                payment_id=str(payment_id), username=user.username
+            ).exists()
             or PremiumPurchase.objects.filter(
                 asaas_payment_id=str(payment_id), username=user.username
             ).exists()
         )
         if owns_locally:
-            if status_data.is_approved:
+            if status_data.get("is_approved"):
                 try:
                     cls._apply_approved_payment_status(
                         status_data, use_sandbox=resolved_sandbox
                     )
                 except Exception as exc:
-                    logger.warning(f"[MercadoPago] Sync status->subscription falhou: {exc}")
+                    logger.warning(
+                        f"[MercadoPago] Sync status->subscription falhou: {exc}"
+                    )
             return status_data
 
         raise HttpError(403, "Acesso negado à consulta desta transação.")
@@ -1156,9 +1265,12 @@ class MercadoPagoService:
         para testes locais sem webhook público.
         """
         cls.require_plans_beta_access(user)
-        use_sandbox = cls.resolve_sandbox(user, requested_sandbox=True)
-        if not use_sandbox:
-            raise HttpError(403, "Simulação disponível somente em ambiente Sandbox.")
+        # Hardening: simulação de aprovação SÓ é permitida quando MP_SANDBOX_MODE=true
+        # (nunca permite ativação simulada em produção, mesmo por staff)
+        if not cls.is_sandbox_env_enabled():
+            raise HttpError(
+                403, "Simulação disponível somente com MP_SANDBOX_MODE=true."
+            )
 
         clean_plan = (plan_id or "monthly").strip().lower()
         if clean_plan not in SUBSCRIPTION_PLANS:
@@ -1172,14 +1284,14 @@ class MercadoPagoService:
                     )
 
             pay_id = str(payment_id or "").strip() or f"sbx_sim_{uuid.uuid4().hex[:12]}"
-            sim_status = PaymentStatusOut(
-                payment_id=pay_id,
-                status="approved",
-                is_approved=True,
-                paid_amount=float(SUBSCRIPTION_PLANS[clean_plan]),
-                external_reference=f"PLAN:{user.username}:{clean_plan}",
-                sandbox=True,
-            )
+            sim_status = {
+                "payment_id": pay_id,
+                "status": "approved",
+                "is_approved": True,
+                "paid_amount": float(SUBSCRIPTION_PLANS[clean_plan]),
+                "external_reference": f"PLAN:{user.username}:{clean_plan}",
+                "sandbox": True,
+            }
             applied = cls._apply_approved_payment_status(
                 sim_status, use_sandbox=True, sandbox_simulated=True
             )
@@ -1196,16 +1308,16 @@ class MercadoPagoService:
     @classmethod
     def _apply_approved_payment_status(
         cls,
-        status_data: PaymentStatusOut,
+        status_data: dict,
         *,
         use_sandbox: bool,
         sandbox_simulated: bool = False,
     ) -> dict:
-        if not status_data.is_approved:
-            return {"ok": True, "status": status_data.status}
+        if not status_data.get("is_approved"):
+            return {"ok": True, "status": status_data.get("status")}
 
-        payment_id_str = str(status_data.payment_id or "").strip()
-        ext_ref = status_data.external_reference or ""
+        payment_id_str = str(status_data.get("payment_id") or "").strip()
+        ext_ref = status_data.get("external_reference") or ""
         if ":" not in ext_ref:
             return {"ok": True, "ignored": True, "status": "approved"}
 
@@ -1216,10 +1328,12 @@ class MercadoPagoService:
 
         user = User.objects.filter(username=username).first()
         if not user:
-            logger.warning(f"[MercadoPago] Usuário '{username}' não encontrado para pagamento {payment_id_str}.")
+            logger.warning(
+                f"[MercadoPago] Usuário '{username}' não encontrado para pagamento {payment_id_str}."
+            )
             return {"ok": True, "ignored": True, "status": "approved"}
 
-        paid_amount = float(status_data.paid_amount or 0.0)
+        paid_amount = float(status_data.get("paid_amount") or 0.0)
 
         if prefix in ("PLAN", "SUB"):
             plan_key = (target_id or "monthly").lower()
@@ -1257,7 +1371,8 @@ class MercadoPagoService:
                     status="active",
                     payment_id=payment_id_str,
                     preferred_due_day=due_day,
-                    expires_at=datetime.now(timezone.utc) + timedelta(days=duration_days),
+                    expires_at=datetime.now(timezone.utc)
+                    + timedelta(days=duration_days),
                 )
                 sub_meta = (
                     dict(prof.get("subscription_meta") or {})
@@ -1307,7 +1422,9 @@ class MercadoPagoService:
                 return {"ok": True, "error": "underpaid"}
 
             with transaction.atomic():
-                if PremiumPurchase.objects.filter(asaas_payment_id=payment_id_str).exists():
+                if PremiumPurchase.objects.filter(
+                    asaas_payment_id=payment_id_str
+                ).exists():
                     logger.info(
                         f"[MercadoPago] Replay ignorado para compra Hub payment_id={payment_id_str}."
                     )

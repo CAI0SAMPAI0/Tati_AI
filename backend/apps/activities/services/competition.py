@@ -175,7 +175,9 @@ class MonthlyCompetitionService:
                 body=f"cycle:{cycle_key} concluded with {total_participants} participants on {datetime.now(timezone.utc).isoformat()}",
             )
         except Exception as e:
-            logger.warning(f"[MonthlyCompetition] Erro ao salvar registro de fechamento do ciclo no banco: {e}")
+            logger.warning(
+                f"[MonthlyCompetition] Erro ao salvar registro de fechamento do ciclo no banco: {e}"
+            )
 
         cache.set(cache_key, True, timeout=86400 * 35)
 
@@ -244,7 +246,11 @@ class MonthlyCompetitionService:
             username = item["username"]
             pts = item["score"]
             medal = item["medal"]
-            pos_suffix = "1st" if pos == 1 else "2nd" if pos == 2 else "3rd" if pos == 3 else f"{pos}th"
+            pos_suffix = (
+                "1st"
+                if pos == 1
+                else "2nd" if pos == 2 else "3rd" if pos == 3 else f"{pos}th"
+            )
 
             title = f"{medal} Congratulations! You won {pos_suffix} Place in the Monthly Competition!"
             body = (

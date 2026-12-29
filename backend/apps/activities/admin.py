@@ -12,7 +12,14 @@ from .models import (
 
 @admin.register(Flashcard)
 class FlashcardAdmin(admin.ModelAdmin):
-    list_display = ("front", "image_url", "level", "topic", "is_published", "created_at")
+    list_display = (
+        "front",
+        "image_url",
+        "level",
+        "topic",
+        "is_published",
+        "created_at",
+    )
     list_filter = ("level", "is_published", "topic")
     search_fields = ("front", "topic")
     show_full_result_count = False
@@ -36,11 +43,13 @@ class PodcastAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
         from .services import PodcastService
+
         PodcastService.invalidate_cache()
 
     def delete_model(self, request, obj):
         super().delete_model(request, obj)
         from .services import PodcastService
+
         PodcastService.invalidate_cache()
 
 

@@ -5,7 +5,6 @@ import time
 
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction
 from django.core.cache import cache
-from django.db import connection
 from django.http import JsonResponse
 from django.utils.functional import SimpleLazyObject, empty
 
@@ -17,6 +16,7 @@ class NormalizePathMiddleware:
     Normaliza caminhos com múltiplas barras (ex: //users/... -> /users/...)
     evitando erros 404 em clientes e proxies reversos.
     """
+
     sync_capable = True
     async_capable = True
 
@@ -70,9 +70,11 @@ class PerformanceMiddleware:
             return
         slow_threshold = float(os.getenv("PERF_SLOW_THRESHOLD_MS", "800"))
         if duration_ms >= slow_threshold:
-            status = getattr(response, "status_code", "unknown")
+            status_code = getattr(response, "status_code", "unknown")
             method = getattr(request, "method", "UNKNOWN")
-            logger.warning(f"[PERF SLOW] {method} {path} -> {status} ({duration_ms:.1f}ms)")
+            logger.warning(
+                f"[PERF SLOW] {method} {path} -> {status_code} ({duration_ms:.1f}ms)"
+            )
 
     def __call__(self, request):
         if self.async_mode:
@@ -82,10 +84,12 @@ class PerformanceMiddleware:
         response = self.get_response(request)
 
         if asyncio.iscoroutine(response):
+
             async def _perf_wrap(coro):
                 res = await coro
                 self._log_perf(request, res, (time.perf_counter() - start_time) * 1000)
                 return res
+
             return _perf_wrap(response)
 
         duration_ms = (time.perf_counter() - start_time) * 1000
@@ -107,8 +111,7 @@ class PerformanceMiddleware:
 class RateLimitMiddleware:
     """
     Middleware de Rate Limiting baseado em cache (Redis ou LocMemCache).
-    Protege endpoints críticos contra brute-force, abusos e requisições excessivas.
-    Suporta execução nativa síncrona (WSGI) e assíncrona (ASGI/Uvicorn).
+    Protege endpoints críticos contra brute-force e abusos, com suporte nativo WSGI e ASGI.
     """
 
     sync_capable = True
@@ -129,7 +132,6 @@ class RateLimitMiddleware:
         headers = getattr(request, "headers", {})
         meta = getattr(request, "META", {})
 
-        # Bypass para testes de carga autorizados apenas se chave configurada no ambiente
         bypass_secret = (os.getenv("LOAD_TEST_BYPASS_SECRET") or "").strip()
         if bypass_secret and len(bypass_secret) >= 16:
             import hmac
@@ -142,10 +144,10 @@ class RateLimitMiddleware:
             if req_bypass and hmac.compare_digest(req_bypass.strip(), bypass_secret):
                 return None
 
-        # Ignora arquivos estáticos, media, websocket e TODOS os aliases de healthcheck/metrics
         if (
             path.startswith(("/static", "/media", "/favicon.ico"))
-            or path in (
+            or path
+            in (
                 "",
                 "/health",
                 "/api/health",
@@ -166,10 +168,6 @@ class RateLimitMiddleware:
 
         ip = self._get_client_ip(request)
 
-        # Regras de limite por categoria de endpoint:
-        # Auth (login/register/forgot): 25 req/min
-        # AI (chat/voice/document): 60 req/min
-        # Geral: 240 req/min
         if any(
             auth_p in path
             for auth_p in (
@@ -188,7 +186,13 @@ class RateLimitMiddleware:
             bucket = "auth"
         elif any(
             ai_p in path
-            for ai_p in ("/chat", "/voice", "/activities/generate", "/translate", "/word-info")
+            for ai_p in (
+                "/chat",
+                "/voice",
+                "/activities/generate",
+                "/translate",
+                "/word-info",
+            )
         ):
             limit = int(os.getenv("RATE_LIMIT_AI_PER_MIN", "60"))
             bucket = "ai"
@@ -232,7 +236,6 @@ class RateLimitMiddleware:
         return None
 
     async def _acheck_rate_limit(self, request):
-        """Executa checagem de rate-limit sem bloquear o event loop do Uvicorn."""
         rule = self._resolve_rate_limit_rule(request)
         if rule is None:
             return None
@@ -278,10 +281,7 @@ class RateLimitMiddleware:
 
 class StructuredLoggingMiddleware:
     """
-    Middleware de Observabilidade e Auditoria Estruturada (JSON Logs).
-    - Injeta request_id único para rastreabilidade de ponta a ponta (frontend -> backend).
-    - Captura user_id, latência, endpoint, status_code e IP em formato JSON estruturado.
-    - Registra logs de auditoria para operações destrutivas ou de escrita sensíveis (DELETE, etc).
+    Middleware de Observabilidade e Auditoria Estruturada (JSON Logs + X-Request-ID).
     """
 
     sync_capable = True
@@ -297,12 +297,10 @@ class StructuredLoggingMiddleware:
 
     def _extract_user_info(self, request):
         try:
-            user = getattr(request, "auth", None) or getattr(request, "user", None)
+            user = getattr(request, "user", None)
             if not user:
                 return "anonymous", "anonymous"
 
-            # Se for um SimpleLazyObject ainda não avaliado pelo fluxo da requisição,
-            # NÃO force a avaliação pois em contexto ASGI/async isso causa SynchronousOnlyOperation
             if isinstance(user, SimpleLazyObject):
                 if user._wrapped is empty:
                     return "anonymous", "anonymous"
@@ -365,9 +363,20 @@ class StructuredLoggingMiddleware:
                     f"{method} {path} -> {status_code} ({duration_ms:.1f}ms) [{username} | {ip} | {request_id}]"
                 )
 
-            # Auditoria de operações destrutivas ou administrativas
             is_destructive = method in ("DELETE", "PATCH") or (
-                method == "POST" and any(k in path for k in ("/delete", "/reset", "/wipe", "/cancel", "/destroy", "/role", "/ban"))
+                method == "POST"
+                and any(
+                    k in path
+                    for k in (
+                        "/delete",
+                        "/reset",
+                        "/wipe",
+                        "/cancel",
+                        "/destroy",
+                        "/role",
+                        "/ban",
+                    )
+                )
             )
             if is_destructive:
                 import json
@@ -386,7 +395,9 @@ class StructuredLoggingMiddleware:
                 }
                 self.audit_logger.warning(json.dumps(audit_data))
         except Exception as exc:
-            self.http_logger.debug(f"[StructuredLoggingMiddleware] Falha ao registrar log: {exc}")
+            self.http_logger.debug(
+                f"[StructuredLoggingMiddleware] Falha ao registrar log: {exc}"
+            )
 
     def _get_or_create_request_id(self, request):
         import re
@@ -417,11 +428,11 @@ class StructuredLoggingMiddleware:
             return self.__acall__(request)
 
         request_id = self._get_or_create_request_id(request)
-
         start_time = time.perf_counter()
         response = self.get_response(request)
 
         if asyncio.iscoroutine(response):
+
             async def _logging_wrap(coro):
                 res = await coro
                 duration_ms = (time.perf_counter() - start_time) * 1000
@@ -431,6 +442,7 @@ class StructuredLoggingMiddleware:
                     pass
                 self._attach_request_id(res, request_id)
                 return res
+
             return _logging_wrap(response)
 
         duration_ms = (time.perf_counter() - start_time) * 1000
@@ -443,7 +455,6 @@ class StructuredLoggingMiddleware:
 
     async def __acall__(self, request):
         request_id = self._get_or_create_request_id(request)
-
         start_time = time.perf_counter()
         try:
             response = await self.get_response(request)
@@ -457,5 +468,3 @@ class StructuredLoggingMiddleware:
             pass
         self._attach_request_id(response, request_id)
         return response
-
-

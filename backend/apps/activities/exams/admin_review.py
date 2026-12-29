@@ -35,7 +35,9 @@ _EXTRA_EXCLUDED_USERNAMES = {
     for u in os.getenv("DASHBOARD_EXAMS_EXCLUDED_USERNAMES", "").split(",")
     if u.strip()
 }
-DASHBOARD_ADMIN_EXCLUDED_USERNAMES = get_excluded_usernames() | _EXTRA_EXCLUDED_USERNAMES
+DASHBOARD_ADMIN_EXCLUDED_USERNAMES = (
+    get_excluded_usernames() | _EXTRA_EXCLUDED_USERNAMES
+)
 
 DASHBOARD_ADMIN_EXCLUDED_ROLES = set(get_staff_roles())
 
@@ -54,9 +56,14 @@ class AdminExamReviewService:
     """
 
     @staticmethod
-    def _broadcast_exam_event(username: str, action: str, exam_id: Optional[str] = None) -> None:
+    def _broadcast_exam_event(
+        username: str, action: str, exam_id: Optional[str] = None
+    ) -> None:
         try:
-            from apps.notifications.realtime.websocket import notify_teacher, notify_user
+            from apps.notifications.realtime.websocket import (
+                notify_teacher,
+                notify_user,
+            )
 
             payload = {
                 "student_username": username,
@@ -64,11 +71,16 @@ class AdminExamReviewService:
                 "exam_id": str(exam_id) if exam_id else None,
             }
             notify_teacher("exam_updated", payload)
-            notify_teacher("dashboard_updated", {"section": "exams", "action": action, "student_username": username})
+            notify_teacher(
+                "dashboard_updated",
+                {"section": "exams", "action": action, "student_username": username},
+            )
             if username:
                 notify_user(username, "exam_updated", payload)
         except Exception as exc:
-            logger.debug(f"[AdminExamReviewService] Warning broadcasting exam WS event: {exc}")
+            logger.debug(
+                f"[AdminExamReviewService] Warning broadcasting exam WS event: {exc}"
+            )
 
     @staticmethod
     def is_admin_or_teacher_account(user: User) -> bool:
@@ -104,14 +116,22 @@ class AdminExamReviewService:
 
         from . import config as te_mod
 
-        env_for_all = os.getenv("TRIMESTRAL_EXAMS_FOR_ALL", "").strip().lower() in ("true", "1", "yes")
+        env_for_all = os.getenv("TRIMESTRAL_EXAMS_FOR_ALL", "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
         return bool(getattr(te_mod, "EXAMS_FOR_ALL", False) or env_for_all)
 
     @staticmethod
     def _compute_approval_summary(questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         total = len(questions or [])
-        approved = sum(1 for q in (questions or []) if q.get("approval_status") == "approved")
-        rejected = sum(1 for q in (questions or []) if q.get("approval_status") == "rejected")
+        approved = sum(
+            1 for q in (questions or []) if q.get("approval_status") == "approved"
+        )
+        rejected = sum(
+            1 for q in (questions or []) if q.get("approval_status") == "rejected"
+        )
         pending = max(0, total - approved - rejected)
 
         if total == 0:
@@ -153,10 +173,15 @@ class AdminExamReviewService:
 
         ans_map = exam.answers if isinstance(exam.answers, dict) else {}
         fb = exam.feedback if isinstance(exam.feedback, dict) else {}
-        audio_map = fb.get("speaking_audio_map") if isinstance(fb.get("speaking_audio_map"), dict) else {}
+        audio_map = (
+            fb.get("speaking_audio_map")
+            if isinstance(fb.get("speaking_audio_map"), dict)
+            else {}
+        )
 
         raw_corrections = (
-            fb.get("corrections") or TrimestralExamService._reconstruct_corrections(exam)
+            fb.get("corrections")
+            or TrimestralExamService._reconstruct_corrections(exam)
             if (exam.status == "completed" or bool(ans_map))
             else []
         )
@@ -181,10 +206,16 @@ class AdminExamReviewService:
             c_item["question"] = c_item.get("question") or q_src.get("question") or ""
             c_item["reading_text"] = q_src.get("reading_text")
             c_item["audio_text"] = q_src.get("audio_text")
-            c_item["options"] = q_src.get("options") if isinstance(q_src.get("options"), list) else []
+            c_item["options"] = (
+                q_src.get("options") if isinstance(q_src.get("options"), list) else []
+            )
             c_item["max_points"] = int(q_src.get("points") or 10)
             c_item["raw_student_answer"] = raw_ans
-            c_item["improvements"] = c_item.get("improvements") if isinstance(c_item.get("improvements"), list) else []
+            c_item["improvements"] = (
+                c_item.get("improvements")
+                if isinstance(c_item.get("improvements"), list)
+                else []
+            )
             c_item["teacher_comment"] = str(teacher_question_comments.get(q_id) or "")
 
             audio_data = audio_map.get(q_id)
@@ -194,7 +225,9 @@ class AdminExamReviewService:
 
             enriched_corrections.append(c_item)
 
-        answered_count = sum(1 for v in ans_map.values() if v is not None and str(v).strip() != "")
+        answered_count = sum(
+            1 for v in ans_map.values() if v is not None and str(v).strip() != ""
+        )
 
         return {
             "id": str(exam.id),
@@ -215,7 +248,9 @@ class AdminExamReviewService:
             "points_to_improve": fb.get("points_to_improve", []),
             "can_do_statements": fb.get("can_do_statements", []),
             "corrections": enriched_corrections,
-            "ai_score": fb.get("ai_score") if fb.get("ai_score") is not None else exam.score,
+            "ai_score": (
+                fb.get("ai_score") if fb.get("ai_score") is not None else exam.score
+            ),
             "teacher_score": fb.get("teacher_score"),
             "teacher_feedback": fb.get("teacher_feedback") or "",
             "teacher_question_comments": teacher_question_comments,
@@ -228,7 +263,9 @@ class AdminExamReviewService:
             ),
             "review_meta": fb.get("review_meta", {}),
             "started_at": exam.started_at.isoformat() if exam.started_at else None,
-            "completed_at": exam.completed_at.isoformat() if exam.completed_at else None,
+            "completed_at": (
+                exam.completed_at.isoformat() if exam.completed_at else None
+            ),
             "created_at": exam.created_at.isoformat() if exam.created_at else None,
             "updated_at": exam.updated_at.isoformat() if exam.updated_at else None,
         }
@@ -265,13 +302,24 @@ class AdminExamReviewService:
         ensure_scraped_activity_table()
 
         exclude_admins = cls.should_exclude_admins()
-        base_users_qs = User.objects.exclude(role__iexact="buyer").order_by("name", "username")
+        base_users_qs = User.objects.exclude(role__iexact="buyer").order_by(
+            "name", "username"
+        )
         all_users = [
-            u for u in base_users_qs
+            u
+            for u in base_users_qs
             if not (exclude_admins and cls.is_admin_or_teacher_account(u))
         ]
 
-        level_counts: Dict[str, int] = {"ALL": 0, "A1": 0, "A2": 0, "B1": 0, "B2": 0, "C1": 0, "C2": 0}
+        level_counts: Dict[str, int] = {
+            "ALL": 0,
+            "A1": 0,
+            "A2": 0,
+            "B1": 0,
+            "B2": 0,
+            "C1": 0,
+            "C2": 0,
+        }
         for u in all_users:
             u_lvl = str(getattr(u, "level", "") or "A1").strip().upper()
             if u_lvl not in VALID_CEFR_LEVELS:
@@ -282,7 +330,8 @@ class AdminExamReviewService:
         lvl_filter = (level or "").strip().upper()
         if lvl_filter in VALID_CEFR_LEVELS:
             filtered_users = [
-                u for u in all_users
+                u
+                for u in all_users
                 if (str(getattr(u, "level", "") or "A1").strip().upper() == lvl_filter)
             ]
         else:
@@ -291,13 +340,16 @@ class AdminExamReviewService:
         if search and search.strip():
             q_str = search.strip().lower()
             filtered_users = [
-                u for u in filtered_users
+                u
+                for u in filtered_users
                 if q_str in str(getattr(u, "name", "") or "").lower()
                 or q_str in str(getattr(u, "username", "") or "").lower()
                 or q_str in str(getattr(u, "email", "") or "").lower()
             ]
 
-        usernames_lower = {u.username.lower(): u.username for u in filtered_users if u.username}
+        usernames_lower = {
+            u.username.lower(): u.username for u in filtered_users if u.username
+        }
 
         # Carrega em lote submissões concluídas e URLs já extraídas via Playwright
         scraped_urls = set(ScrapedActivityContent.objects.values_list("url", flat=True))
@@ -317,7 +369,9 @@ class AdminExamReviewService:
 
         # Carrega em lote todos os exames trimestrais
         all_exams = list(
-            TrimestralExam.objects.exclude(status="expired").order_by("-created_at", "-started_at")
+            TrimestralExam.objects.exclude(status="expired").order_by(
+                "-created_at", "-started_at"
+            )
         )
         exams_by_user: Dict[str, List[TrimestralExam]] = {}
         for ex in all_exams:
@@ -351,10 +405,14 @@ class AdminExamReviewService:
                             trail_steps_cnt += 1
                             st_cat = str(st.get("category") or "").strip().lower()
                             raw_r = str(st.get("route") or "").strip()
-                            n_url = ActivityPlaywrightScraper.normalize_url(raw_r) if raw_r.startswith("http") else ""
-                            c_cl = ActivityPlaywrightScraper.classify_category(st_cat, {"category": st_cat}, n_url) or (
-                                st_cat if st_cat in ALLOWED_EXAM_CATEGORIES else None
+                            n_url = (
+                                ActivityPlaywrightScraper.normalize_url(raw_r)
+                                if raw_r.startswith("http")
+                                else ""
                             )
+                            c_cl = ActivityPlaywrightScraper.classify_category(
+                                st_cat, {"category": st_cat}, n_url
+                            ) or (st_cat if st_cat in ALLOWED_EXAM_CATEGORIES else None)
                             if c_cl in cat_counts:
                                 dedup = n_url or f"{c_cl}:{st.get('title', '').lower()}"
                                 if dedup not in seen_act:
@@ -364,14 +422,28 @@ class AdminExamReviewService:
                                         scraped_cnt += 1
 
             for sub in subs_by_user.get(uname_low, []):
-                meta = sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
-                raw_url = meta.get("url") or meta.get("activity_id") or meta.get("id") or ""
-                norm_url = ActivityPlaywrightScraper.normalize_url(raw_url) if str(raw_url).startswith("http") else ""
-                cat = ActivityPlaywrightScraper.classify_category(sub.get("activity_type", ""), meta, norm_url)
+                meta = (
+                    sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
+                )
+                raw_url = (
+                    meta.get("url") or meta.get("activity_id") or meta.get("id") or ""
+                )
+                norm_url = (
+                    ActivityPlaywrightScraper.normalize_url(raw_url)
+                    if str(raw_url).startswith("http")
+                    else ""
+                )
+                cat = ActivityPlaywrightScraper.classify_category(
+                    sub.get("activity_type", ""), meta, norm_url
+                )
                 if cat not in ALLOWED_EXAM_CATEGORIES:
                     continue
-                act_lvls = ActivityPlaywrightScraper.extract_activity_levels(meta, norm_url, str(meta.get("title") or ""))
-                if act_lvls and not ActivityPlaywrightScraper.level_matches_student(act_lvls, u_lvl):
+                act_lvls = ActivityPlaywrightScraper.extract_activity_levels(
+                    meta, norm_url, str(meta.get("title") or "")
+                )
+                if act_lvls and not ActivityPlaywrightScraper.level_matches_student(
+                    act_lvls, u_lvl
+                ):
                     continue
                 if not act_lvls and not norm_url:
                     continue
@@ -385,9 +457,16 @@ class AdminExamReviewService:
 
             u_exams = exams_by_user.get(uname_low, [])
             active_ex = next(
-                (e for e in u_exams if e.status in ("ready", "in_progress") and (e.level or "").upper() == u_lvl),
+                (
+                    e
+                    for e in u_exams
+                    if e.status in ("ready", "in_progress")
+                    and (e.level or "").upper() == u_lvl
+                ),
                 None,
-            ) or next((e for e in u_exams if e.status in ("ready", "in_progress")), None)
+            ) or next(
+                (e for e in u_exams if e.status in ("ready", "in_progress")), None
+            )
 
             completed_list = [e for e in u_exams if e.status == "completed"]
             total_completed_exams += len(completed_list)
@@ -401,33 +480,39 @@ class AdminExamReviewService:
                 else:
                     pending_review_exams += 1
 
-            students_payload.append({
-                "username": uname,
-                "name": getattr(u, "name", "") or uname,
-                "email": getattr(u, "email", "") or "",
-                "level": u_lvl,
-                "role": getattr(u, "role", "student"),
-                "is_admin_account": cls.is_admin_or_teacher_account(u),
-                "avatar_url": cls._extract_avatar(u),
-                "completed_activities_summary": {
-                    "total": sum(cat_counts.values()),
-                    "scraped_count": scraped_cnt,
-                    "by_category": cat_counts,
-                },
-                "active_exam": active_formatted,
-                "completed_exams_count": len(completed_list),
-                "latest_completed_exam": (
-                    {
-                        "id": str(latest_completed.id),
-                        "level": (latest_completed.level or u_lvl).upper(),
-                        "score": latest_completed.score,
-                        "passed": latest_completed.passed,
-                        "completed_at": latest_completed.completed_at.isoformat() if latest_completed.completed_at else None,
-                    }
-                    if latest_completed
-                    else None
-                ),
-            })
+            students_payload.append(
+                {
+                    "username": uname,
+                    "name": getattr(u, "name", "") or uname,
+                    "email": getattr(u, "email", "") or "",
+                    "level": u_lvl,
+                    "role": getattr(u, "role", "student"),
+                    "is_admin_account": cls.is_admin_or_teacher_account(u),
+                    "avatar_url": cls._extract_avatar(u),
+                    "completed_activities_summary": {
+                        "total": sum(cat_counts.values()),
+                        "scraped_count": scraped_cnt,
+                        "by_category": cat_counts,
+                    },
+                    "active_exam": active_formatted,
+                    "completed_exams_count": len(completed_list),
+                    "latest_completed_exam": (
+                        {
+                            "id": str(latest_completed.id),
+                            "level": (latest_completed.level or u_lvl).upper(),
+                            "score": latest_completed.score,
+                            "passed": latest_completed.passed,
+                            "completed_at": (
+                                latest_completed.completed_at.isoformat()
+                                if latest_completed.completed_at
+                                else None
+                            ),
+                        }
+                        if latest_completed
+                        else None
+                    ),
+                }
+            )
 
         # Ordena priorizando quem já tem exame ativo, exames concluídos ou atividades feitas no nível
         students_payload.sort(
@@ -455,7 +540,9 @@ class AdminExamReviewService:
         return result
 
     @classmethod
-    def get_student_exam_detail(cls, username: str, use_cache: bool = True) -> Dict[str, Any]:
+    def get_student_exam_detail(
+        cls, username: str, use_cache: bool = True
+    ) -> Dict[str, Any]:
         """Retorna todos os dados de exames, respostas e atividades verificadas de um aluno."""
         cache_key = f"exam_student_detail_{str(username or '').strip().lower()}"
         if use_cache:
@@ -472,9 +559,11 @@ class AdminExamReviewService:
         if u_lvl not in VALID_CEFR_LEVELS:
             u_lvl = "A1"
 
-        completed_activities = ActivityPlaywrightScraper.get_student_completed_exam_activities(
-            username=user.username,
-            level=u_lvl,
+        completed_activities = (
+            ActivityPlaywrightScraper.get_student_completed_exam_activities(
+                username=user.username,
+                level=u_lvl,
+            )
         )
 
         exams = list(
@@ -484,11 +573,18 @@ class AdminExamReviewService:
         )
 
         active_ex = next(
-            (e for e in exams if e.status in ("ready", "in_progress") and (e.level or "").upper() == u_lvl),
+            (
+                e
+                for e in exams
+                if e.status in ("ready", "in_progress")
+                and (e.level or "").upper() == u_lvl
+            ),
             None,
         ) or next((e for e in exams if e.status in ("ready", "in_progress")), None)
 
-        completed_exams = [cls.format_admin_exam(e) for e in exams if e.status == "completed"]
+        completed_exams = [
+            cls.format_admin_exam(e) for e in exams if e.status == "completed"
+        ]
 
         cat_counts = {"grammar": 0, "vocabulary": 0, "listening": 0, "reading": 0}
         for act in completed_activities:
@@ -508,7 +604,9 @@ class AdminExamReviewService:
             },
             "completed_activities_summary": {
                 "total": len(completed_activities),
-                "scraped_count": sum(1 for a in completed_activities if a.get("scraped")),
+                "scraped_count": sum(
+                    1 for a in completed_activities if a.get("scraped")
+                ),
                 "by_category": cat_counts,
             },
             "completed_activities": completed_activities,
@@ -519,7 +617,9 @@ class AdminExamReviewService:
         return result
 
     @classmethod
-    def sync_student_activities(cls, username: str, force_refresh: bool = False) -> Dict[str, Any]:
+    def sync_student_activities(
+        cls, username: str, force_refresh: bool = False
+    ) -> Dict[str, Any]:
         """Verifies and scrapes activities from the student's trail and current level."""
         user = User.objects.filter(username__iexact=username).first()
         if not user:
@@ -593,14 +693,18 @@ class AdminExamReviewService:
 
         # Also update the student's Learning Trail phase boss_fight to mark exam_generated = True
         try:
-            if isinstance(user.weekly_plan, dict) and isinstance(user.weekly_plan.get("learning_trail"), dict):
+            if isinstance(user.weekly_plan, dict) and isinstance(
+                user.weekly_plan.get("learning_trail"), dict
+            ):
                 t_data = user.weekly_plan["learning_trail"]
                 phases = t_data.get("phases") or []
                 t_phase = None
                 if phase_id:
                     t_phase = next((p for p in phases if p.get("id") == phase_id), None)
                 if not t_phase and phases:
-                    t_phase = next((p for p in phases if p.get("status") == "active"), phases[0])
+                    t_phase = next(
+                        (p for p in phases if p.get("status") == "active"), phases[0]
+                    )
                 if t_phase:
                     boss = t_phase.get("boss_fight") or {}
                     boss["exam_generated"] = True
@@ -610,11 +714,16 @@ class AdminExamReviewService:
                     user.weekly_plan["learning_trail"] = t_data
                     user.save(update_fields=["weekly_plan"])
                     from django.core.cache import cache
+
                     cache.delete(f"user_trail_{user.username}")
         except Exception as trail_sync_err:
-            logger.warning(f"[AdminExamReviewService] Warning syncing trail exam_generated: {trail_sync_err}")
+            logger.warning(
+                f"[AdminExamReviewService] Warning syncing trail exam_generated: {trail_sync_err}"
+            )
 
-        logger.info(f"[AdminExamReviewService] New exam {new_exam.id} generated for {user.username} ({u_lvl}).")
+        logger.info(
+            f"[AdminExamReviewService] New exam {new_exam.id} generated for {user.username} ({u_lvl})."
+        )
         invalidate_exam_caches(user.username)
         detail = cls.get_student_exam_detail(user.username, use_cache=False)
         cls._broadcast_exam_event(user.username, "generated", str(new_exam.id))
@@ -663,7 +772,9 @@ class AdminExamReviewService:
                 status__in=["ready", "in_progress"],
             ).exclude(id=target_exam.id).update(status="expired")
 
-            prev_fb = target_exam.feedback if isinstance(target_exam.feedback, dict) else {}
+            prev_fb = (
+                target_exam.feedback if isinstance(target_exam.feedback, dict) else {}
+            )
             rm = dict(prev_fb.get("review_meta") or {})
             rm["last_reset_by"] = reviewer
             rm["last_reset_at"] = django_timezone.now().isoformat()
@@ -704,14 +815,18 @@ class AdminExamReviewService:
             )
 
         else:
-            deleted, _ = TrimestralExam.objects.filter(username__iexact=user.username).delete()
+            deleted, _ = TrimestralExam.objects.filter(
+                username__iexact=user.username
+            ).delete()
             ActivitySubmission.objects.filter(
                 username__iexact=user.username,
                 activity_type="trimestral_exam",
             ).delete()
             affected_count = deleted
             try:
-                if isinstance(user.weekly_plan, dict) and isinstance(user.weekly_plan.get("learning_trail"), dict):
+                if isinstance(user.weekly_plan, dict) and isinstance(
+                    user.weekly_plan.get("learning_trail"), dict
+                ):
                     t_data = user.weekly_plan["learning_trail"]
                     for ph in t_data.get("phases") or []:
                         if isinstance(ph.get("boss_fight"), dict):
@@ -722,6 +837,7 @@ class AdminExamReviewService:
                     user.weekly_plan["learning_trail"] = t_data
                     user.save(update_fields=["weekly_plan"])
                     from django.core.cache import cache
+
                     cache.delete(f"user_trail_{user.username}")
             except Exception:
                 pass
@@ -751,7 +867,9 @@ class AdminExamReviewService:
         """Approves or flags a specific exam question."""
         status_clean = str(approval_status or "").strip().lower()
         if status_clean not in ("approved", "rejected", "pending"):
-            raise ValueError("Invalid status. Use 'approved', 'rejected', or 'pending'.")
+            raise ValueError(
+                "Invalid status. Use 'approved', 'rejected', or 'pending'."
+            )
 
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
@@ -783,7 +901,9 @@ class AdminExamReviewService:
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
         invalidate_exam_caches(exam.username)
-        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
+        cls._broadcast_exam_event(
+            exam.username, "question_status_updated", str(exam.id)
+        )
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,
@@ -812,17 +932,23 @@ class AdminExamReviewService:
         if "ai_score" not in fb:
             fb["ai_score"] = exam.score
 
-        passing_threshold = 60 if str(exam.level or "A1").upper() in ("A1", "A2", "B1") else 70
+        passing_threshold = (
+            60 if str(exam.level or "A1").upper() in ("A1", "A2", "B1") else 70
+        )
 
         if clear_score:
             fb.pop("teacher_score", None)
             exam.score = int(fb.get("ai_score", exam.score))
-            exam.passed = (exam.score >= passing_threshold) if passed is None else bool(passed)
+            exam.passed = (
+                (exam.score >= passing_threshold) if passed is None else bool(passed)
+            )
         elif teacher_score is not None:
             clamped_score = max(0, min(100, int(round(teacher_score))))
             fb["teacher_score"] = clamped_score
             exam.score = clamped_score
-            exam.passed = (clamped_score >= passing_threshold) if passed is None else bool(passed)
+            exam.passed = (
+                (clamped_score >= passing_threshold) if passed is None else bool(passed)
+            )
         elif passed is not None:
             exam.passed = bool(passed)
 
@@ -872,8 +998,13 @@ class AdminExamReviewService:
                     .order_by("-created_at")
                     .first()
                 )
-                if latest_sub and not (isinstance(latest_sub.metadata, dict) and latest_sub.metadata.get("exam_id")):
-                    ActivitySubmission.objects.filter(id=latest_sub.id).update(score=exam.score)
+                if latest_sub and not (
+                    isinstance(latest_sub.metadata, dict)
+                    and latest_sub.metadata.get("exam_id")
+                ):
+                    ActivitySubmission.objects.filter(id=latest_sub.id).update(
+                        score=exam.score
+                    )
         except Exception as e:
             logger.warning(f"Error syncing exam submission with teacher score: {e}")
 
@@ -905,7 +1036,7 @@ class AdminExamReviewService:
             raise ValueError("Exam not found.")
 
         qs = []
-        for q in (exam.questions or []):
+        for q in exam.questions or []:
             q_copy = dict(q)
             q_copy["approval_status"] = status_clean
             qs.append(q_copy)
@@ -940,7 +1071,9 @@ class AdminExamReviewService:
         and persists it in the database.
         """
         if not suggestion or not suggestion.strip():
-            raise ValueError("Please enter an instruction for how the AI should improve this question.")
+            raise ValueError(
+                "Please enter an instruction for how the AI should improve this question."
+            )
 
         exam = TrimestralExam.objects.filter(id=exam_id).first()
         if not exam:
@@ -977,7 +1110,9 @@ class AdminExamReviewService:
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
         invalidate_exam_caches(exam.username)
-        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
+        cls._broadcast_exam_event(
+            exam.username, "question_status_updated", str(exam.id)
+        )
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,
@@ -1001,11 +1136,21 @@ class AdminExamReviewService:
         for idx, q in enumerate(qs):
             if str(q.get("id")) == str(question_id):
                 q_copy = dict(q)
-                for field in ("question", "reading_text", "audio_text", "correct_answer", "explanation", "approval_status", "admin_notes"):
+                for field in (
+                    "question",
+                    "reading_text",
+                    "audio_text",
+                    "correct_answer",
+                    "explanation",
+                    "approval_status",
+                    "admin_notes",
+                ):
                     if field in updates and updates[field] is not None:
                         q_copy[field] = updates[field]
                 if "options" in updates and isinstance(updates["options"], list):
-                    q_copy["options"] = [str(o).strip() for o in updates["options"] if str(o).strip()]
+                    q_copy["options"] = [
+                        str(o).strip() for o in updates["options"] if str(o).strip()
+                    ]
                 qs[idx] = q_copy
                 updated_q = q_copy
                 break
@@ -1024,7 +1169,9 @@ class AdminExamReviewService:
         exam.save(update_fields=["questions", "feedback", "updated_at"])
 
         invalidate_exam_caches(exam.username)
-        cls._broadcast_exam_event(exam.username, "question_status_updated", str(exam.id))
+        cls._broadcast_exam_event(
+            exam.username, "question_status_updated", str(exam.id)
+        )
         return {
             "exam": cls.format_admin_exam(exam),
             "updated_question": updated_q,

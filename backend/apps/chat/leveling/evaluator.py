@@ -53,9 +53,9 @@ def evaluate_answer(
     if not prompt:
         prompt = (
             f"You are Teacher Tatiana Duarte (Teacher Tati), evaluating a student's answer in a CEFR English Leveling Assessment.\n"
-            f"Question (CEFR Level {question_level}): \"{question}\"\n"
+            f'Question (CEFR Level {question_level}): "{question}"\n'
             f"Target Skills / Grammar: {target}\n"
-            f"Student's Answer: \"{student_answer}\"\n\n"
+            f'Student\'s Answer: "{student_answer}"\n\n'
             f"Evaluate whether the student's answer demonstrates sufficient communicative ability and grammatical control for CEFR Level {question_level}."
         )
 
@@ -82,7 +82,9 @@ def evaluate_answer(
                         ).strip()
                     return data
             except Exception as e:
-                logger.warning(f"[Leveling AI] Model {g_model} with key {key[:10]} failed: {e}")
+                logger.warning(
+                    f"[Leveling AI] Model {g_model} with key {key[:10]} failed: {e}"
+                )
 
     # Fallback Gemini
     gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY_1")
@@ -124,14 +126,16 @@ def evaluate_answer(
             "Try to answer with a full English sentence so I can better assess your level."
         )
     else:
-        pedagogical = (
-            "Try to answer with a complete sentence in English so I can evaluate your level."
-        )
+        pedagogical = "Try to answer with a complete sentence in English so I can evaluate your level."
 
     return {
         "is_correct": has_text,
         "mistakes": [] if has_text else ["Answer was too short or incomplete."],
-        "corrections": [clean_ans] if has_text else ["Please provide a complete sentence in English."],
+        "corrections": (
+            [clean_ans]
+            if has_text
+            else ["Please provide a complete sentence in English."]
+        ),
         "pedagogical_feedback": strip_emojis(pedagogical),
         "needs_follow_up": False,
         "follow_up_question": "",

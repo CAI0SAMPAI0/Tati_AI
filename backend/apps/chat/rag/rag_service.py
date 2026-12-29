@@ -23,10 +23,14 @@ class RAGService:
         retriever: Optional[RAGRetriever] = None,
     ):
         self.embedding_service = EmbeddingService()
-        self.vector_store = vector_store or VectorStore(embedding_service=self.embedding_service)
+        self.vector_store = vector_store or VectorStore(
+            embedding_service=self.embedding_service
+        )
         self.retriever = retriever or RAGRetriever(vector_store=self.vector_store)
         self.chunker = SmartChunker()
-        self.ingestion = DocumentIngestion(vector_store=self.vector_store, chunker=self.chunker)
+        self.ingestion = DocumentIngestion(
+            vector_store=self.vector_store, chunker=self.chunker
+        )
 
         # Se o repositório vetorial estiver zerado, inicializa materiais fundamentais
         if len(self.vector_store.chunks) == 0:
@@ -133,13 +137,14 @@ class RAGService:
         chunks = self.ingestion.ingest_directory(folder_path)
         return len(chunks)
 
-
     def _seed_foundational_materials(self):
         """
         Inicializa módulos curriculares oficiais da Teacher Tatiana Duarte caso o índice esteja vazio,
         garantindo funcionamento imediato do RAG para as principais dúvidas de alunos.
         """
-        logger.info("[RAGService] Inicializando materiais curriculares fundamentais da Teacher Tatiana...")
+        logger.info(
+            "[RAGService] Inicializando materiais curriculares fundamentais da Teacher Tatiana..."
+        )
 
         foundational_docs = [
             {
@@ -269,7 +274,9 @@ class RAGService:
             chunks_to_add.append(chunk)
 
         self.vector_store.add_chunks(chunks_to_add)
-        logger.info(f"[RAGService] {len(chunks_to_add)} materiais fundamentais indexados com sucesso no RAG!")
+        logger.info(
+            f"[RAGService] {len(chunks_to_add)} materiais fundamentais indexados com sucesso no RAG!"
+        )
 
 
 class _LazyRAGServiceProxy:

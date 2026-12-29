@@ -111,7 +111,8 @@ def _resolve_submission_category(sub: ActivitySubmission) -> str:
         return "Voice Mode"
     if (
         act_type in ("simulation", "simulations", "scenario", "roleplay", "interview")
-        or meta_cat in ("simulation", "simulations", "scenario", "roleplay", "interview")
+        or meta_cat
+        in ("simulation", "simulations", "scenario", "roleplay", "interview")
         or "simul" in combined
         or "scenario" in combined
         or "roleplay" in combined
@@ -183,7 +184,9 @@ def _resolve_submission_category(sub: ActivitySubmission) -> str:
     ):
         return "Exams"
 
-    clean_fallback = _strip_non_latin1(sub.activity_type or "General").replace("_", " ").strip()
+    clean_fallback = (
+        _strip_non_latin1(sub.activity_type or "General").replace("_", " ").strip()
+    )
     return clean_fallback.title() if clean_fallback else "General"
 
 
@@ -287,28 +290,27 @@ class ProgressReportGenerator:
                 continue
 
             cat = _resolve_submission_category(s)
-            item_id = str(
-                meta.get("activity_id")
-                or meta.get("id")
-                or meta.get("url")
-                or meta.get("slug")
-                or meta.get("scenario_id")
-                or meta.get("simulation_id")
-                or s.module_id
-                or s.id
-            ).strip().lower()
+            item_id = (
+                str(
+                    meta.get("activity_id")
+                    or meta.get("id")
+                    or meta.get("url")
+                    or meta.get("slug")
+                    or meta.get("scenario_id")
+                    or meta.get("simulation_id")
+                    or s.module_id
+                    or s.id
+                )
+                .strip()
+                .lower()
+            )
 
             dedup_key = (dt_brt.date(), cat, item_id)
             if dedup_key in seen_submission_keys:
                 continue
             seen_submission_keys.add(dedup_key)
 
-            raw_title = (
-                meta.get("title")
-                or meta.get("name")
-                or meta.get("topic")
-                or ""
-            )
+            raw_title = meta.get("title") or meta.get("name") or meta.get("topic") or ""
             if not raw_title and cat == "Simulations":
                 sid = str(
                     meta.get("scenario_id")
@@ -317,7 +319,10 @@ class ProgressReportGenerator:
                     or ""
                 )
                 raw_title = scenario_title_map.get(
-                    sid, scenario_title_map.get(sid.replace("cefr_sim_", ""), "Interactive Simulation")
+                    sid,
+                    scenario_title_map.get(
+                        sid.replace("cefr_sim_", ""), "Interactive Simulation"
+                    ),
                 )
             elif not raw_title and cat == "Flashcards":
                 raw_title = _format_deck_title(
@@ -374,7 +379,9 @@ class ProgressReportGenerator:
                 mode_label = (
                     "Written Phrase"
                     if p.mode == "write"
-                    else ("Free Speech" if p.mode == "free" else "Pronunciation Practice")
+                    else (
+                        "Free Speech" if p.mode == "free" else "Pronunciation Practice"
+                    )
                 )
                 phrase = _strip_non_latin1(p.target_phrase or p.spoken_phrase or "")
                 if not phrase or "sem fala detectada" in phrase.lower():
@@ -460,9 +467,16 @@ class ProgressReportGenerator:
 
             if is_sim:
                 cat = "Simulations"
-                sim_ref = str(conv.simulation_id) if (conv and conv.simulation_id) else ""
+                sim_ref = (
+                    str(conv.simulation_id) if (conv and conv.simulation_id) else ""
+                )
                 if conv_title and conv_title_lower not in PLACEHOLDER_CONV_TITLES:
-                    title = re.sub(r"^simulation:\s*", "", conv_title, flags=re.IGNORECASE).strip() or conv_title
+                    title = (
+                        re.sub(
+                            r"^simulation:\s*", "", conv_title, flags=re.IGNORECASE
+                        ).strip()
+                        or conv_title
+                    )
                 elif sim_ref and sim_ref in scenario_title_map:
                     title = scenario_title_map[sim_ref]
                 else:
@@ -582,7 +596,9 @@ class ProgressReportGenerator:
                 TrimestralExam.objects.filter(
                     user_q,
                     status="completed",
-                ).order_by("-completed_at")[:20]
+                ).order_by(
+                    "-completed_at"
+                )[:20]
             )
             for ex in exams_30d:
                 dt_brt = _to_sp_dt(ex.completed_at or ex.updated_at or ex.created_at)
@@ -610,7 +626,9 @@ class ProgressReportGenerator:
         ]
 
         category_counts_weekly = dict(Counter(item["category"] for item in unified_7d))
-        category_counts_monthly = dict(Counter(item["category"] for item in unified_30d))
+        category_counts_monthly = dict(
+            Counter(item["category"] for item in unified_30d)
+        )
 
         return {
             "user": user,
@@ -864,7 +882,9 @@ class ProgressReportGenerator:
             for act in unified_30d[:12]:
                 dt_obj = act.get("created_at")
                 date_str = dt_obj.strftime("%b %d") if dt_obj else "-"
-                cat_str = xml_escape(_strip_non_latin1(act.get("category") or "General"))
+                cat_str = xml_escape(
+                    _strip_non_latin1(act.get("category") or "General")
+                )
                 title = _strip_non_latin1(act.get("title") or "Exercise")
                 if len(title) > 42:
                     title = title[:39] + "..."
