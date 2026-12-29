@@ -99,6 +99,7 @@ class HubPageView(APIView):
 
     @extend_schema(tags=["Activities & Learning"])
     def get(self, request, content_id: str, page_index: int):
+        page_index = int(page_index)
         token = request.query_params.get("token") or None
         email = "Aluno Tati AI"
         user = None

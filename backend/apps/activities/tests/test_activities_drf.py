@@ -394,6 +394,42 @@ class HubCatalogAdminPremiumAndSecurityHardeningTests(APITestCase):
         r_inv = self.client.get(f"/activities/hub/{self.material.id}/pages/1?token=not-a-jwt")
         self.assertEqual(r_inv.status_code, 401)
 
+        # Valid cover (page 0) and authorized page 1 -> 200 image/webp (regression test for int converter in compat_path)
+        from django.db import connection
+        from apps.activities.services.secure_documents import _RAW_IMAGE_CACHE
+
+        with connection.cursor() as cur:
+            try:
+                cur.execute("ALTER TABLE premium_content ADD COLUMN secure_pages TEXT")
+            except Exception:
+                pass
+            cur.execute(
+                "UPDATE premium_content SET secure_pages = %s WHERE id = %s",
+                [
+                    f'["{self.material.id}/page_1.webp", "{self.material.id}/page_2.webp"]',
+                    str(self.material.id),
+                ],
+            )
+
+        page0_key = f"{self.material.id}/page_1.webp"
+        page1_key = f"{self.material.id}/page_2.webp"
+        _RAW_IMAGE_CACHE[page0_key] = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+        _RAW_IMAGE_CACHE[page1_key] = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+        try:
+            r_cover = self.client.get(f"/activities/hub/{self.material.id}/pages/0")
+            self.assertEqual(r_cover.status_code, 200)
+            self.assertEqual(r_cover["Content-Type"], "image/webp")
+
+            valid_token = create_hub_page_token(self.teacher.username, str(self.material.id))
+            r_page1 = self.client.get(
+                f"/activities/hub/{self.material.id}/pages/1?token={valid_token}"
+            )
+            self.assertEqual(r_page1.status_code, 200)
+            self.assertEqual(r_page1["Content-Type"], "image/webp")
+        finally:
+            _RAW_IMAGE_CACHE.pop(page0_key, None)
+            _RAW_IMAGE_CACHE.pop(page1_key, None)
+
         # Public catalog works on /catalog and /activities/hub/public
         self.assertEqual(self.client.get("/catalog").status_code, 200)
         self.assertEqual(self.client.get("/activities/hub/public").status_code, 200)
