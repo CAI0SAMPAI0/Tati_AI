@@ -18,10 +18,12 @@ if [ -n "${PREV_HEAD:-}" ] && [ "$PREV_HEAD" != "$(git rev-parse HEAD 2>/dev/nul
     fi
 fi
 
-# Garante porta 5432 publicada no serviço db (adicionando rede egress/bridge caso necessário)
-docker service update --network-add tati_ai_egress --publish-add mode=host,target=5432,published=5432 tati_ai_db >/dev/null 2>&1 || true
-sudo -n ufw allow 5432/tcp >/dev/null 2>&1 || true
-sudo -n iptables -I INPUT -p tcp --dport 5432 -j ACCEPT >/dev/null 2>&1 || true
+# Mantém a porta 5432 fechada externamente (PostgreSQL acessível apenas na rede interna Docker)
+if docker service inspect tati_ai_db --format '{{json .Spec.EndpointSpec.Ports}}' 2>/dev/null | grep -q '5432'; then
+    docker service update --publish-rm 5432 tati_ai_db >/dev/null 2>&1 || true
+fi
+sudo -n ufw delete allow 5432/tcp >/dev/null 2>&1 || true
+sudo -n iptables -D INPUT -p tcp --dport 5432 -j ACCEPT >/dev/null 2>&1 || true
 
 # 2. Localiza os contêineres ativos do serviço app e celery
 APP_CONTAINERS="$(docker ps --filter "name=tati_ai_app" --filter "status=running" -q || true)"
