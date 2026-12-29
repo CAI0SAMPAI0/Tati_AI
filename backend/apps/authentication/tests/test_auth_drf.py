@@ -330,18 +330,19 @@ class GoogleOAuthAnd2FADRFTestCase(TestCase):
             profile={},
         )
 
-    def test_google_redirect_uri_ignores_frontend_spa_misconfiguration(self):
+    def test_google_redirect_uri_honors_explicit_config_and_falls_back_to_public_host(self):
         with self.settings(
             ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1", "tati-ai-api.duckdns.org"],
-            BACKEND_BASE_URL="https://tati-ai-api.duckdns.org",
+            BACKEND_BASE_URL="https://216-22-31-110.sslip.io",
             GOOGLE_CLIENT_ID="test-client-id.apps.googleusercontent.com",
         ):
+            # 1. Explicit GOOGLE_REDIRECT_URI (bridged by Vue Router /auth/google/callback) is honored
             with patch.dict(
                 os.environ,
                 {
                     "GOOGLE_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
                     "GOOGLE_REDIRECT_URI": "https://tati-ai.vercel.app/auth/google/callback",
-                    "BACKEND_BASE_URL": "https://tati-ai-api.duckdns.org",
+                    "BACKEND_BASE_URL": "https://216-22-31-110.sslip.io",
                 },
             ):
                 r = self.client.get(
@@ -351,8 +352,26 @@ class GoogleOAuthAnd2FADRFTestCase(TestCase):
                 )
                 self.assertEqual(r.status_code, 200)
                 url = r.json()["url"]
-                self.assertIn("https%3A%2F%2Ftati-ai-api.duckdns.org%2Fauth%2Fgoogle%2Fcallback", url)
-                self.assertNotIn("tati-ai.vercel.app%2Fauth%2Fgoogle%2Fcallback", url)
+                self.assertIn("https%3A%2F%2Ftati-ai.vercel.app%2Fauth%2Fgoogle%2Fcallback", url)
+
+            # 2. When GOOGLE_REDIRECT_URI is empty, prefers public request host over stale BACKEND_BASE_URL
+            with patch.dict(
+                os.environ,
+                {
+                    "GOOGLE_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
+                    "GOOGLE_REDIRECT_URI": "",
+                    "BACKEND_BASE_URL": "https://216-22-31-110.sslip.io",
+                },
+            ):
+                r2 = self.client.get(
+                    "/auth/google/url?origin=https://tati-ai.vercel.app",
+                    HTTP_ACCEPT="application/json",
+                    HTTP_HOST="tati-ai-api.duckdns.org",
+                )
+                self.assertEqual(r2.status_code, 200)
+                url2 = r2.json()["url"]
+                self.assertIn("https%3A%2F%2Ftati-ai-api.duckdns.org%2Fauth%2Fgoogle%2Fcallback", url2)
+                self.assertNotIn("216-22-31-110.sslip.io", url2)
 
         # Callback rejects forged state
         r_cb = self.client.get("/auth/google/callback?code=abc&state=forged")

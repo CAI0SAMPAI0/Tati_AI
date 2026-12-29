@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import uuid
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode
 
 import requests
 from django.conf import settings
@@ -43,7 +43,6 @@ from apps.authentication.serializers import (
 from apps.authentication.services import AuthService, is_allowed_frontend_origin
 from apps.authentication.services.otp import TwoFactorService
 from shared.app_config import (
-    get_allowed_frontend_origins,
     get_frontend_url,
     get_trusted_client_ip,
 )
@@ -54,9 +53,13 @@ logger = logging.getLogger(__name__)
 
 def _get_google_redirect_uri(request) -> str:
     """
-    Resolve a redirect_uri do Google OAuth2 garantindo que ela aponte para o BACKEND
-    (`/auth/google/callback`), prevenindo o loop de redirecionamento quando
-    `GOOGLE_REDIRECT_URI` é configurado por engano com o domínio do frontend SPA (Vercel).
+    Resolve a redirect_uri do Google OAuth2:
+    1. Em dev local (`localhost` / `127.0.0.1`), usa `http://localhost:8000/auth/google/callback`.
+    2. Se `GOOGLE_REDIRECT_URI` estiver explicitamente configurado (ex.: `https://tati-ai.vercel.app/auth/google/callback`,
+       que o `frontend/src/router/index.ts` redireciona automaticamente para `${API_BASE}/auth/google/callback`),
+       respeita o valor configurado para manter compatibilidade exata com o Google Cloud Console.
+    3. Caso não esteja configurado, usa o host público real da requisição (ex.: `tati-ai-api.duckdns.org`)
+       ou a URL base configurada (`API_URL` / `DOMAIN` / `BACKEND_BASE_URL`).
     """
     host = (request.headers.get("X-Forwarded-Host") or request.get_host() or "").strip()
     is_local = "localhost" in host or "127.0.0.1" in host
@@ -67,33 +70,28 @@ def _get_google_redirect_uri(request) -> str:
         getattr(settings, "GOOGLE_REDIRECT_URI", "")
         or os.getenv("GOOGLE_REDIRECT_URI", "")
     ).strip()
-
     if explicit_redirect:
-        parsed_explicit = urlparse(explicit_redirect)
-        explicit_origin = (
-            f"{parsed_explicit.scheme}://{parsed_explicit.netloc}".lower()
-            if parsed_explicit.scheme and parsed_explicit.netloc
-            else ""
-        )
-        frontend_origins = {
-            o.lower().rstrip("/") for o in get_allowed_frontend_origins()
-        }
-        host_origin = f"https://{host.lower()}" if host else ""
-        # Só usa explicit_redirect se ele NÃO apontar para um domínio SPA de frontend distinto do host da API
-        if explicit_origin and (
-            explicit_origin not in frontend_origins or explicit_origin == host_origin
-        ):
-            return explicit_redirect
-        logger.warning(
-            "[Google OAuth] Ignorando GOOGLE_REDIRECT_URI='%s' pois aponta para origem de frontend SPA; "
-            "usando domínio do backend.",
-            explicit_redirect,
-        )
+        return explicit_redirect
 
+    public_host = (
+        host
+        if (
+            host
+            and "." in host
+            and not host.startswith(("127.", "10.", "172.", "192.168."))
+        )
+        else ""
+    )
+    if public_host:
+        return f"https://{public_host}/auth/google/callback"
+
+    domain_env = (os.getenv("DOMAIN", "") or "").strip()
     backend_base = (
-        getattr(settings, "BACKEND_BASE_URL", "")
-        or os.getenv("BACKEND_BASE_URL", "")
+        getattr(settings, "API_URL", "")
+        or getattr(settings, "BACKEND_BASE_URL", "")
         or os.getenv("API_URL", "")
+        or (f"https://{domain_env}" if domain_env else "")
+        or os.getenv("BACKEND_BASE_URL", "")
         or getattr(settings, "BACKEND_URL", "")
         or os.getenv("BACKEND_URL", "")
     ).strip()
