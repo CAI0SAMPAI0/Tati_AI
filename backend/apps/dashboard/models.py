@@ -322,6 +322,10 @@ class WhatsAppMonthlySchedule(models.Model):
     target_group_jid = models.CharField(max_length=180, blank=True, default="")
     target_group_name = models.CharField(max_length=255, blank=True, default="")
     target_student_username = models.CharField(max_length=150, blank=True, default="")
+    recurrence_type = models.CharField(
+        max_length=16, default="monthly", db_index=True
+    )  # monthly | once
+    scheduled_date = models.DateField(null=True, blank=True)
     day_of_month = models.PositiveSmallIntegerField(default=5)
     send_time = models.CharField(
         max_length=5, default="09:00"

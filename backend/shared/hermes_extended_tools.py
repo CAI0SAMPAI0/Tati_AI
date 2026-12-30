@@ -2298,6 +2298,7 @@ class HermesExtendedToolExecutor:
                         url=url,
                         send_push=send_push,
                         send_whatsapp=False,
+                        from_agent=True,
                     )
                     in_app_sent.append(uname)
                 except Exception as exc:

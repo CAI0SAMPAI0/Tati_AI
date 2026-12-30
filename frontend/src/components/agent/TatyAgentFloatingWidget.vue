@@ -260,7 +260,7 @@ onMounted(() => {
         <!-- Header Bar (static Taty's English Class icon) -->
         <header class="shrink-0 px-4 py-3 border-b border-border/70 flex items-center justify-between gap-2 bg-surface">
           <div class="flex items-center gap-2.5 min-w-0">
-            <TatiLogo :size="32" class-name="ring-1 ring-primary/30 shadow-sm" />
+            <TatiLogo :size="32" class-name="ring-1 ring-[var(--bg)] shadow-sm" />
             <div class="min-w-0">
               <div class="text-sm font-display font-bold text-text truncate leading-tight">
                 {{ agentName }}
@@ -539,7 +539,7 @@ onMounted(() => {
       @click="toggleWidget"
       :aria-label="isOpen ? 'Minimizar Taty\'s Agent' : 'Abrir Taty\'s Agent'"
       :title="`${agentName} — Clique para abrir`"
-      class="pointer-events-auto group relative w-14 h-14 rounded-full bg-surface shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all flex items-center justify-center cursor-pointer ring-2 ring-primary/70"
+      class="pointer-events-auto group relative w-14 h-14 rounded-full bg-surface shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all flex items-center justify-center cursor-pointer ring-2 ring-[var(--bg)]"
     >
       <!-- Spinning ring ONLY while a background task is actively running -->
       <span

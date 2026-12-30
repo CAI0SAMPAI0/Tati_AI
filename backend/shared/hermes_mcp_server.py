@@ -1158,12 +1158,14 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "tati_manage_whatsapp_schedule",
         "description": (
-            "Create or update a monthly recurring WhatsApp notification schedule "
-            "(day of month 1-31, HH:MM BRT, and move_weekend_to_next_business_day option)."
+            "Create or update a WhatsApp notification schedule — either recurring monthly "
+            "(recurrence_type='monthly', day_of_month 1-31) or one-time "
+            "(recurrence_type='once', scheduled_date='YYYY-MM-DD'), with HH:MM BRT and "
+            "move_weekend_to_next_business_day option."
         ),
         "inputSchema": {
             "type": "object",
-            "required": ["name", "day_of_month", "target_type"],
+            "required": ["name", "target_type"],
             "properties": {
                 "id": {"type": "string"},
                 "name": {"type": "string"},
@@ -1175,6 +1177,15 @@ TATI_MCP_TOOLS: List[Dict[str, Any]] = [
                 },
                 "target_group_name": {"type": "string"},
                 "target_student_username": {"type": "string"},
+                "recurrence_type": {
+                    "type": "string",
+                    "enum": ["monthly", "once"],
+                    "default": "monthly",
+                },
+                "scheduled_date": {
+                    "type": "string",
+                    "description": "Exact send date YYYY-MM-DD when recurrence_type='once'.",
+                },
                 "day_of_month": {"type": "integer", "minimum": 1, "maximum": 31},
                 "send_time": {"type": "string", "default": "09:00"},
                 "move_weekend_to_next_business_day": {

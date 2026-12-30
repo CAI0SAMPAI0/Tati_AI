@@ -274,7 +274,7 @@ api_urlpatterns = [
 urlpatterns = [
     path("favicon.ico", favicon_view),
     path("robots.txt", robots_txt_view),
-    path("django-admin/", admin.site.urls),
+    path("admin/", admin.site.urls),
     *(
         [path("__debug__/", include("debug_toolbar.urls"))]
         if "debug_toolbar" in settings.INSTALLED_APPS

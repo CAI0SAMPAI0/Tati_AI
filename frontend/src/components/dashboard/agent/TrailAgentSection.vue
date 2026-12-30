@@ -1314,9 +1314,6 @@ onUnmounted(() => {
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': isLoadingHermesStatus }" />
         </button>
-        <span class="text-xs text-text-muted" role="status">
-          {{ isSavingConfig || isSyncingHermes ? 'Salvando...' : 'Salvamento automático' }}
-        </span>
       </div>
     </header>
 

@@ -66,6 +66,8 @@ export interface WhatsAppScheduleItem {
   target_group_jid: string;
   target_group_name: string;
   target_student_username: string;
+  recurrence_type?: 'monthly' | 'once';
+  scheduled_date?: string;
   day_of_month: number;
   send_time: string;
   move_weekend_to_next_business_day: boolean;
@@ -190,8 +192,8 @@ async function handleTestGroup(g: WhatsAppGroupItem, withActivityCard = false) {
       activity_type: 'games',
       activity_title: withActivityCard ? 'Character Adjectives' : '',
       message: withActivityCard
-        ? '🎯 Teste de envio com card visual de atividade (Character Adjectives) pelo Taty\'s Agent! 💜'
-        : `Olá! Mensagem de teste enviada pelo Taty's Agent para o grupo *${g.alias || g.group_name}*. 🚀`,
+        ? 'Teste de envio com card visual de atividade (Character Adjectives) pelo Taty\'s Agent.'
+        : `Olá! Mensagem de teste enviada pelo Taty's Agent para o grupo *${g.alias || g.group_name}*.`,
     });
     toast.success(res?.message || 'Teste enviado no grupo!');
   } catch (err: any) {
@@ -272,10 +274,26 @@ async function removeTemplate(id: string) {
   }
 }
 
-// --- MONTHLY SCHEDULES ---
+// --- SCHEDULES (MONTHLY OR ONE-TIME) ---
 const showScheduleForm = ref(false);
 const savingSchedule = ref(false);
 const runningScheduleId = ref<string | null>(null);
+
+function getDefaultTomorrowIso(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatBrDate(iso?: string): string {
+  if (!iso || iso.length < 10) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
+
 const schedForm = ref({
   id: '',
   name: '',
@@ -284,11 +302,27 @@ const schedForm = ref({
   target_type: 'group' as 'group' | 'student' | 'all_active_students',
   target_group_jid: '',
   target_student_username: '',
+  recurrence_type: 'monthly' as 'monthly' | 'once',
+  scheduled_date: getDefaultTomorrowIso(),
   day_of_month: 5,
   send_time: '09:00',
   move_weekend_to_next_business_day: true,
   is_active: true,
 });
+
+function setScheduleRecurrence(nextType: 'monthly' | 'once') {
+  schedForm.value.recurrence_type = nextType;
+  if (nextType === 'once') {
+    if (!schedForm.value.scheduled_date) {
+      schedForm.value.scheduled_date = getDefaultTomorrowIso();
+    }
+    if (!schedForm.value.id) {
+      schedForm.value.move_weekend_to_next_business_day = false;
+    }
+  } else if (!schedForm.value.id) {
+    schedForm.value.move_weekend_to_next_business_day = true;
+  }
+}
 
 function openNewSchedule() {
   schedForm.value = {
@@ -299,6 +333,8 @@ function openNewSchedule() {
     target_type: allowedGroups.value.length > 0 ? 'group' : 'student',
     target_group_jid: allowedGroups.value[0]?.group_jid || '',
     target_student_username: props.scope?.is_programmer_sandbox ? 'caio.sampaio' : '',
+    recurrence_type: 'monthly',
+    scheduled_date: getDefaultTomorrowIso(),
     day_of_month: 5,
     send_time: '09:00',
     move_weekend_to_next_business_day: true,
@@ -308,6 +344,7 @@ function openNewSchedule() {
 }
 
 function editSchedule(s: WhatsAppScheduleItem) {
+  const rec: 'monthly' | 'once' = s.recurrence_type === 'once' ? 'once' : 'monthly';
   schedForm.value = {
     id: s.id,
     name: s.name,
@@ -316,6 +353,8 @@ function editSchedule(s: WhatsAppScheduleItem) {
     target_type: s.target_type,
     target_group_jid: s.target_group_jid || '',
     target_student_username: s.target_student_username || '',
+    recurrence_type: rec,
+    scheduled_date: s.scheduled_date || s.next_run?.date_iso || getDefaultTomorrowIso(),
     day_of_month: s.day_of_month,
     send_time: s.send_time || '09:00',
     move_weekend_to_next_business_day: s.move_weekend_to_next_business_day,
@@ -326,7 +365,11 @@ function editSchedule(s: WhatsAppScheduleItem) {
 
 async function saveSchedule() {
   if (!schedForm.value.name.trim()) {
-    toast.error('Dê um nome para o agendamento mensal.');
+    toast.error('Dê um nome para o agendamento.');
+    return;
+  }
+  if (schedForm.value.recurrence_type === 'once' && !schedForm.value.scheduled_date) {
+    toast.error('Escolha a data do envio único.');
     return;
   }
   savingSchedule.value = true;
@@ -334,7 +377,7 @@ async function saveSchedule() {
     const res = await apiPost<any>('/dashboard/whatsapp/agent/schedules', schedForm.value);
     if (Array.isArray(res?.schedules)) emit('update:schedules', res.schedules);
     showScheduleForm.value = false;
-    toast.success('Agendamento mensal salvo!');
+    toast.success('Agendamento salvo!');
   } catch (err: any) {
     toast.error(err?.message || 'Erro ao salvar agendamento.');
   } finally {
@@ -703,19 +746,19 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
       </div>
     </div>
 
-    <!-- 2B. MONTHLY RECURRING SCHEDULES -->
+    <!-- 2B. SCHEDULES (MONTHLY OR ONE-TIME) -->
     <div class="bg-surface border border-border rounded-3xl overflow-hidden shadow-xs">
       <div class="p-6 border-b border-border bg-bg-secondary/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
+          <div class="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
             <CalendarClock class="w-5 h-5" />
           </div>
           <div>
             <h2 class="font-bold text-sm uppercase tracking-wider text-text">
-              Agendamentos Mensais Automáticos
+              Agendamentos Automáticos
             </h2>
-            <HelpDrawer title="Agendamentos Mensais Automáticos">
-              <p>Defina quais notificações enviar todo mês, em qual dia/horário e se deve adiar para o próximo dia útil caso caia no sábado ou domingo.</p>
+            <HelpDrawer title="Agendamentos Automáticos">
+              <p>Agende envios recorrentes (todo mês) ou disparos únicos para uma data e horário específicos (horário de Brasília).</p>
             </HelpDrawer>
           </div>
         </div>
@@ -723,15 +766,46 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
         <button
           type="button"
           @click="openNewSchedule"
-          class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer"
+          class="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-white text-xs font-bold hover:bg-[var(--primary-hover)] transition-transform duration-200 hover:scale-105 flex items-center gap-1.5 cursor-pointer"
         >
           <Plus class="w-4 h-4" />
-          <span>Novo Agendamento Mensal</span>
+          <span>Novo Agendamento</span>
         </button>
       </div>
 
       <!-- Schedule Form -->
       <div v-if="showScheduleForm" class="p-6 border-b border-border bg-bg-secondary/20 space-y-4">
+        <!-- Recurrence Switch -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <label class="text-xs font-bold text-text">Frequência do envio</label>
+          <div class="inline-flex rounded-xl border border-border bg-surface p-1 gap-1">
+            <button
+              type="button"
+              @click="setScheduleRecurrence('monthly')"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+              :class="
+                schedForm.recurrence_type === 'monthly'
+                  ? 'bg-[var(--primary)] text-white shadow-xs'
+                  : 'text-text-muted hover:text-text'
+              "
+            >
+              Recorrente (mensal)
+            </button>
+            <button
+              type="button"
+              @click="setScheduleRecurrence('once')"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+              :class="
+                schedForm.recurrence_type === 'once'
+                  ? 'bg-[var(--primary)] text-white shadow-xs'
+                  : 'text-text-muted hover:text-text'
+              "
+            >
+              Apenas uma vez
+            </button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="space-y-1">
             <label class="text-xs font-bold text-text">Nome do Agendamento</label>
@@ -742,14 +816,26 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
               class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary"
             />
           </div>
-          <div class="space-y-1">
+          <div v-if="schedForm.recurrence_type === 'monthly'" class="space-y-1">
             <label class="text-xs font-bold text-text">Dia do Mês (1 a 31)</label>
-            <input
+            <select
               v-model.number="schedForm.day_of_month"
-              type="number"
-              min="1"
-              max="31"
-              class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary"
+              class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary cursor-pointer"
+            >
+              <option v-for="day in 31" :key="day" :value="day">
+                Dia {{ day }}
+              </option>
+            </select>
+            <p v-if="schedForm.day_of_month >= 29" class="text-[11px] text-text-muted leading-snug pt-0.5">
+              Meses com 30 dias ajustam para dia 30; fevereiro ajusta para dia 28 (ou 29 em ano bissexto).
+            </p>
+          </div>
+          <div v-else class="space-y-1">
+            <label class="text-xs font-bold text-text">Data do Envio</label>
+            <input
+              v-model="schedForm.scheduled_date"
+              type="date"
+              class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary cursor-pointer"
             />
           </div>
           <div class="space-y-1">
@@ -757,7 +843,7 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
             <input
               v-model="schedForm.send_time"
               type="time"
-              class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary"
+              class="w-full px-3 py-2 rounded-xl bg-surface border border-border text-xs text-text focus:outline-none focus:border-primary cursor-pointer"
             />
           </div>
         </div>
@@ -850,7 +936,7 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
             type="button"
             @click="saveSchedule"
             :disabled="savingSchedule"
-            class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            class="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-bold hover:bg-[var(--primary-hover)] transition-transform duration-200 hover:scale-105 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Loader2 v-if="savingSchedule" class="w-3.5 h-3.5 animate-spin" />
             <span>Salvar Agendamento</span>
@@ -860,7 +946,7 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
 
       <!-- Schedules List -->
       <div v-if="schedules.length === 0" class="p-10 text-center text-xs text-text-muted">
-        Nenhum agendamento mensal configurado ainda. Clique em <strong>Novo Agendamento Mensal</strong> para criar.
+        Nenhum agendamento configurado ainda. Clique em <strong>Novo Agendamento</strong> para criar.
       </div>
       <div v-else class="divide-y divide-border">
         <div
@@ -873,12 +959,16 @@ async function runScheduleNow(s: WhatsAppScheduleItem) {
               <span class="font-bold text-sm text-text">{{ s.name }}</span>
               <span
                 class="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                :class="s.is_active ? 'bg-emerald-500/10 text-emerald-500' : 'bg-zinc-500/10 text-zinc-400'"
+                :class="s.is_active ? 'bg-primary/12 text-primary' : 'bg-bg-secondary text-text-muted'"
               >
                 {{ s.is_active ? 'Ativo' : 'Pausado' }}
               </span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/10 text-primary">
-                Todo dia {{ s.day_of_month }} às {{ s.send_time }}
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-bg-secondary border border-border text-text">
+                {{
+                  s.recurrence_type === 'once'
+                    ? `Envio único · ${formatBrDate(s.scheduled_date || s.next_run?.date_iso)} às ${s.send_time}`
+                    : `Mensal · todo dia ${s.day_of_month} às ${s.send_time}`
+                }}
               </span>
               <span
                 v-if="s.move_weekend_to_next_business_day"

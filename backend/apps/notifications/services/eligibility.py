@@ -1,12 +1,49 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, time, timedelta, timezone
+import os
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+BRT_TZ = timezone(timedelta(hours=-3))
 INACTIVITY_NOTIFICATION_CUTOFF_DAYS = 30
+# Pausa global das notificações automáticas do sistema até 25/01/2027 (00:00 BRT).
+# Pode ser sobrescrita ou desativada ("off") via variável de ambiente SYSTEM_NOTIFICATIONS_PAUSED_UNTIL.
+DEFAULT_SYSTEM_NOTIFICATIONS_PAUSED_UNTIL = "2027-01-25"
+
+
+def get_system_notifications_pause_until() -> Optional[date]:
+    raw = (
+        os.getenv(
+            "SYSTEM_NOTIFICATIONS_PAUSED_UNTIL",
+            DEFAULT_SYSTEM_NOTIFICATIONS_PAUSED_UNTIL,
+        )
+        or ""
+    ).strip()
+    if not raw or raw.lower() in ("false", "0", "none", "off"):
+        return None
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def is_system_notifications_paused(now: Optional[datetime] = None) -> bool:
+    """
+    Retorna True enquanto as notificações automáticas do sistema estiverem pausadas
+    (antes da data configurada em SYSTEM_NOTIFICATIONS_PAUSED_UNTIL, horário de Brasília).
+    """
+    until_date = get_system_notifications_pause_until()
+    if not until_date:
+        return False
+    ref = now or datetime.now(BRT_TZ)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=BRT_TZ)
+    else:
+        ref = ref.astimezone(BRT_TZ)
+    return ref.date() < until_date
 
 EMAIL_NOTIFICATION_CATEGORY_KEYS: tuple[str, ...] = (
     "streaks",
@@ -149,12 +186,16 @@ def can_receive_system_notification(
     category: str = "general",
     inactivity_cutoff_days: int = INACTIVITY_NOTIFICATION_CUTOFF_DAYS,
     include_presence: bool = True,
+    from_agent: bool = False,
 ) -> bool:
     """
     Avalia se o usuário deve receber uma notificação do sistema no canal e categoria informados.
 
     NÃO deve ser aplicada a e-mails transacionais de segurança (2FA/OTP/redefinição de senha).
     """
+    if not from_agent and is_system_notifications_paused():
+        return False
+
     if is_notifications_globally_disabled(user):
         return False
 

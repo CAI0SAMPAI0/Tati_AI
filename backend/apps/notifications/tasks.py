@@ -4,9 +4,24 @@ from celery import shared_task
 from django.contrib.auth import get_user_model
 
 from .services import NotificationSchedulerService
+from .services.eligibility import (
+    get_system_notifications_pause_until,
+    is_system_notifications_paused,
+)
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+
+
+def _paused_skip_payload(task_label: str) -> dict:
+    until = get_system_notifications_pause_until()
+    until_iso = until.isoformat() if until else ""
+    logger.info(
+        "[Celery Task] %s ignorado: notificações do sistema pausadas até %s.",
+        task_label,
+        until_iso,
+    )
+    return {"skipped": True, "reason": "system_notifications_paused", "paused_until": until_iso}
 
 
 @shared_task(name="apps.notifications.tasks.send_daily_streak_reminders_task")
@@ -15,6 +30,8 @@ def send_daily_streak_reminders_task():
     Tarefa Celery agendada: Executa diariamente às 18:00 (Horário de Brasília).
     Dispara lembretes de ofensiva para TODOS os alunos ativos cadastrados no sistema.
     """
+    if is_system_notifications_paused():
+        return _paused_skip_payload("send_daily_streak_reminders_task")
     logger.info("[Celery Task] Iniciando envio de lembretes diários de streak...")
     try:
         return NotificationSchedulerService.run_daily_streak_job(stop_waha_after=False)
@@ -43,6 +60,8 @@ def send_weekly_progress_reports_task():
     Tarefa Celery agendada: Executa aos domingos às 19:00 (Horário de Brasília).
     Dispara o relatório semanal de evolução para TODOS os alunos ativos.
     """
+    if is_system_notifications_paused():
+        return _paused_skip_payload("send_weekly_progress_reports_task")
     logger.info("[Celery Task] Iniciando envio dos relatórios semanais de evolução...")
     try:
         return NotificationSchedulerService.run_weekly_reports_job()
@@ -57,6 +76,8 @@ def send_inactivity_nudges_task():
     Tarefa Celery agendada: Executa diariamente às 14:00 (Horário de Brasília).
     Dispara incentivo de retorno para alunos inativos há mais de 3 dias.
     """
+    if is_system_notifications_paused():
+        return _paused_skip_payload("send_inactivity_nudges_task")
     logger.info("[Celery Task] Iniciando envio de lembretes para alunos inativos...")
     try:
         return NotificationSchedulerService.run_inactivity_nudges_job()
@@ -71,6 +92,8 @@ def close_monthly_competition_task():
     Tarefa Celery agendada: Executa no dia 1 de cada mês às 00:05 (Horário de Brasília).
     Fecha o ciclo do mês anterior, calcula o Top 3 e envia o relatório para a Professora Tatiana e Administradores.
     """
+    if is_system_notifications_paused():
+        return _paused_skip_payload("close_monthly_competition_task")
     logger.info(
         "[Celery Task] Iniciando fechamento da competição mensal e envio do Top 3..."
     )
@@ -109,6 +132,9 @@ def check_waha_health_task(session_name: str = "professor", wait_seconds: float 
         # Limpa o cooldown para alertar imediatamente caso volte a cair no futuro
         sync_cache_delete(WAHA_DOWN_ALERT_CACHE_KEY)
         return {**result, "notified": False}
+
+    if is_system_notifications_paused():
+        return {**result, "notified": False, "skipped_paused": True}
 
     # Evita spam no sininho caso continue desconectado por várias horas
     if sync_cache_get(WAHA_DOWN_ALERT_CACHE_KEY):
@@ -173,9 +199,9 @@ def check_waha_health_task(session_name: str = "professor", wait_seconds: float 
 @shared_task(name="apps.notifications.tasks.run_whatsapp_monthly_schedules_task")
 def run_whatsapp_monthly_schedules_task():
     """
-    Tarefa Celery agendada (a cada 15 min): verifica e executa agendamentos mensais
-    de WhatsApp configurados pela Tatiana (ou Sandbox Programador), respeitando a regra
-    de mover fins de semana para o próximo dia útil e idempotência por mês (`YYYY-MM`).
+    Tarefa Celery agendada (a cada minuto): verifica e executa agendamentos de WhatsApp
+    (recorrentes mensais ou únicos) configurados pela Tatiana ou Sandbox Programador,
+    respeitando regra de fim de semana e idempotência.
     """
     from .services.whatsapp_agent_service import WhatsAppAgentService
 

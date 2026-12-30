@@ -145,6 +145,33 @@
     color: var(--text);
   }
 
+  /* Garante ícones de calendário e relógio visíveis (brancos no dark mode) */
+  input[type='date'],
+  input[type='time'],
+  input[type='datetime-local'] {
+    color-scheme: light;
+  }
+
+  .dark input[type='date'],
+  .dark input[type='time'],
+  .dark input[type='datetime-local'],
+  [data-theme='dark'] input[type='date'],
+  [data-theme='dark'] input[type='time'],
+  [data-theme='dark'] input[type='datetime-local'] {
+    color-scheme: dark;
+  }
+
+  .dark input[type='date']::-webkit-calendar-picker-indicator,
+  .dark input[type='time']::-webkit-calendar-picker-indicator,
+  .dark input[type='datetime-local']::-webkit-calendar-picker-indicator,
+  [data-theme='dark'] input[type='date']::-webkit-calendar-picker-indicator,
+  [data-theme='dark'] input[type='time']::-webkit-calendar-picker-indicator,
+  [data-theme='dark'] input[type='datetime-local']::-webkit-calendar-picker-indicator {
+    filter: brightness(0) invert(1);
+    opacity: 0.92;
+    cursor: pointer;
+  }
+
   *,
   ::before,
   ::after {

@@ -13,7 +13,11 @@ from django.db.models import Q
 from ..models import Notification, PushSubscription
 from .email_service import BrevoEmailService
 from .email_templates import build_new_activity_email_html
-from .eligibility import can_receive_system_notification
+from .eligibility import (
+    can_receive_system_notification,
+    get_system_notifications_pause_until,
+    is_system_notifications_paused,
+)
 from .whatsapp import WahaWhatsAppService
 
 User = get_user_model()
@@ -469,11 +473,27 @@ class NotificationDispatcher:
         url: str = "/notifications",
         send_push: bool = True,
         send_whatsapp: bool = False,
+        from_agent: bool = False,
     ) -> dict:
         """
         Despacha notificação in-app (Notification), push notification (FCM / WebPush)
         e opcionalmente WhatsApp (WahaWhatsAppService) para um usuário específico.
         """
+        if not from_agent and is_system_notifications_paused():
+            until = get_system_notifications_pause_until()
+            logger.info(
+                "[NotificationDispatcher] Notificações do sistema pausadas até %s — ignorando dispatch para %s (%s).",
+                until.isoformat() if until else "",
+                username,
+                category,
+            )
+            return {
+                "in_app": False,
+                "push": None,
+                "whatsapp": None,
+                "paused_until": until.isoformat() if until else None,
+            }
+
         results = {"in_app": False, "push": None, "whatsapp": None}
 
         # 1. In-app notification
@@ -578,10 +598,25 @@ class NotificationDispatcher:
         is_published: bool = True,
         url: str = "/activities",
         send_whatsapp: bool = True,
+        from_agent: bool = False,
     ) -> dict:
         """
         Dispara notificações para alunos estritamente pertencentes ao nível da atividade lançada.
         """
+        if not from_agent and is_system_notifications_paused():
+            until = get_system_notifications_pause_until()
+            logger.info(
+                "[NotificationDispatcher] Notificações do sistema pausadas até %s — ignorando broadcast de atividade '%s'.",
+                until.isoformat() if until else "",
+                title,
+            )
+            return {
+                "sent": 0,
+                "count": 0,
+                "reason": "system_notifications_paused",
+                "paused_until": until.isoformat() if until else None,
+            }
+
         if not is_published:
             logger.info(
                 f"[NotificationDispatcher] Atividade '{title}' está em rascunho. Notificações ignoradas."

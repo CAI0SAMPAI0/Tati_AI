@@ -453,9 +453,6 @@ const sectionTitles: Record<DashSection, { title: string; subtitle: string }> = 
             <h1 class="text-lg font-bold text-text leading-tight capitalize">
               {{ sectionTitles[activeSection]?.title || activeSection }}
             </h1>
-            <p class="text-[0.7rem] text-text-muted font-medium uppercase tracking-wider">
-              {{ sectionTitles[activeSection]?.subtitle || 'Dashboard' }}
-            </p>
           </div>
         </div>
 

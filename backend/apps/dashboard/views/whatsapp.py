@@ -162,7 +162,7 @@ class WhatsAppStudentTestView(APIView):
             res = WhatsAppAgentService.send_to_student(
                 owner_scope=scope,
                 student_query=username,
-                message="Olá! Teste rápido de conexão do Taty's English Class (Evolution API · Sandbox Dev). 📲✨",
+                message="Olá! Teste rápido de conexão do Taty's English Class.",
             )
             if not res.get("ok"):
                 raise HttpError(400, str(res.get("error") or "Falha ao enviar teste."))
@@ -241,7 +241,7 @@ class WhatsAppAgentGroupTestView(APIView):
             )
 
         msg = str(body.get("message") or "").strip() or (
-            f"Olá! Mensagem de teste enviada pelo Taty's Agent para o grupo *{grp.alias or grp.group_name}*. 🚀"
+            f"Olá! Mensagem de teste enviada pelo Taty's Agent para o grupo *{grp.alias or grp.group_name}*."
         )
         res = WhatsAppAgentService.send_to_group(
             owner_scope=scope,
@@ -397,7 +397,7 @@ class WhatsAppAgentSendTestView(APIView):
                 owner_scope=scope,
                 phone=str(body.get("phone") or "5524999139693"),
                 message=message
-                or "Teste de WhatsApp via Evolution API — Taty's English Class! 💜",
+                or "Teste de WhatsApp via Evolution API — Taty's English Class.",
                 image_base64=image_b64,
                 file_name=file_name,
                 file_mimetype=file_mime,

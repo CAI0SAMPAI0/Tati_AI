@@ -66,9 +66,9 @@ DEFAULT_WHATSAPP_TEMPLATES: List[Dict[str, Any]] = [
         "body_template": (
             "Hi, guys!\n"
             "A atividade desta semana já está liberada na plataforma:\n"
-            "🎯 *{atividade}* ({nivel})\n\n"
+            "*{atividade}* ({nivel})\n\n"
             "Acesse pelo app e marque como concluída assim que terminar:\n"
-            "🔗 {link}"
+            "{link}"
         ),
     },
     {
@@ -77,9 +77,9 @@ DEFAULT_WHATSAPP_TEMPLATES: List[Dict[str, Any]] = [
         "category": "payment",
         "attach_activity_card": False,
         "body_template": (
-            "Olá, {aluno}! 💜\n"
+            "Olá, {aluno}!\n"
             "Passando rapidinho para lembrar sobre a mensalidade de *{mes}* das aulas de inglês.\n"
-            "Qualquer dúvida ou se já tiver feito o pagamento, pode desconsiderar esta mensagem. Obrigada! 😊"
+            "Qualquer dúvida ou se já tiver feito o pagamento, pode desconsiderar esta mensagem. Obrigada!"
         ),
     },
     {
@@ -88,7 +88,7 @@ DEFAULT_WHATSAPP_TEMPLATES: List[Dict[str, Any]] = [
         "category": "class_notice",
         "attach_activity_card": False,
         "body_template": (
-            "Oi, pessoal! 📚✨\n"
+            "Oi, pessoal!\n"
             "Passando para lembrar sobre nossa aula de *{data}*.\n"
             "Qualquer imprevisto, me avisem com antecedência. See you in class!"
         ),
@@ -99,9 +99,9 @@ DEFAULT_WHATSAPP_TEMPLATES: List[Dict[str, Any]] = [
         "category": "incentive",
         "attach_activity_card": False,
         "body_template": (
-            "Oi, {aluno}! 💜\n"
+            "Oi, {aluno}!\n"
             "Notei que você deu uma pausinha nos estudos na plataforma. "
-            "Que tal fazer 5 minutinhos hoje só para manter o ritmo? Estou por aqui se precisar de ajuda! 🚀"
+            "Que tal fazer 5 minutinhos hoje só para manter o ritmo? Estou por aqui se precisar de ajuda!"
         ),
     },
 ]
@@ -148,22 +148,9 @@ def get_instance_name_for_scope(owner_scope: str) -> str:
     )
 
 
-def compute_effective_send_date(
-    year: int,
-    month: int,
-    day_of_month: int,
-    move_weekend_to_next_business_day: bool = True,
+def _shift_weekend_date(
+    target: date, move_weekend_to_next_business_day: bool = True
 ) -> tuple[date, bool]:
-    """
-    Calcula a data efetiva de disparo mensal.
-    - Ajusta dias > último dia do mês (ex.: 31 em fevereiro -> 28/29).
-    - Se `move_weekend_to_next_business_day=True` e cair em sábado (5) ou domingo (6),
-      posterga automaticamente para a segunda-feira seguinte.
-    Retorna `(effective_date, was_moved_from_weekend)`.
-    """
-    last_day = calendar.monthrange(year, month)[1]
-    safe_day = max(1, min(int(day_of_month or 1), last_day))
-    target = date(year, month, safe_day)
     if move_weekend_to_next_business_day:
         wd = target.weekday()
         if wd == 5:  # Sábado -> Segunda (+2)
@@ -173,22 +160,120 @@ def compute_effective_send_date(
     return target, False
 
 
+def _parse_iso_date(raw: Any) -> Optional[date]:
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    txt = str(raw or "").strip()[:10]
+    if not txt:
+        return None
+    try:
+        return date.fromisoformat(txt)
+    except ValueError:
+        return None
+
+
+def compute_effective_send_date_details(
+    year: int,
+    month: int,
+    day_of_month: int,
+    move_weekend_to_next_business_day: bool = True,
+) -> tuple[date, bool, bool]:
+    """
+    Calcula a data efetiva de disparo mensal com proteção completa de calendário:
+    - Meses de 30 dias (abril, junho, setembro, novembro): dia 31 ajusta para 30.
+    - Fevereiro: ajusta para 28 em anos comuns e 29 em anos bissextos (`calendar.monthrange`).
+    - Se `move_weekend_to_next_business_day=True` e cair em sábado (5) ou domingo (6),
+      posterga automaticamente para a segunda-feira seguinte (inclusive virando o mês).
+    Retorna `(effective_date, was_moved_from_weekend, was_clamped_month_end)`.
+    """
+    requested_day = max(1, min(31, int(day_of_month or 1)))
+    last_day = calendar.monthrange(year, month)[1]
+    safe_day = min(requested_day, last_day)
+    clamped = safe_day < requested_day
+    target = date(year, month, safe_day)
+    eff_date, moved = _shift_weekend_date(target, move_weekend_to_next_business_day)
+    return eff_date, moved, clamped
+
+
+def compute_effective_send_date(
+    year: int,
+    month: int,
+    day_of_month: int,
+    move_weekend_to_next_business_day: bool = True,
+) -> tuple[date, bool]:
+    """Compatibilidade: retorna `(effective_date, was_moved_from_weekend)`."""
+    eff_date, moved, _ = compute_effective_send_date_details(
+        year, month, day_of_month, move_weekend_to_next_business_day
+    )
+    return eff_date, moved
+
+
 def compute_next_run_info(
     *,
     day_of_month: int,
-    send_time: str = "09:00",
+    send_time: str = "06:00",
     move_weekend_to_next_business_day: bool = True,
     last_run_month: str = "",
+    recurrence_type: str = "monthly",
+    scheduled_date: Optional[date] = None,
+    is_active: bool = True,
     now_brt: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     now = now_brt or datetime.now(BRT_TZ)
     hh, mm = _parse_hhmm(send_time)
+    rec = (recurrence_type or "monthly").strip().lower()
 
-    # Verifica mês atual e, se já passou ou já executou, olha o próximo mês
-    year, month = now.year, now.month
-    for _ in range(3):
+    if rec == "once":
+        if not is_active and last_run_month:
+            return {
+                "date_iso": "",
+                "datetime_iso": "",
+                "label": "Concluído (envio único)",
+                "moved_from_weekend": False,
+            }
+        base_date = _parse_iso_date(scheduled_date)
+        if not base_date:
+            last_day = calendar.monthrange(now.year, now.month)[1]
+            base_date = date(
+                now.year, now.month, max(1, min(int(day_of_month or now.day), last_day))
+            )
+        eff_date, moved = _shift_weekend_date(
+            base_date, move_weekend_to_next_business_day
+        )
+        eff_dt = datetime(
+            eff_date.year, eff_date.month, eff_date.day, hh, mm, tzinfo=BRT_TZ
+        )
+        label = f"{_WEEKDAY_PT[eff_date.weekday()]}, {eff_date.strftime('%d/%m/%Y')} às {hh:02d}:{mm:02d}"
+        if moved:
+            label += " (próximo dia útil)"
+        if eff_dt < now - timedelta(minutes=1):
+            label += " (horário já passou)"
+        return {
+            "date_iso": eff_date.isoformat(),
+            "datetime_iso": eff_dt.isoformat(),
+            "label": label,
+            "moved_from_weekend": moved,
+        }
+
+    # Recorrente mensal: verifica mês anterior (se último dia caiu no fim de semana e virou o mês),
+    # mês atual e próximos meses (até 13 meses para cobrir qualquer combinação de ano bissexto)
+    prev_year = now.year - 1 if now.month == 1 else now.year
+    prev_month = 12 if now.month == 1 else now.month - 1
+    candidates = [(prev_year, prev_month)]
+    y_iter, m_iter = now.year, now.month
+    for _ in range(13):
+        candidates.append((y_iter, m_iter))
+        if m_iter == 12:
+            y_iter += 1
+            m_iter = 1
+        else:
+            m_iter += 1
+
+    for year, month in candidates:
         month_key = f"{year:04d}-{month:02d}"
-        eff_date, moved = compute_effective_send_date(
+        eff_date, moved, clamped = compute_effective_send_date_details(
             year, month, day_of_month, move_weekend_to_next_business_day
         )
         eff_dt = datetime(
@@ -196,25 +281,26 @@ def compute_next_run_info(
         )
         if last_run_month != month_key and eff_dt >= now - timedelta(minutes=1):
             label = f"{_WEEKDAY_PT[eff_date.weekday()]}, {eff_date.strftime('%d/%m/%Y')} às {hh:02d}:{mm:02d}"
+            notes: list[str] = []
+            if clamped:
+                notes.append("último dia do mês")
             if moved:
-                label += " (próximo dia útil)"
+                notes.append("próximo dia útil")
+            if notes:
+                label += f" ({', '.join(notes)})"
             return {
                 "date_iso": eff_date.isoformat(),
                 "datetime_iso": eff_dt.isoformat(),
                 "label": label,
                 "moved_from_weekend": moved,
+                "adjusted_from_month_end": clamped,
             }
-        # Avança 1 mês
-        if month == 12:
-            year += 1
-            month = 1
-        else:
-            month += 1
     return {
         "date_iso": "",
         "datetime_iso": "",
         "label": "—",
         "moved_from_weekend": False,
+        "adjusted_from_month_end": False,
     }
 
 
@@ -818,11 +904,16 @@ class WhatsAppAgentService:
         )
         out: List[Dict[str, Any]] = []
         for r in rows:
+            rec_type = (getattr(r, "recurrence_type", None) or "monthly").strip().lower()
+            sched_date = getattr(r, "scheduled_date", None)
             nxt = compute_next_run_info(
                 day_of_month=r.day_of_month,
                 send_time=r.send_time,
                 move_weekend_to_next_business_day=r.move_weekend_to_next_business_day,
                 last_run_month=r.last_run_month,
+                recurrence_type=rec_type,
+                scheduled_date=sched_date,
+                is_active=bool(r.is_active),
             )
             out.append(
                 {
@@ -836,6 +927,8 @@ class WhatsAppAgentService:
                     "target_group_jid": r.target_group_jid or "",
                     "target_group_name": r.target_group_name or "",
                     "target_student_username": r.target_student_username or "",
+                    "recurrence_type": rec_type,
+                    "scheduled_date": sched_date.isoformat() if sched_date else "",
                     "day_of_month": int(r.day_of_month),
                     "send_time": r.send_time or "09:00",
                     "move_weekend_to_next_business_day": bool(
@@ -857,12 +950,38 @@ class WhatsAppAgentService:
         sched_id = (data.get("id") or "").strip()
         name = (data.get("name") or "").strip()[:180]
         if not name:
-            return {"ok": False, "error": "Informe o nome do agendamento mensal."}
+            return {"ok": False, "error": "Informe o nome do agendamento."}
 
-        day_of_month = max(1, min(31, int(data.get("day_of_month") or 5)))
+        now_brt = datetime.now(BRT_TZ)
+        recurrence_type = str(data.get("recurrence_type") or "monthly").strip().lower()
+        if recurrence_type not in ("monthly", "once"):
+            recurrence_type = "monthly"
+
         hh, mm = _parse_hhmm(data.get("send_time") or "09:00")
         send_time = f"{hh:02d}:{mm:02d}"
-        move_weekend = bool(data.get("move_weekend_to_next_business_day", True))
+        scheduled_date: Optional[date] = None
+
+        if recurrence_type == "once":
+            scheduled_date = _parse_iso_date(data.get("scheduled_date"))
+            if not scheduled_date:
+                # Fallback inteligente caso o cliente envie apenas day_of_month
+                raw_day = int(data.get("day_of_month") or now_brt.day)
+                last_day = calendar.monthrange(now_brt.year, now_brt.month)[1]
+                cand = date(now_brt.year, now_brt.month, max(1, min(raw_day, last_day)))
+                cand_dt = datetime(
+                    cand.year, cand.month, cand.day, hh, mm, tzinfo=BRT_TZ
+                )
+                if cand_dt < now_brt - timedelta(minutes=1):
+                    next_y = now_brt.year + (1 if now_brt.month == 12 else 0)
+                    next_m = 1 if now_brt.month == 12 else now_brt.month + 1
+                    next_last = calendar.monthrange(next_y, next_m)[1]
+                    cand = date(next_y, next_m, max(1, min(raw_day, next_last)))
+                scheduled_date = cand
+            day_of_month = scheduled_date.day
+            move_weekend = bool(data.get("move_weekend_to_next_business_day", False))
+        else:
+            day_of_month = max(1, min(31, int(data.get("day_of_month") or 5)))
+            move_weekend = bool(data.get("move_weekend_to_next_business_day", True))
         is_active = bool(data.get("is_active", True))
         target_type = str(data.get("target_type") or "group").strip().lower()
         if target_type not in ("group", "student", "all_active_students"):
@@ -925,6 +1044,8 @@ class WhatsAppAgentService:
             "target_group_jid": target_group_jid,
             "target_group_name": target_group_name,
             "target_student_username": target_student,
+            "recurrence_type": recurrence_type,
+            "scheduled_date": scheduled_date,
             "day_of_month": day_of_month,
             "send_time": send_time,
             "move_weekend_to_next_business_day": move_weekend,
@@ -936,8 +1057,40 @@ class WhatsAppAgentService:
             ).first()
             if not row:
                 return {"ok": False, "error": "Agendamento não encontrado."}
+
+            timing_changed = (
+                int(row.day_of_month) != int(day_of_month)
+                or (row.send_time or "") != send_time
+                or bool(row.move_weekend_to_next_business_day) != bool(move_weekend)
+                or (getattr(row, "recurrence_type", "monthly") or "monthly")
+                != recurrence_type
+                or getattr(row, "scheduled_date", None) != scheduled_date
+            )
+            reactivated = (not bool(row.is_active)) and bool(is_active)
+
             for k, v in defaults.items():
                 setattr(row, k, v)
+
+            # Se o usuário editou data/horário/recorrência ou reativou para um momento ainda futuro,
+            # limpa `last_run_month` para NÃO jogar o próximo envio para o mês seguinte.
+            if timing_changed or reactivated:
+                if recurrence_type == "once" and scheduled_date:
+                    eff_date, _ = _shift_weekend_date(scheduled_date, move_weekend)
+                    eff_dt = datetime(
+                        eff_date.year, eff_date.month, eff_date.day, hh, mm, tzinfo=BRT_TZ
+                    )
+                    if eff_dt >= now_brt - timedelta(minutes=1):
+                        row.last_run_month = ""
+                else:
+                    eff_date, _ = compute_effective_send_date(
+                        now_brt.year, now_brt.month, day_of_month, move_weekend
+                    )
+                    eff_dt = datetime(
+                        eff_date.year, eff_date.month, eff_date.day, hh, mm, tzinfo=BRT_TZ
+                    )
+                    if eff_dt >= now_brt - timedelta(minutes=1):
+                        row.last_run_month = ""
+
             row.save()
         else:
             WhatsAppMonthlySchedule.objects.create(owner_scope=owner_scope, **defaults)
@@ -1159,7 +1312,7 @@ class WhatsAppAgentService:
                 final_msg = cls.render_message_body(tpl.body_template, variables)
                 auto_card = auto_card or bool(tpl.attach_activity_card)
         if not final_msg and activity_title:
-            final_msg = f"🎯 Nova atividade liberada: *{activity_title}*! Acesse o app Taty's English Class para fazer."
+            final_msg = f"Nova atividade liberada: *{activity_title}*! Acesse o app Taty's English Class para fazer."
         if not final_msg and not (image_base64 or image_path or image_url):
             return {
                 "ok": False,
@@ -1483,20 +1636,58 @@ class WhatsAppAgentService:
             "template"
         )
         for sched in qs:
-            if sched.last_run_month == month_key:
-                continue
-            eff_date, _ = compute_effective_send_date(
-                now.year,
-                now.month,
-                sched.day_of_month,
-                sched.move_weekend_to_next_business_day,
-            )
-            if eff_date != today:
-                continue
+            rec_type = (
+                getattr(sched, "recurrence_type", None) or "monthly"
+            ).strip().lower()
             hh, mm = _parse_hhmm(sched.send_time)
             if (now.hour, now.minute) < (hh, mm):
                 continue
-            res = cls.execute_schedule(sched, mark_month=month_key)
+
+            if rec_type == "once":
+                base_date = _parse_iso_date(getattr(sched, "scheduled_date", None))
+                if not base_date:
+                    eff_date, _ = compute_effective_send_date(
+                        now.year,
+                        now.month,
+                        sched.day_of_month,
+                        sched.move_weekend_to_next_business_day,
+                    )
+                else:
+                    eff_date, _ = _shift_weekend_date(
+                        base_date, sched.move_weekend_to_next_business_day
+                    )
+                if eff_date != today:
+                    continue
+                res = cls.execute_schedule(sched, mark_month=month_key)
+                sched.is_active = False
+                sched.save(update_fields=["is_active", "updated_at"])
+                executed += 1
+                results.append(
+                    {"schedule": sched.name, "owner_scope": sched.owner_scope, **res}
+                )
+                continue
+
+            # Verifica também o mês anterior caso o último dia (28/29/30/31) tenha caído
+            # no fim de semana e rolado para segunda-feira (dia 1 ou 2 do mês atual).
+            prev_year = now.year - 1 if now.month == 1 else now.year
+            prev_month = 12 if now.month == 1 else now.month - 1
+            matched_month_key: Optional[str] = None
+            for cand_y, cand_m in ((prev_year, prev_month), (now.year, now.month)):
+                cand_key = f"{cand_y:04d}-{cand_m:02d}"
+                if sched.last_run_month == cand_key:
+                    continue
+                eff_date, _ = compute_effective_send_date(
+                    cand_y,
+                    cand_m,
+                    sched.day_of_month,
+                    sched.move_weekend_to_next_business_day,
+                )
+                if eff_date == today:
+                    matched_month_key = cand_key
+                    break
+            if not matched_month_key:
+                continue
+            res = cls.execute_schedule(sched, mark_month=matched_month_key)
             executed += 1
             results.append(
                 {"schedule": sched.name, "owner_scope": sched.owner_scope, **res}

@@ -459,7 +459,7 @@ CELERY_BEAT_SCHEDULE = {
     },
     "run-whatsapp-monthly-schedules-every-15-mins": {
         "task": "apps.notifications.tasks.run_whatsapp_monthly_schedules_task",
-        "schedule": 900.0,
+        "schedule": crontab(minute="*"),
     },
 }
 
